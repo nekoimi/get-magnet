@@ -25,7 +25,7 @@ func resolveActor(ctx context.Context, tx *sql.Tx, it model.Item, ref model.Acto
 	if it.SourceKey == "" || ref.URL == "" {
 		return 0, model.ErrInvalid
 	}
-	err := tx.QueryRowContext(ctx, `UPDATE actor_sources SET name=$3,url=$4
+	err := tx.QueryRowContext(ctx, `UPDATE actor_sources SET name=CASE WHEN synced_at IS NULL THEN $3 ELSE name END,url=$4
  WHERE source=$1 AND external_id=$2 RETURNING actor_id`, it.SourceKey, ref.ExternalID, ref.Name, ref.URL).Scan(&id)
 	if err != sql.ErrNoRows {
 		if err == nil && previous != 0 && previous != id {
@@ -55,7 +55,7 @@ func resolveActor(ctx context.Context, tx *sql.Tx, it model.Item, ref model.Acto
 	return id, err
 }
 
-func saveCast(ctx context.Context, tx *sql.Tx, it model.Item, previous map[string]int64) error {
+func saveCast(ctx context.Context, tx *sql.Tx, it model.Item, previous map[string]int64, notify bool) error {
 	for pos, ref := range it.ActorRefs {
 		ref.Name = strings.TrimSpace(ref.Name)
 		if ref.Name == "" {
@@ -65,8 +65,8 @@ func saveCast(ctx context.Context, tx *sql.Tx, it model.Item, previous map[strin
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO item_actors(item_id,actor_id,position,identity_confirmed) VALUES($1,$2,$3,$4)
- ON CONFLICT(item_id,actor_id) DO NOTHING`, it.ID, id, pos, ref.ExternalID != ""); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO item_actors(item_id,actor_id,position,identity_confirmed,unread) SELECT $1,id,$3,$4,($5 AND favorite) FROM actors WHERE id=$2
+ ON CONFLICT(item_id,actor_id) DO NOTHING`, it.ID, id, pos, ref.ExternalID != "", notify); err != nil {
 			return err
 		}
 	}
@@ -83,11 +83,12 @@ func (s Store) SetActors(ctx context.Context, itemID int64, ids []int64) error {
 	if err = tx.QueryRowContext(ctx, "UPDATE items SET actors_pending=false WHERE id=$1 RETURNING id", itemID).Scan(&itemID); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM item_actors WHERE item_id=$1", itemID); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM item_actors WHERE item_id=$1 AND NOT (actor_id=ANY($2))", itemID, pq.Array(ids)); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO item_actors(item_id,actor_id,position)
- SELECT $1,a.id,n.pos-1 FROM unnest($2::bigint[]) WITH ORDINALITY n(id,pos) JOIN actors a ON a.id=n.id`, itemID, pq.Array(ids))
+ SELECT $1,a.id,n.pos-1 FROM unnest($2::bigint[]) WITH ORDINALITY n(id,pos) JOIN actors a ON a.id=n.id
+ ON CONFLICT(item_id,actor_id) DO UPDATE SET position=excluded.position`, itemID, pq.Array(ids))
 	if err != nil {
 		return err
 	}
@@ -167,11 +168,20 @@ func (s Store) BackfillCast(ctx context.Context, it model.Item) (bool, error) {
 	if err = rows.Err(); err != nil {
 		return false, err
 	}
+	var unread []int64
+	if err = tx.QueryRowContext(ctx, "SELECT ARRAY(SELECT actor_id FROM item_actors WHERE item_id=$1 AND unread)", it.ID).Scan(pq.Array(&unread)); err != nil {
+		return false, err
+	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM item_actors WHERE item_id=$1", it.ID); err != nil {
 		return false, err
 	}
-	if err = saveCast(ctx, tx, it, previous); err != nil {
+	if err = saveCast(ctx, tx, it, previous, false); err != nil {
 		return false, err
+	}
+	if len(unread) > 0 {
+		if _, err = tx.ExecContext(ctx, "UPDATE item_actors SET unread=true WHERE item_id=$1 AND actor_id=ANY($2)", it.ID, pq.Array(unread)); err != nil {
+			return false, err
+		}
 	}
 	return true, tx.Commit()
 }

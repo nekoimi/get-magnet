@@ -11,21 +11,36 @@ import {
   message,
   timestamp,
   type ActorDetailData,
-  type Source,
+  type Catalog,
+  type Task,
 } from "@/lib/api";
+import { Favorite, Avatar, MergeActor } from "./ActorActions";
+import { TaskEditor } from "./TaskEditor";
 import { ActorEditor } from "./ActorEditor";
 
 export function ActorDetail({
   id,
   close,
-  sources,
+  catalog,
+  configured,
+  merged,
+  version: revision,
   changed,
 }: {
   id: number;
   close: () => void;
-  sources: Source[];
+  catalog: Catalog;
+  configured: boolean;
+  merged: (id: number) => void;
+  version: string;
   changed: () => void;
 }) {
+  const { sources } = catalog;
+  const [merging, merge] = useState(false),
+    [task, create] = useState<Task>(),
+    [issue, report] = useState(""),
+    [busy, pending] = useState(false),
+    [notice, say] = useState<"tasks" | "runs">();
   const [actor, set] = useState<ActorDetailData>(),
     [error, warn] = useState(""),
     [editing, edit] = useState(false),
@@ -41,7 +56,26 @@ export function ActorDetail({
         if (!ac.signal.aborted) warn(message(e));
       });
     return () => ac.abort();
-  }, [id, version]);
+  }, [id, version, revision]);
+  function refresh() {
+    reload((i) => i + 1);
+    changed();
+  }
+  async function action(path: string, body: object) {
+    pending(true);
+    report("");
+    say(undefined);
+    try {
+      await api("/actors/" + id + path, body);
+      if (path === "/profile") say("runs");
+      refresh();
+    } catch (e) {
+      report(message(e));
+    } finally {
+      pending(false);
+    }
+  }
+
   const target = "#library?actor_id=" + id;
   return (
     <Sheet
@@ -62,24 +96,31 @@ export function ActorDetail({
           <div className="divide-y px-6 overflow-auto flex-1 break-words">
             <div className="py-6 grid gap-4">
               <div className="flex items-center gap-4">
-                <span className="size-14 bg-selection text-link text-2xl font-semibold grid place-items-center shrink-0">
-                  {Array.from(actor.name)[0]}
-                </span>
+                <Avatar actor={actor} size="size-14 text-2xl" />
                 <div className="min-w-0 flex-1">
                   <h2>{actor.name}</h2>
                   <div className="hint">
                     #{actor.id} · 创建于 {timestamp(actor.created_at)}
                   </div>
                 </div>
+                <Favorite actor={actor} changed={refresh} warn={report} />
+              </div>
+              <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => edit(true)}>
                   <RiEditLine />
                   编辑
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => merge(true)}>
+                  合并档案
                 </Button>
               </div>
               <p>
                 <span className="text-muted-foreground mr-4">别名</span>
                 {actor.aliases.join("、") || "—"}
               </p>
+              {actor.biography && (
+                <p className="whitespace-pre-wrap">{actor.biography}</p>
+              )}
               {actor.remark && (
                 <p className="whitespace-pre-wrap bg-muted p-3">
                   {actor.remark}
@@ -98,6 +139,27 @@ export function ActorDetail({
                   <RiArrowRightLine size={15} />
                 </a>
               </div>
+              {actor.unread > 0 && (
+                <div className="bg-selection flex items-center justify-between px-3 py-2 gap-2">
+                  <a
+                    href={target + "&unread=1"}
+                    className="text-link hover:underline"
+                    onClick={close}
+                  >
+                    {actor.unread} 条未读资料
+                  </a>
+                  <Button
+                    variant="link"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      action("/read", { through: actor.last_unread_id })
+                    }
+                  >
+                    全部标为已读
+                  </Button>
+                </div>
+              )}
               {actor.categories.map((c) => (
                 <a
                   className="flex justify-between hover:text-link"
@@ -114,26 +176,82 @@ export function ActorDetail({
             <section className="py-5 grid gap-3">
               <strong>站点身份</strong>
               {actor.sources.map((s) => (
-                <div
-                  className="flex gap-2 items-center justify-between"
-                  key={s.source}
-                >
-                  <div>
-                    {sources.find((v) => v.key === s.source)?.name || s.source}{" "}
-                    · {s.name}
-                    <div className="hint font-mono">{s.external_id}</div>
+                <div className="grid gap-3 min-w-0" key={s.source}>
+                  <div className="flex gap-2 items-center justify-between">
+                    <div>
+                      {sources.find((v) => v.key === s.source)?.name ||
+                        s.source}{" "}
+                      · {s.name}
+                      <div className="hint font-mono">{s.external_id}</div>
+                    </div>
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-link inline-flex items-center gap-1"
+                    >
+                      访问主页
+                      <RiExternalLinkLine size={14} />
+                    </a>
                   </div>
-                  <a
-                    href={s.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-link inline-flex items-center gap-1"
-                  >
-                    访问主页
-                    <RiExternalLinkLine size={14} />
-                  </a>
+                  {s.profile_aliases?.length > 0 && (
+                    <p className="hint">
+                      站点别名　{s.profile_aliases.join("、")}
+                    </p>
+                  )}
+                  <div className="flex gap-2 flex-wrap items-center">
+                    <Button
+                      size="sm"
+                      disabled={!sources.some((v) => v.key === s.source)}
+                      onClick={() =>
+                        create({
+                          id: 0,
+                          name: ("演员 · " + actor.name).slice(0, 100),
+                          source: s.source,
+                          category_id: 0,
+                          entry_url: s.url,
+                          max_pages: 3,
+                          cron: "",
+                          schedule_enabled: false,
+                          remark: "",
+                        })
+                      }
+                    >
+                      创建采集任务
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        !configured ||
+                        busy ||
+                        !sources.some((v) => v.key === s.source)
+                      }
+                      onClick={() => action("/profile", { source: s.source })}
+                    >
+                      刷新档案
+                    </Button>
+                  </div>
+                  <p className="hint">
+                    {s.synced_at
+                      ? "上次刷新 " + timestamp(s.synced_at)
+                      : "刷新档案可获取头像和站点别名。"}
+                    {!configured && " 请先配置远程浏览器。"}
+                  </p>
                 </div>
               ))}
+              {notice && (
+                <a role="status" className="text-link" href={"#" + notice}>
+                  {notice === "tasks"
+                    ? "任务列表已更新，前往查看。"
+                    : "已提交刷新请求，查看执行记录。"}
+                </a>
+              )}
+              {issue && (
+                <p role="alert" className="text-destructive">
+                  {issue}
+                </p>
+              )}
               {!actor.sources.length && (
                 <p className="hint">尚未关联站点身份</p>
               )}
@@ -161,14 +279,37 @@ export function ActorDetail({
             )}
           </div>
         )}
+        {merging && actor && (
+          <MergeActor
+            actor={actor}
+            close={() => merge(false)}
+            merged={(n) => {
+              merge(false);
+              set(undefined);
+              say(undefined);
+              merged(n);
+              changed();
+            }}
+          />
+        )}
+        {task && (
+          <TaskEditor
+            task={task}
+            temporary={false}
+            catalog={catalog}
+            configured={configured}
+            close={() => create(undefined)}
+            refresh={() => {
+              say("tasks");
+              changed();
+            }}
+          />
+        )}
         {editing && actor && (
           <ActorEditor
             actor={actor}
             close={() => edit(false)}
-            saved={() => {
-              reload((v) => v + 1);
-              changed();
-            }}
+            saved={refresh}
           />
         )}
       </SheetContent>

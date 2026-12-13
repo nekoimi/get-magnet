@@ -31,11 +31,23 @@ export type Catalog = {
 export type ActorSummary = { id: number; name: string };
 export type Actor = ActorSummary & {
   aliases: string[];
+  favorite: boolean;
+  unread: number;
+  last_unread_id: number;
+  biography: string;
+  avatar_version: number;
   remark: string;
   item_count: number;
   latest_item_at: string | null;
   created_at: string;
-  sources: { source: string; name: string; url: string; external_id: string }[];
+  sources: {
+    source: string;
+    name: string;
+    url: string;
+    external_id: string;
+    profile_aliases: string[];
+    synced_at: string | null;
+  }[];
 };
 export type ActorDetailData = Actor & {
   categories: { id: number; name: string; item_count: number }[];
@@ -80,6 +92,7 @@ export type Run = {
 };
 export type History = {
   runs: Run[];
+  actor_updates: number;
   configured: boolean;
   active: Run[];
   total: number;
@@ -88,6 +101,7 @@ export const isActive = (run?: Run) =>
   run?.status === "running" || run?.status === "waiting_age";
 export type Filter = {
   actor_id: number;
+  unread: boolean;
   q: string;
   from: string;
   until: string;

@@ -19,8 +19,8 @@ var detailPath = regexp.MustCompile("^/v/[a-zA-Z0-9_-]+/?$")
 
 func Entry(raw string) (string, bool, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Host != "javdb.com" || u.User != nil || u.RawPath != "" || (!detailPath.MatchString(u.Path) && strings.TrimSuffix(u.Path, "/") != "/censored") {
-		return "", false, errors.New("仅支持 https://javdb.com/censored 列表或 /v/ 详情地址")
+	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Host != "javdb.com" || u.User != nil || u.RawPath != "" || (!detailPath.MatchString(u.Path) && !actorPath.MatchString(u.Path) && strings.TrimSuffix(u.Path, "/") != "/censored") {
+		return "", false, errors.New("仅支持 JavDB 的 /censored 列表、/actors/ 演员主页和 /v/ 详情地址")
 	}
 	return "https://javdb.com" + model.Path(u), detailPath.MatchString(u.Path), nil
 }
@@ -28,7 +28,7 @@ func Entry(raw string) (string, bool, error) {
 type Source struct{}
 
 func (Source) Info() source.Info {
-	return source.Info{Key: "javdb", Name: "JavDB", Description: "支持 /censored 列表和 /v/ 详情地址"}
+	return source.Info{Key: "javdb", Name: "JavDB", Description: "支持 /censored 列表、/actors/ 演员主页和 /v/ 详情地址"}
 }
 
 func (Source) Validate(raw string) (source.Entry, error) {
@@ -36,6 +36,8 @@ func (Source) Validate(raw string) (source.Entry, error) {
 	kind := "list"
 	if d {
 		kind = "detail"
+	} else if actorRef("", u).ExternalID != "" {
+		kind = "actor"
 	}
 	return source.Entry{URL: u, Kind: kind}, e
 }
@@ -59,19 +61,38 @@ func load(ctx context.Context, page browser.Page, raw string, detail bool) (*goq
 	if err != nil {
 		return nil, err
 	}
-	if _, d, e := Entry(final); e != nil || d != detail {
+	if _, d, e := Entry(final); e != nil || d != detail || (!detail && !sameList(raw, final)) {
 		return nil, errors.New("页面跳转到非预期地址，请检查登录状态")
 	}
 	return goquery.NewDocumentFromReader(strings.NewReader(html))
 }
 
 func (Source) List(ctx context.Context, page browser.Page, raw string) (source.ListResult, error) {
+	ref := actorRef("", raw)
+	var capture browser.ElementImage
+	u, err := url.Parse(raw)
+	if err != nil {
+		return source.ListResult{}, err
+	}
+	n := u.Query().Get("page")
+	if ref.ExternalID != "" && (n == "" || n == "1") {
+		original := page
+		capture.Selector = `.actor-avatar .avatar[style*="/avatars/"]`
+		page = func(raw string, r browser.Rules) (string, string, error) {
+			r.Image = &capture
+			return original(raw, r)
+		}
+	}
 	doc, e := load(ctx, page, raw, false)
 	if e != nil {
 		return source.ListResult{}, e
 	}
 	links, next, e := parseList(doc, raw)
-	return source.ListResult{Details: links, NextURL: next}, e
+	result := source.ListResult{Details: links, NextURL: next}
+	if ref.ExternalID != "" {
+		result.Profile = profile(doc, ref, capture.PNG)
+	}
+	return result, e
 }
 
 func (Source) Detail(ctx context.Context, page browser.Page, raw string) (model.Item, error) {

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import {
+  RiLayoutGridLine,
+  RiListCheck,
   RiDeleteBinLine,
   RiEditLine,
   RiSearchLine,
@@ -16,8 +18,16 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
-import { api, message, timestamp, type Actor, type Source } from "@/lib/api";
+import {
+  api,
+  message,
+  timestamp,
+  type Actor,
+  type Catalog,
+  type Source,
+} from "@/lib/api";
 import { ActorEditor, useActors } from "./ActorEditor";
+import { Avatar, Favorite, FavoriteTasks } from "./ActorActions";
 import { ActorDetail } from "./ActorDetail";
 
 function Backfill({
@@ -121,20 +131,25 @@ function Backfill({
 }
 
 export function Actors({
-  sources,
+  catalog,
+  updates,
   version,
   refresh,
   modal,
   close,
   configured,
 }: {
-  sources: Source[];
+  catalog: Catalog;
+  updates: number;
   version: string;
   refresh: () => void;
   modal: string;
   close: () => void;
   configured: boolean;
 }) {
+  const { sources } = catalog;
+  const [scope, select] = useState(""),
+    [cards, view] = useState(localStorage.actorView === "cards");
   const [query, search] = useState(""),
     [source, filter] = useState(""),
     [sort, order] = useState("count"),
@@ -150,6 +165,7 @@ export function Actors({
     page: String(page),
     size: "20",
   });
+  if (scope) params.set(scope, "1");
   if (source === "missing") params.set("missing", "1");
   else if (source) params.set("source", source);
   const result = useActors(params, version);
@@ -161,9 +177,41 @@ export function Actors({
   return (
     <>
       <p className="page-intro">
-        管理演员名称、别名和站点身份。点击资料数量查看关联资料。
+        收藏演员后，新采集的关联资料会在这里提醒。点击演员可查看档案或创建定向任务。
       </p>
-      <div className="flex gap-3 items-center mb-4 flex-wrap">
+      <div className="flex gap-5 mb-4 border-b items-center">
+        {[
+          ["", "全部演员"],
+          ["favorite", "我的收藏"],
+          ["unread", "有新资料"],
+        ].map(([key, name]) => (
+          <button
+            key={key}
+            aria-pressed={scope === key}
+            className={
+              "py-3 border-b-2 " +
+              (scope === key
+                ? "text-link border-primary font-medium"
+                : "border-transparent text-muted-foreground")
+            }
+            onClick={() => {
+              select(key);
+              go(1);
+            }}
+          >
+            {name}
+            {key === "unread" && updates > 0 && (
+              <span className="ml-1 text-link font-mono">{updates}</span>
+            )}
+          </button>
+        ))}
+      </div>
+      {error && !deleting && (
+        <p role="alert" className="mb-3 text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2 sm:gap-3 items-center mb-4 flex-wrap">
         <div className="relative w-full sm:w-72">
           <RiSearchLine
             size={16}
@@ -182,6 +230,7 @@ export function Actors({
           />
         </div>
         <select
+          className="max-sm:flex-1 max-sm:min-w-0 max-sm:px-1.5"
           aria-label="站点身份"
           value={source}
           onChange={(e) => {
@@ -198,6 +247,7 @@ export function Actors({
           <option value="missing">无站点身份</option>
         </select>
         <select
+          className="max-sm:flex-1 max-sm:min-w-0 max-sm:px-1.5"
           aria-label="排序"
           value={sort}
           onChange={(e) => {
@@ -210,109 +260,181 @@ export function Actors({
           <option value="created">最近创建</option>
           <option value="name">演员名称</option>
         </select>
-        <Button
-          size="icon"
-          variant="outline"
-          aria-label="刷新"
-          onClick={refresh}
-          className="ml-auto"
-        >
-          <RiRefreshLine />
-        </Button>
+        <div className="flex gap-2 ml-auto">
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label={cards ? "列表视图" : "卡片视图"}
+            title={cards ? "列表视图" : "卡片视图"}
+            onClick={() => {
+              localStorage.actorView = cards ? "list" : "cards";
+              view(!cards);
+            }}
+          >
+            {cards ? <RiListCheck /> : <RiLayoutGridLine />}
+          </Button>
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label="刷新"
+            onClick={refresh}
+          >
+            <RiRefreshLine />
+          </Button>
+        </div>
       </div>
       <div className="border bg-popover">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>演员名称</TableHead>
-              <TableHead className="hidden lg:table-cell">别名</TableHead>
-              <TableHead className="hidden sm:table-cell">站点身份</TableHead>
-              <TableHead className="text-right">资料数</TableHead>
-              <TableHead className="hidden md:table-cell">最近新增</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data?.actors.map((a) => {
-              const identity =
-                a.sources
-                  .map(
-                    (v) =>
-                      (sources.find((s) => s.key === v.source)?.name ||
-                        v.source) +
-                      " · " +
-                      v.external_id,
-                  )
-                  .join("、") || "未关联";
-              return (
-                <TableRow key={a.id}>
-                  <TableCell className="max-w-[40vw] md:max-w-60">
-                    <button
-                      onClick={() => open(a.id)}
-                      className="flex max-w-full items-center gap-3 text-left group"
-                    >
-                      <span className="bg-selection text-link font-semibold grid place-items-center size-8 shrink-0">
-                        {Array.from(a.name)[0]}
-                      </span>
-                      <span className="truncate">
-                        <span className="block truncate text-link font-medium group-hover:underline">
-                          {a.name}
-                        </span>
-                        <span className="block truncate hint">
-                          #{a.id}
-                          <span className="sm:hidden"> · {identity}</span>
-                        </span>
-                      </span>
-                    </button>
-                  </TableCell>
-                  <TableCell
-                    title={a.aliases.join("、")}
-                    className="hidden lg:table-cell truncate max-w-44"
+        {cards ? (
+          <div className="grid sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-px overflow-hidden">
+            {data?.actors.map((a) => (
+              <article
+                className="bg-popover min-w-0 p-4 ring-1 ring-border hover:bg-muted/50"
+                key={a.id}
+              >
+                <div className="flex items-start gap-2">
+                  <button
+                    onClick={() => open(a.id)}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left group"
                   >
-                    {a.aliases.join("、") || "—"}
-                  </TableCell>
-                  <TableCell className="hidden sm:table-cell truncate max-w-48 text-muted-foreground">
-                    {identity}
-                  </TableCell>
-                  <TableCell className="text-right">
+                    <Avatar actor={a} size="size-14 text-xl" />
+                    <div className="min-w-0">
+                      <div className="truncate text-link font-medium group-hover:underline">
+                        {a.name}
+                      </div>
+                      <div className="hint truncate mt-1">
+                        {a.aliases.join("、") || "#" + a.id}
+                      </div>
+                    </div>
+                  </button>
+                  <Favorite actor={a} changed={refresh} warn={warn} />
+                </div>
+                <div className="flex gap-2 items-center mt-4 text-xs">
+                  <span className="truncate text-muted-foreground mr-auto">
+                    {a.sources
+                      .map(
+                        (v) =>
+                          sources.find((s) => s.key === v.source)?.name ||
+                          v.source,
+                      )
+                      .join(" · ") || "无站点身份"}
+                  </span>
+                  {a.unread > 0 && (
                     <a
-                      href={"#library?actor_id=" + a.id}
-                      className="font-mono text-link hover:underline"
+                      className="text-link bg-selection px-1.5 py-1"
+                      href={"#library?actor_id=" + a.id + "&unread=1"}
                     >
-                      {a.item_count}
+                      {a.unread} 条未读
                     </a>
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell font-mono text-xs">
-                    {a.latest_item_at ? timestamp(a.latest_item_at) : "—"}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={"编辑 " + a.name}
-                      onClick={() => edit(a)}
+                  )}
+                  <a
+                    className="text-link hover:underline"
+                    href={"#library?actor_id=" + a.id}
+                  >
+                    {a.item_count} 条资料
+                  </a>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>演员名称</TableHead>
+                <TableHead className="hidden lg:table-cell">别名</TableHead>
+                <TableHead className="hidden sm:table-cell">站点身份</TableHead>
+                <TableHead className="text-right">资料数</TableHead>
+                <TableHead className="hidden md:table-cell">最近新增</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data?.actors.map((a) => {
+                const identity =
+                  a.sources
+                    .map(
+                      (v) =>
+                        (sources.find((s) => s.key === v.source)?.name ||
+                          v.source) +
+                        " · " +
+                        v.external_id,
+                    )
+                    .join("、") || "未关联";
+                return (
+                  <TableRow key={a.id}>
+                    <TableCell className="max-w-[40vw] md:max-w-60">
+                      <button
+                        onClick={() => open(a.id)}
+                        className="flex max-w-full items-center gap-3 text-left group"
+                      >
+                        <Avatar actor={a} />
+                        <span className="truncate">
+                          <span className="block truncate text-link font-medium group-hover:underline">
+                            {a.name}
+                          </span>
+                          <span className="block truncate hint">
+                            {a.unread > 0 ? (
+                              <span className="text-link">
+                                {a.unread} 条未读
+                              </span>
+                            ) : (
+                              "#" + a.id
+                            )}
+                            <span className="sm:hidden"> · {identity}</span>
+                          </span>
+                        </span>
+                      </button>
+                    </TableCell>
+                    <TableCell
+                      title={a.aliases.join("、")}
+                      className="hidden lg:table-cell truncate max-w-44"
                     >
-                      <RiEditLine />
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      disabled={a.item_count > 0}
-                      title={a.item_count ? "需先解除资料关联" : "删除演员"}
-                      aria-label={"删除 " + a.name}
-                      onClick={() => {
-                        warn("");
-                        remove(a);
-                      }}
-                    >
-                      <RiDeleteBinLine />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+                      {a.aliases.join("、") || "—"}
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell truncate max-w-48 text-muted-foreground">
+                      {identity}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <a
+                        href={"#library?actor_id=" + a.id}
+                        className="font-mono text-link hover:underline"
+                      >
+                        {a.item_count}
+                      </a>
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell font-mono text-xs">
+                      {a.latest_item_at ? timestamp(a.latest_item_at) : "—"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Favorite actor={a} changed={refresh} warn={warn} />
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={"编辑 " + a.name}
+                        onClick={() => edit(a)}
+                      >
+                        <RiEditLine />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        disabled={a.item_count > 0}
+                        title={a.item_count ? "需先解除资料关联" : "删除演员"}
+                        aria-label={"删除 " + a.name}
+                        onClick={() => {
+                          warn("");
+                          remove(a);
+                        }}
+                      >
+                        <RiDeleteBinLine />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
         {!data?.actors.length && (
           <div className="text-center p-10 text-muted-foreground">
             {result.error || (data ? "没有匹配的演员" : "正在读取…")}
@@ -344,7 +466,10 @@ export function Actors({
       {current && (
         <ActorDetail
           id={current}
-          sources={sources}
+          catalog={catalog}
+          configured={configured}
+          merged={open}
+          version={version}
           changed={refresh}
           close={() => open(undefined)}
         />
@@ -358,6 +483,9 @@ export function Actors({
             close();
           }}
         />
+      )}
+      {modal === "favorites" && (
+        <FavoriteTasks catalog={catalog} changed={refresh} close={close} />
       )}
       {modal === "backfill" && (
         <Backfill

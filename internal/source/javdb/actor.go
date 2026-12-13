@@ -1,8 +1,10 @@
 package javdb
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"net/url"
 	"regexp"
 	"strings"
@@ -65,4 +67,46 @@ func (Source) ReadActors(ctx context.Context, page browser.Page, raw, number str
 		return nil, errors.New("详情编号变化，已保留原演员")
 	}
 	return parseActors(doc), nil
+}
+
+// Never follow a redirect or pagination link into another actor's list.
+func sameList(a, b string) bool {
+	return actorRef("", a).ExternalID == actorRef("", b).ExternalID
+}
+
+var movieCount = regexp.MustCompile(`^[0-9,]+`)
+
+func profile(doc *goquery.Document, ref model.ActorRef, avatar []byte) *model.ActorProfile {
+	heading := doc.Find(".actor-section-name").First()
+	ref.Name = strings.TrimSpace(heading.Text())
+	if ref.Name == "" {
+		return nil
+	}
+	out := &model.ActorProfile{ActorRef: ref, Aliases: []string{}}
+	heading.Parent().Find(".section-meta").Each(func(_ int, s *goquery.Selection) {
+		v := strings.TrimSpace(s.Text())
+		if v != "" && v != ref.Name && !movieCount.MatchString(v) && len([]rune(v)) <= 120 {
+			out.Aliases = append(out.Aliases, v)
+		}
+	})
+	// Ignore missing or blank placeholders. Keep the last good cached portrait.
+	if len(avatar) > 0 && len(avatar) <= 256<<10 {
+		cfg, err := png.DecodeConfig(bytes.NewReader(avatar))
+		if err == nil && cfg.Width <= 512 && cfg.Height <= 512 && cfg.Width >= 24 && cfg.Height >= 24 {
+			if img, err := png.Decode(bytes.NewReader(avatar)); err == nil {
+				colors := map[uint32]bool{}
+				for y := 0; y < cfg.Height; y += 3 {
+					for x := 0; x < cfg.Width; x += 3 {
+						r, g, b, _ := img.At(x, y).RGBA()
+						colors[(r>>8)<<16|(g>>8)<<8|b>>8] = true
+					}
+					if len(colors) > 64 {
+						out.Avatar = avatar
+						break
+					}
+				}
+			}
+		}
+	}
+	return out
 }

@@ -19,10 +19,23 @@ type ActorSummary struct {
 
 type ActorSource struct {
 	ActorRef
-	Source string `json:"source"`
+	Source         string     `json:"source"`
+	ProfileAliases []string   `json:"profile_aliases"`
+	Synced         *time.Time `json:"synced_at"`
+}
+
+type ActorProfile struct {
+	ActorRef
+	Aliases []string
+	Avatar  []byte
 }
 
 type Actor struct {
+	Favorite      bool   `json:"favorite"`
+	Unread        int    `json:"unread"`
+	LastUnreadID  int64  `json:"last_unread_id"`
+	Biography     string `json:"biography"`
+	AvatarVersion int64  `json:"avatar_version"`
 	ActorSummary
 	Aliases []string      `json:"aliases"`
 	Remark  string        `json:"remark"`

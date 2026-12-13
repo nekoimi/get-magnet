@@ -54,13 +54,20 @@ func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.
 		if b.manual {
 			return "", "", browser.ErrManual
 		}
+		if strings.Contains(raw, "/actors/AB12") {
+			return `<h2><span class="actor-section-name">演员甲</span><span class="section-meta">Profile Alias</span><span class="section-meta">40 movie(s)</span></h2><div class="movie-list"><div><a class="box" href="/v/one"></a><a class="box" href="/v/new"></a></div></div>`, raw, nil
+		}
 		if !detail {
 			return `<div hidden><input type="password"></div><div class="movie-list"><div><a class="box" href="/v/one"></a><a class="box" href="/v/two"></a></div></div>`, raw, nil
 		}
 		if strings.HasSuffix(raw, "two") {
 			return "<div></div>", raw, nil
 		}
-		return `<div class="video-detail"><h2>=sample</h2></div><div class="movie-panel-info"><div class="first-block"><span class="value">abc-01</span></div><div class="panel-block"><span class="value"><a class="actor-female" href="/actors/AB12">演员甲</a></span></div></div><div id="magnets-content"><div class="item"><div><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">HD</a></div></div></div>`, raw, nil
+		number := "abc-01"
+		if strings.HasSuffix(raw, "new") {
+			number = "abc-03"
+		}
+		return `<div class="video-detail"><h2>=sample</h2></div><div class="movie-panel-info"><div class="first-block"><span class="value">` + number + `</span></div><div class="panel-block"><span class="value"><a class="actor-female" href="/actors/AB12">演员甲</a></span></div></div><div id="magnets-content"><div class="item"><div><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">HD</a></div></div></div>`, raw, nil
 	}, func() {}, nil
 }
 
@@ -405,6 +412,68 @@ func TestIntegration(t *testing.T) {
 	if !strings.Contains(call("GET", "/api/items?source=fixture", ""), "第二站点") {
 		t.Fatal("deleted task lost provenance")
 	}
+	call("PATCH", "/api/actors/1/favorite", `{"favorite":true}`)
+	call("POST", "/api/actors/1/profile", `{"source":"javdb"}`)
+	runner.Wait()
+	if v := call("GET", "/api/actors/1", ""); !strings.Contains(v, "Profile Alias") || !strings.Contains(v, "新名称") || !strings.Contains(v, `"item_count":1`) {
+		t.Fatal(v)
+	}
+	var suggestions struct {
+		Data struct{ Actors []model.Actor }
+	}
+	if e = json.Unmarshal([]byte(call("GET", "/api/actors?suggest_for=1", "")), &suggestions); e != nil || len(suggestions.Data.Actors) != 1 {
+		t.Fatal(suggestions, e)
+	}
+	target := suggestions.Data.Actors[0].ID
+	const batch = `{"source":"javdb","category_id":2,"pages":1}`
+	for _, want := range []string{`"created":1`, `"skipped":1`} {
+		if v := call("POST", "/api/actors/favorite-tasks", batch); !strings.Contains(v, want) {
+			t.Fatal(v)
+		}
+	}
+	tasks, e := db.Tasks(ctx)
+	if e != nil || tasks[0].Enabled || tasks[0].CategoryID != 2 {
+		t.Fatal(tasks, e)
+	}
+	n, _, e := sched.Run(ctx, tasks[0].ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	runner.Wait()
+	run, e := db.Run(ctx, n)
+	if e != nil || run.Kind != "actor" || run.Added != 1 || run.Duplicates != 1 {
+		t.Fatal(run, e)
+	}
+	if v := call("GET", "/api/items?actor_id=1&unread=1", ""); !strings.Contains(v, "ABC-03") || !strings.Contains(v, `"total":1`) {
+		t.Fatal(v)
+	}
+	if v := call("GET", "/api/actors?favorite=1&unread=1", ""); !strings.Contains(v, `"total":1`) {
+		t.Fatal(v)
+	}
+	if e = db.SetActors(ctx, 1, []int64{1, target}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec(`INSERT INTO actor_sources(actor_id,source,external_id,name,url) VALUES($1,'javdb','other','Other','https://javdb.com/actors/other')`, target); e != nil {
+		t.Fatal(e)
+	}
+	if e = db.MergeActors(ctx, 1, target); e != store.ErrActorConflict {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("DELETE FROM actor_sources WHERE external_id='other'"); e != nil {
+		t.Fatal(e)
+	}
+	call("POST", "/api/actors/1/merge", fmt.Sprintf(`{"target_id":%d}`, target))
+	merged, e := db.Actor(ctx, target)
+	if e != nil || merged.Count != 4 || !merged.Favorite || len(merged.Sources) != 2 || merged.Unread != 1 || merged.Remark != "示例" || len(merged.Aliases) != 2 {
+		t.Fatal(merged, e)
+	}
+	if v := call("GET", "/api/runs", ""); !strings.Contains(v, `"actor_updates":1`) {
+		t.Fatal(v)
+	}
+	call("POST", fmt.Sprintf("/api/actors/%d/read", target), fmt.Sprintf(`{"through":%d}`, merged.LastUnreadID))
+	if count, e := db.Updates(ctx); e != nil || count != 0 {
+		t.Fatal(count, e)
+	}
 }
 
 type fixtureSource struct{}
@@ -434,5 +503,5 @@ func (fixtureSource) Detail(_ context.Context, _ browser.Page, raw string) (mode
 	if strings.HasSuffix(raw, "other") {
 		n = "ABC-02"
 	}
-	return model.Item{Number: n, Title: "示例", URL: raw, Links: []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"}}, nil
+	return model.Item{ActorRefs: []model.ActorRef{{Name: "Profile Alias", ExternalID: "test", URL: "https://sample.test/actors/test"}}, Number: n, Title: "示例", URL: raw, Links: []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"}}, nil
 }

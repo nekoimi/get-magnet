@@ -68,7 +68,7 @@ func result(w http.ResponseWriter, v any, err error) {
 		respond.Ok(w, v)
 	case errors.Is(err, sql.ErrNoRows):
 		http.Error(w, "记录不存在或不可修改，请刷新", 404)
-	case errors.Is(err, store.ErrInUse), errors.Is(err, store.ErrActorInUse):
+	case errors.Is(err, store.ErrInUse), errors.Is(err, store.ErrActorInUse), errors.Is(err, store.ErrActorConflict):
 		http.Error(w, err.Error(), 409)
 	case errors.As(err, &pg):
 		switch pg.Code {

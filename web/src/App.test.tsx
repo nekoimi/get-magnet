@@ -21,6 +21,8 @@ function setup(runs: object[] = []) {
       id: 1,
       name: "林夏",
       aliases: ["Lynn"],
+      unread: 1,
+      last_unread_id: 5,
       remark: "",
       item_count: 1,
       latest_item_at: item.created,
@@ -55,6 +57,9 @@ function setup(runs: object[] = []) {
               }
             : 1,
       });
+    if (path === "/api/actors/favorite-tasks")
+      return Response.json({ data: { created: 1, skipped: 2 } });
+    if (path === "/api/actors/1/merge") return Response.json({ data: 2 });
     if (path === "/api/actors/backfill")
       return Response.json({
         data: init.method === "GET" ? { sample: 3 } : { id: 19, created: true },
@@ -66,7 +71,11 @@ function setup(runs: object[] = []) {
     if (path === "/api/sources/sample/validate")
       return Response.json({
         data: {
-          kind: String(init.body).includes("/detail") ? "detail" : "list",
+          kind: String(init.body).includes("/actors/")
+            ? "actor"
+            : String(init.body).includes("/detail")
+              ? "detail"
+              : "list",
         },
       });
     if (path === "/api/categories")
@@ -128,6 +137,7 @@ function setup(runs: object[] = []) {
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
@@ -347,4 +357,83 @@ test("资料详情可以增减和排序演员", async () => {
       ),
     ).toBe(true),
   );
+});
+
+test("从演员档案创建定向任务，默认仅手动执行", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("林夏"));
+  await user.click(await screen.findByText("创建采集任务"));
+  await screen.findByText("已识别为演员主页");
+  await user.selectOptions(screen.getByLabelText("归属分类"), "1");
+  await user.click(screen.getByText("保存任务"));
+  const save = fetcher.mock.calls.find(
+    ([url, req]) => url === "/api/tasks" && req.method === "POST",
+  );
+  expect(JSON.parse(String(save?.[1].body))).toMatchObject({
+    entry_url: "https://example.test/actors/A1",
+    category_id: 1,
+    source: "sample",
+    schedule_enabled: false,
+  });
+});
+test("卡片收藏与批量创建收藏任务", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByLabelText("卡片视图"));
+  await user.click(await screen.findByLabelText("收藏 林夏"));
+  expect(
+    fetcher.mock.calls.some(
+      ([url, req]) =>
+        url === "/api/actors/1/favorite" &&
+        req.method === "PATCH" &&
+        JSON.parse(String(req.body)).favorite,
+    ),
+  ).toBe(true);
+  await user.click(screen.getByText("我的收藏"));
+  await waitFor(() =>
+    expect(fetcher.mock.calls.some(([url]) => url.includes("favorite=1"))).toBe(
+      true,
+    ),
+  );
+  await user.click(screen.getByText("收藏建任务"));
+  await user.selectOptions(await screen.findByLabelText("归属分类"), "1");
+  await user.click(screen.getByText("批量创建"));
+  await screen.findByText(/已创建 1 个任务，跳过 2 位演员/);
+});
+test("仅在二次确认时将来源合并到选中的档案", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("林夏"));
+  await user.click(await screen.findByText("合并档案"));
+  await user.click(
+    await screen.findByRole("button", { name: /陈雨.*无站点身份/ }),
+  );
+  const request = () =>
+    fetcher.mock.calls.find(([url]) => url === "/api/actors/1/merge");
+  expect(request()).toBeUndefined();
+  expect(
+    fetcher.mock.calls.some(([url]) => url.includes("suggest_for=1")),
+  ).toBe(true);
+  await user.click(screen.getByText("确认合并"));
+  expect(JSON.parse(String(request()?.[1].body))).toEqual({ target_id: 2 });
+});
+test("未读入口只查询当前演员的未读资料", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("林夏"));
+  await user.click(await screen.findByText("1 条未读资料"));
+  await screen.findByText("沿海公路");
+  expect(
+    fetcher.mock.calls.some(
+      ([url]) =>
+        url.includes("/items?") &&
+        url.includes("unread=true") &&
+        url.includes("actor_id=1"),
+    ),
+  ).toBe(true);
 });

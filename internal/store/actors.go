@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/lib/pq"
@@ -11,21 +12,35 @@ import (
 )
 
 type ActorFilter struct {
-	ID                  int64
-	Query, Source, Sort string
-	Missing             bool
-	Limit, Offset       int
+	ID                        int64
+	Query, Source, Sort       string
+	Missing, Favorite, Unread bool
+	SuggestFor                int64
+	Limit, Offset             int
 }
 
 func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, error) {
 	const where = `FROM actors a WHERE ($1::bigint=0 OR a.id=$1)
  AND ($2='' OR strpos(lower(a.name||' '||array_to_string(a.aliases,' ')),lower($2))>0
- OR EXISTS(SELECT 1 FROM actor_sources src WHERE src.actor_id=a.id AND strpos(lower(src.name),lower($2))>0))
+ OR EXISTS(SELECT 1 FROM actor_sources src WHERE src.actor_id=a.id AND strpos(lower(src.name||' '||array_to_string(src.profile_aliases,' ')),lower($2))>0))
  AND ($3='' OR EXISTS(SELECT 1 FROM actor_sources src WHERE src.actor_id=a.id AND src.source=$3))
- AND (NOT $4 OR NOT EXISTS(SELECT 1 FROM actor_sources src WHERE src.actor_id=a.id))`
-	args := []any{f.ID, strings.TrimSpace(f.Query), f.Source, f.Missing}
+ AND (NOT $4 OR NOT EXISTS(SELECT 1 FROM actor_sources src WHERE src.actor_id=a.id))
+ AND (NOT $5 OR a.favorite)
+ AND (NOT $6 OR EXISTS(SELECT 1 FROM item_actors ia WHERE ia.actor_id=a.id AND ia.unread))`
+	args := []any{f.ID, strings.TrimSpace(f.Query), f.Source, f.Missing, f.Favorite, f.Unread}
+	clause := where
+	if f.SuggestFor > 0 {
+		clause += ` AND a.id<>$7 AND EXISTS(
+ SELECT 1 FROM actors other
+ CROSS JOIN LATERAL unnest(array_append(other.aliases,other.name) ||
+ ARRAY(SELECT unnest(s.profile_aliases||ARRAY[s.name]) FROM actor_sources s WHERE s.actor_id=other.id)) l(name)
+ CROSS JOIN LATERAL unnest(array_append(a.aliases,a.name) ||
+ ARRAY(SELECT unnest(s.profile_aliases||ARRAY[s.name]) FROM actor_sources s WHERE s.actor_id=a.id)) r(name)
+ WHERE other.id=$7 AND lower(btrim(l.name))=lower(btrim(r.name)))`
+		args = append(args, f.SuggestFor)
+	}
 	var total int
-	if err := s.QueryRowContext(ctx, "SELECT count(*) "+where, args...).Scan(&total); err != nil {
+	if err := s.QueryRowContext(ctx, "SELECT count(*) "+clause, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order := "a.id DESC"
@@ -37,12 +52,16 @@ func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, e
 	case "name":
 		order = "a.name,a.id"
 	}
-	const columns = `SELECT a.id,a.name,a.aliases,a.remark,a.created_at,
- COALESCE((SELECT json_agg(json_build_object('source',src.source,'external_id',src.external_id,'name',src.name,'url',src.url) ORDER BY src.id)
+	const columns = `SELECT a.id,a.name,a.aliases,a.remark,a.created_at,a.favorite,a.biography,
+ (SELECT count(*) FROM item_actors ia WHERE ia.actor_id=a.id AND ia.unread),
+ COALESCE((SELECT max(item_id) FROM item_actors ia WHERE ia.actor_id=a.id AND ia.unread),0),
+ COALESCE((SELECT (extract(epoch from max(synced_at))*1000)::bigint FROM actor_sources src WHERE src.actor_id=a.id AND src.avatar IS NOT NULL),0),
+ COALESCE((SELECT json_agg(json_build_object('source',src.source,'external_id',src.external_id,'name',src.name,'url',src.url,'profile_aliases',src.profile_aliases,'synced_at',src.synced_at) ORDER BY src.id)
  FROM actor_sources src WHERE src.actor_id=a.id),'[]'),
  (SELECT count(*) FROM item_actors ia WHERE ia.actor_id=a.id) AS item_count,
  (SELECT max(i.created_at) FROM item_actors ia JOIN items i ON i.id=ia.item_id WHERE ia.actor_id=a.id) AS latest `
-	rows, err := s.QueryContext(ctx, columns+where+" ORDER BY "+order+" LIMIT $5 OFFSET $6", append(args, f.Limit, f.Offset)...)
+	limit := fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	rows, err := s.QueryContext(ctx, columns+clause+" ORDER BY "+order+limit, append(args, f.Limit, f.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -51,7 +70,7 @@ func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, e
 	for rows.Next() {
 		var a model.Actor
 		var sources []byte
-		if err = rows.Scan(&a.ID, &a.Name, pq.Array(&a.Aliases), &a.Remark, &a.Created, &sources, &a.Count, &a.Latest); err != nil {
+		if err = rows.Scan(&a.ID, &a.Name, pq.Array(&a.Aliases), &a.Remark, &a.Created, &a.Favorite, &a.Biography, &a.Unread, &a.LastUnreadID, &a.AvatarVersion, &sources, &a.Count, &a.Latest); err != nil {
 			return nil, 0, err
 		}
 		if err = json.Unmarshal(sources, &a.Sources); err != nil {
@@ -105,10 +124,10 @@ func (s Store) Actor(ctx context.Context, id int64) (model.ActorDetail, error) {
 }
 
 func (s Store) SaveActor(ctx context.Context, a model.Actor) (int64, error) {
-	q := `INSERT INTO actors(name,aliases,remark) VALUES($1,$2,$3) RETURNING id`
-	args := []any{a.Name, pq.Array(a.Aliases), a.Remark}
+	q := `INSERT INTO actors(name,aliases,remark,biography) VALUES($1,$2,$3,$4) RETURNING id`
+	args := []any{a.Name, pq.Array(a.Aliases), a.Remark, a.Biography}
 	if a.ID != 0 {
-		q = `UPDATE actors SET name=$1,aliases=$2,remark=$3,updated_at=now() WHERE id=$4 RETURNING id`
+		q = `UPDATE actors SET name=$1,aliases=$2,remark=$3,biography=$4,updated_at=now() WHERE id=$5 RETURNING id`
 		args = append(args, a.ID)
 	}
 	var id int64

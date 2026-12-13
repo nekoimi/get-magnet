@@ -51,13 +51,16 @@ function Status({ run: r }: { run: Run }) {
     </Badge>
   );
 }
-const isCast = (r: Run) => r.kind === "actor_backfill";
+const isCast = (r: Run) =>
+  r.kind === "actor_backfill" || r.kind === "actor_profile";
 function Counts({ run: r }: { run: Run }) {
   return (
     <p>
-      {isCast(r)
-        ? "补全 " + r.updated_items + " 条资料"
-        : "新增 " + r.added + "　重复 " + r.duplicates}
+      {r.kind === "actor_profile"
+        ? "刷新 " + r.updated_items + " 份档案"
+        : isCast(r)
+          ? "补全 " + r.updated_items + " 条资料"
+          : "新增 " + r.added + "　重复 " + r.duplicates}
       　失败 {r.failed}
     </p>
   );
@@ -254,7 +257,11 @@ export function Runs({
                     <div className="truncate">{run.task_name}</div>
                     <span className="hint">
                       {run.trigger === "manual" ? "手动" : "定时"} ·{" "}
-                      {isCast(run) ? "信息补全" : run.category_name}
+                      {run.kind === "actor_profile"
+                        ? "档案刷新"
+                        : isCast(run)
+                          ? "信息补全"
+                          : run.category_name}
                     </span>
                   </TableCell>
                   <TableCell>
@@ -320,15 +327,27 @@ export function Runs({
                 <p>
                   {catalog.sources.find((s) => s.key === r.source)?.name ||
                     r.source}{" "}
-                  · {isCast(r) ? "信息补全" : r.category_name} ·{" "}
-                  {r.trigger === "manual" ? "手动" : "定时"}
+                  ·{" "}
+                  {r.kind === "actor_profile"
+                    ? "档案刷新"
+                    : isCast(r)
+                      ? "信息补全"
+                      : r.category_name}{" "}
+                  · {r.trigger === "manual" ? "手动" : "定时"}
                   {r.max_pages && !isCast(r)
                     ? " · 最多 " + r.max_pages + " 页"
                     : ""}
                 </p>
                 <p>入队时间　{timestamp(r.queued_at)}</p>
                 {r.kind && !isCast(r) && (
-                  <p>入口类型　{r.kind === "detail" ? "单条详情" : "列表"}</p>
+                  <p>
+                    入口类型　
+                    {r.kind === "detail"
+                      ? "单条详情"
+                      : r.kind === "actor"
+                        ? "演员主页"
+                        : "列表"}
+                  </p>
                 )}
                 <p>
                   {timestamp(r.started || r.queued_at)} · {duration(r)}

@@ -37,7 +37,7 @@ func (h handler) items(api *mux.Router) {
 	api.HandleFunc("/items", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		size, offset := pagination(r)
-		f := store.Filter{ActorID: number(q.Get("actor_id")), Q: q.Get("q"), From: q.Get("from"), Until: q.Get("until"), Run: number(q.Get("run")), TaskID: number(q.Get("task_id")), CategoryID: number(q.Get("category_id")), Source: q.Get("source")}
+		f := store.Filter{Unread: q.Get("unread") == "1" || q.Get("unread") == "true", ActorID: number(q.Get("actor_id")), Q: q.Get("q"), From: q.Get("from"), Until: q.Get("until"), Run: number(q.Get("run")), TaskID: number(q.Get("task_id")), CategoryID: number(q.Get("category_id")), Source: q.Get("source")}
 		h.normalize(&f)
 		if _, _, err := f.Where(); err != nil {
 			http.Error(w, err.Error(), 400)

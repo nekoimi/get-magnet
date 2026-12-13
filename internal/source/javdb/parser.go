@@ -22,18 +22,29 @@ func parseList(doc *goquery.Document, raw string) ([]string, string, error) {
 			return ""
 		}
 		v, d, err := Entry(target.String())
-		if err != nil || d != detail {
+		if err != nil || d != detail || (!detail && !sameList(raw, v)) {
 			return ""
 		}
 		return v
 	}
 	var links []string
+	actorList := actorRef("", raw).ExternalID != ""
+	recognized := false
 	doc.Find(".movie-list>div>a.box").Each(func(_ int, s *goquery.Selection) {
 		if v := resolve(s, true); v != "" {
+			recognized = true
+			// Actor filmographies also include entries with no available links.
+			// Only skip an explicitly empty tag group. Keep unknown layouts.
+			if actorList {
+				tags := s.Find(".tags.has-addons")
+				if tags.Length() > 0 && tags.Find(".tag").Length() == 0 && strings.TrimSpace(tags.Text()) == "" {
+					return
+				}
+			}
 			links = append(links, v)
 		}
 	})
-	if len(links) == 0 && doc.Find(".movie-list .empty, .movie-list .no-results").Length() == 0 {
+	if !recognized && doc.Find(".movie-list .empty, .movie-list .no-results").Length() == 0 {
 		return nil, "", errors.New("未识别列表，请检查页面结构")
 	}
 	next := doc.Find(".pagination>a.pagination-next[href]").First()

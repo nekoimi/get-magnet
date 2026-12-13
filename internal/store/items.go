@@ -57,7 +57,7 @@ func (s Store) Save(ctx context.Context, it model.Item, runID int64) (bool, erro
  COALESCE(NULLIF($10::bigint,0),(SELECT id FROM categories WHERE is_system)),NULLIF($11::bigint,0),$12)
  ON CONFLICT DO NOTHING RETURNING id`, it.Origin, path, it.URL, it.Number, it.Title, strings.Join(names, ", "), pq.Array(it.Links), it.Created, runID, it.CategoryID, it.TaskID, pending).Scan(&it.ID)
 	if err == nil {
-		if err = saveCast(ctx, tx, it, nil); err != nil {
+		if err = saveCast(ctx, tx, it, nil, runID > 0); err != nil {
 			return false, err
 		}
 		if err = tx.Commit(); err != nil {
@@ -77,6 +77,7 @@ func (s Store) Save(ctx context.Context, it model.Item, runID int64) (bool, erro
 }
 
 type Filter struct {
+	Unread     bool    `json:"unread"`
 	ActorID    int64   `json:"actor_id"`
 	CategoryID int64   `json:"category_id"`
 	TaskID     int64   `json:"task_id"`
@@ -115,7 +116,11 @@ func (f Filter) Where() (string, []any, error) {
 		}
 	}
 	if f.ActorID > 0 {
-		add("EXISTS(SELECT 1 FROM item_actors ia WHERE ia.item_id=items.id AND ia.actor_id=$%d)", f.ActorID)
+		condition := "EXISTS(SELECT 1 FROM item_actors ia WHERE ia.item_id=items.id AND ia.actor_id=$%d"
+		if f.Unread {
+			condition += " AND ia.unread"
+		}
+		add(condition+")", f.ActorID)
 	}
 	if f.CategoryID > 0 {
 		add("category_id=$%d", f.CategoryID)

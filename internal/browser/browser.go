@@ -22,7 +22,16 @@ var ErrAgeRequired = errors.New("年龄确认未完成，请检查专用 Profile
 var ErrDisconnected = errors.New("浏览器连接已断开，已保存的资料会在下次采集时跳过")
 
 // Rules are supplied by a compiled source, never by task input.
-type Rules struct{ Selector, State, Confirm string }
+type Rules struct {
+	Selector, State, Confirm string
+	Image                    *ElementImage
+}
+
+// Optional snapshot of an element on the rendered page. No arbitrary URL fetch.
+type ElementImage struct {
+	Selector string
+	PNG      []byte
+}
 type Page func(string, Rules) (string, string, error)
 
 func (c Client) endpoint(ctx context.Context) (string, error) {
@@ -114,6 +123,14 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(),
 			"[location.href, document.documentElement.outerHTML]"))
 		if err != nil {
 			return "", "", pageError()
+		}
+		if im := rules.Image; im != nil {
+			imgCtx, stop := context.WithTimeout(read, 2*time.Second)
+			defer stop()
+			png, e := chromedp.Run(imgCtx, chromedp.Screenshot(im.Selector))
+			if e == nil && len(png) <= 256<<10 {
+				im.PNG = png
+			}
 		}
 		return snapshot[1], snapshot[0], nil
 	}, closeAll, nil

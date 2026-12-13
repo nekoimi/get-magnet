@@ -23,6 +23,7 @@ type Entry struct {
 }
 
 type ListResult struct {
+	Profile *model.ActorProfile
 	Details []string
 	NextURL string
 }

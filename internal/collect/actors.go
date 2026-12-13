@@ -89,3 +89,69 @@ func (r *Runner) backfillActors(ctx context.Context, run *model.Run, src source.
 	}
 	return nil
 }
+
+func (r *Runner) EnqueueProfile(ctx context.Context, id int64, key string) (int64, bool, error) {
+	src, e := r.Sources.Get(key)
+	if e != nil {
+		return 0, false, e
+	}
+	raw, e := r.DB.ActorEntry(ctx, id, key)
+	if e != nil {
+		return 0, false, e
+	}
+	entry, e := src.Validate(raw)
+	if e != nil || entry.Kind != "actor" {
+		return 0, false, errors.New("该来源不支持演员主页")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.Parent.Err() != nil {
+		return 0, false, r.Parent.Err()
+	}
+	n, created, e := r.DB.EnqueueProfile(ctx, key, entry.URL)
+	if e == nil {
+		r.startLocked()
+	}
+	return n, created, e
+}
+
+func (r *Runner) syncProfile(ctx context.Context, run *model.Run, src source.Source) error {
+	entry, e := src.Validate(run.Entry)
+	if e != nil || entry.Kind != "actor" {
+		return errors.New("演员主页地址无效")
+	}
+	page, closeTab, e := r.openPage(ctx, run)
+	if e != nil {
+		return e
+	}
+	defer closeTab()
+	list, e := src.List(ctx, page, entry.URL)
+	if e != nil {
+		return e
+	}
+	ok, e := r.DB.UpdateProfile(ctx, run.Source, list.Profile)
+	if e != nil {
+		return e
+	}
+	if !ok {
+		return errors.New("演员站点身份已变更")
+	}
+	run.Page, run.Updated = 1, 1
+	return nil
+}
+
+func (s *Scheduler) FavoriteTasks(ctx context.Context, req Request) (int, int, error) {
+	src, e := s.Runner.Sources.Get(req.Source)
+	if e != nil {
+		return 0, 0, e
+	}
+	if req.CategoryID <= 0 || req.Pages < 1 || req.Pages > 20 {
+		return 0, 0, errors.New("请选择分类并填写 1 到 20 的页数")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Runner.DB.FavoriteTasks(ctx, req.Source, req.CategoryID, req.Pages, func(raw string) bool {
+		entry, err := src.Validate(raw)
+		return err == nil && entry.Kind == "actor" && entry.URL == raw
+	})
+}

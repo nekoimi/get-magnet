@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   RiStackFill,
   RiGroupLine,
@@ -29,9 +29,11 @@ import {
   type History,
   type Catalog,
 } from "@/lib/api";
-import { Actors } from "./Actors";
+const Actors = lazy(() =>
+  import("./Actors").then((m) => ({ default: m.Actors })),
+);
 import { Library } from "./Library";
-import { Runs } from "./Runs";
+const Runs = lazy(() => import("./Runs").then((m) => ({ default: m.Runs })));
 import { Categories, CategoryEditor } from "./Categories";
 import { Tasks } from "./Tasks";
 import { TaskEditor } from "./TaskEditor";
@@ -226,6 +228,14 @@ function Console({ logout }: { logout: () => void }) {
           >
             <Icon size={16} />
             {!small && text}
+            {!small && href === "#actors" && !!history?.actor_updates && (
+              <span
+                className="ml-auto mr-5 text-xs bg-primary text-primary-foreground px-1.5 py-0.5"
+                title="有新资料的收藏演员"
+              >
+                {history.actor_updates}
+              </span>
+            )}
           </a>
         ))}
       </nav>
@@ -353,6 +363,12 @@ function Console({ logout }: { logout: () => void }) {
                 <>
                   <Button
                     variant="outline"
+                    onClick={() => setModal("favorites")}
+                  >
+                    收藏建任务
+                  </Button>
+                  <Button
+                    variant="outline"
                     onClick={() => setModal("backfill")}
                   >
                     补全身份
@@ -382,82 +398,99 @@ function Console({ logout }: { logout: () => void }) {
               </Button>
             </div>
           )}
-          {actors ? (
-            <Actors
-              sources={catalog.sources}
-              modal={modal}
-              close={() => setModal("")}
-              configured={!!history?.configured}
-              refresh={refresh}
-              version={
-                revision + ":" + (last?.updated_items || 0) + ":" + last?.status
-              }
-            />
-          ) : categories ? (
-            <Categories categories={catalog.categories} refresh={refresh} />
-          ) : tasks ? (
-            <Tasks
-              key={route}
-              route={route}
-              catalog={catalog}
-              history={history}
-              refresh={refresh}
-            />
-          ) : runs ? (
-            <Runs
-              history={history}
-              route={route}
-              catalog={catalog}
-              refresh={refresh}
-            />
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center gap-2 text-muted-foreground mb-6">
-                {last ? (
-                  <>
-                    {active ? activeLabel : "最近采集"}{" "}
-                    <time className="font-mono">
-                      {timestamp(last.started || last.queued_at)}
-                    </time>
-                    <span className="h-3 border-l mx-1" />
-                    {last.kind === "actor_backfill" ? "补全演员" : "新增"}{" "}
-                    <strong className="text-foreground font-mono">
-                      {last.kind === "actor_backfill"
-                        ? last.updated_items
-                        : last.added}
-                    </strong>{" "}
-                    条{" "}
-                    <a
-                      href="#runs"
-                      className="text-link inline-flex gap-1 items-center hover:underline"
-                    >
-                      查看记录
-                      <RiArrowRightLine size={15} />
-                    </a>
-                  </>
-                ) : (
-                  "按编号、标题或演员查找已采集的资料。"
-                )}
-              </div>
-              <Library
-                route={route}
+          <Suspense fallback={<p className="hint">正在加载…</p>}>
+            {actors ? (
+              <Actors
                 catalog={catalog}
+                updates={history?.actor_updates || 0}
+                modal={modal}
+                close={() => setModal("")}
+                configured={!!history?.configured}
                 refresh={refresh}
                 version={
+                  revision +
+                  ":" +
                   last?.id +
                   ":" +
                   last?.added +
                   ":" +
-                  last?.updated_items +
+                  (last?.updated_items || 0) +
                   ":" +
-                  last?.status +
-                  ":" +
-                  revision
+                  last?.status
                 }
-                start={() => setModal("new")}
               />
-            </>
-          )}
+            ) : categories ? (
+              <Categories categories={catalog.categories} refresh={refresh} />
+            ) : tasks ? (
+              <Tasks
+                key={route}
+                route={route}
+                catalog={catalog}
+                history={history}
+                refresh={refresh}
+              />
+            ) : runs ? (
+              <Runs
+                history={history}
+                route={route}
+                catalog={catalog}
+                refresh={refresh}
+              />
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2 text-muted-foreground mb-6">
+                  {last ? (
+                    <>
+                      {active ? activeLabel : "最近采集"}{" "}
+                      <time className="font-mono">
+                        {timestamp(last.started || last.queued_at)}
+                      </time>
+                      <span className="h-3 border-l mx-1" />
+                      {last.kind === "actor_profile"
+                        ? "刷新档案"
+                        : last.kind === "actor_backfill"
+                          ? "补全演员"
+                          : "新增"}{" "}
+                      <strong className="text-foreground font-mono">
+                        {last.kind === "actor_backfill" ||
+                        last.kind === "actor_profile"
+                          ? last.updated_items
+                          : last.added}
+                      </strong>{" "}
+                      条{" "}
+                      <a
+                        href="#runs"
+                        className="text-link inline-flex gap-1 items-center hover:underline"
+                      >
+                        查看记录
+                        <RiArrowRightLine size={15} />
+                      </a>
+                    </>
+                  ) : (
+                    "按编号、标题或演员查找已采集的资料。"
+                  )}
+                </div>
+                <Library
+                  configured={!!history?.configured}
+                  route={route}
+                  catalog={catalog}
+                  refresh={refresh}
+                  version={
+                    last?.id +
+                    ":" +
+                    last?.added +
+                    ":" +
+                    last?.updated_items +
+                    ":" +
+                    last?.status +
+                    ":" +
+                    revision
+                  }
+                  start={() => setModal("new")}
+                />
+              </>
+            )}
+          </Suspense>
         </main>
       </div>
       {(modal === "new" || modal === "task") && (

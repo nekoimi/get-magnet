@@ -24,9 +24,9 @@ export function useActors(
   const [data, set] = useState<Page>(),
     [error, warn] = useState("");
   const query = params.toString();
+  useEffect(() => set(undefined), [query]);
   useEffect(() => {
     const controller = new AbortController();
-    set(undefined);
     warn("");
     const timer = setTimeout(
       () =>
@@ -81,7 +81,12 @@ export function ActorEditor({
             try {
               const id = await api<number>(
                 actor ? "/actors/" + actor.id : "/actors",
-                { name, aliases, remark: form.get("remark") },
+                {
+                  name,
+                  aliases,
+                  biography: form.get("biography"),
+                  remark: form.get("remark"),
+                },
                 undefined,
                 actor ? "PUT" : "POST",
               );
@@ -111,6 +116,15 @@ export function ActorEditor({
                 name="aliases"
                 defaultValue={actor?.aliases.join("，")}
                 placeholder="多个别名用逗号分隔"
+              />
+            </label>
+            <label className="field">
+              简介
+              <textarea
+                name="biography"
+                className="min-h-20 resize-y border border-input p-3"
+                maxLength={2000}
+                defaultValue={actor?.biography}
               />
             </label>
             <label className="field">

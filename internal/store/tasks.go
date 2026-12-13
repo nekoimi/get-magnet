@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/lib/pq"
 
 	"github.com/nekoimi/get-magnet/internal/model"
 )
@@ -64,4 +65,40 @@ func (s Store) DeleteTask(ctx context.Context, id int64) error {
 		return ErrInUse
 	}
 	return err
+}
+
+// The actor URLs are canonical source identities. Batch creation never
+// modifies an existing task, including its schedule and page limit.
+func (s Store) FavoriteTasks(ctx context.Context, key string, category int64, pages int, valid func(string) bool) (int, int, error) {
+	rows, e := s.QueryContext(ctx, `SELECT src.url FROM actors a LEFT JOIN actor_sources src
+ ON a.id=src.actor_id AND src.source=$1 WHERE a.favorite`, key)
+	if e != nil {
+		return 0, 0, e
+	}
+	defer rows.Close()
+	total := 0
+	var urls []string
+	for rows.Next() {
+		var u sql.NullString
+		if e = rows.Scan(&u); e != nil {
+			return 0, 0, e
+		}
+		total++
+		if u.Valid && valid(u.String) {
+			urls = append(urls, u.String)
+		}
+	}
+	if e = rows.Err(); e != nil {
+		return 0, 0, e
+	}
+	res, e := s.ExecContext(ctx, `INSERT INTO collection_tasks(name,source,entry_url,category_id,max_pages,schedule_enabled,cron,remark)
+ SELECT '演员 · '||left(a.name,95),src.source,src.url,$2,$3,false,'',''
+ FROM actors a JOIN actor_sources src ON a.id=src.actor_id
+ WHERE a.favorite AND src.source=$1 AND src.url=ANY($4)
+ AND NOT EXISTS(SELECT 1 FROM collection_tasks t WHERE t.source=src.source AND t.entry_url=src.url AND t.category_id=$2)`, key, category, pages, pq.Array(urls))
+	if e != nil {
+		return 0, 0, e
+	}
+	n, e := res.RowsAffected()
+	return int(n), total - int(n), e
 }

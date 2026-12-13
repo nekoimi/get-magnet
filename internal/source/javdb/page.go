@@ -25,7 +25,7 @@ const pageState = `(content) => {
 // Never synthesize a URL or modify the profile's cookies.
 const confirmAge = `(() => {
 	if (location.origin !== "https://javdb.com" ||
-		!/^\/(censored|v\/[a-zA-Z0-9_-]+)\/?$/.test(location.pathname)) return false;
+		!/^\/(censored|(?:actors|v)\/[a-zA-Z0-9_-]+)\/?$/.test(location.pathname)) return false;
 	if ((` + pageState + `)("html") !== "age") return false;
 	const links = document.querySelectorAll(".over18-modal.is-active a.button.is-success.is-large[href]");
 	if (links.length !== 1) return false;

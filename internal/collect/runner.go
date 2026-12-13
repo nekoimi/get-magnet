@@ -185,6 +185,9 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 	if err != nil {
 		return err
 	}
+	if run.Kind == "actor_profile" {
+		return r.syncProfile(ctx, run, src)
+	}
 	if run.Kind == "actor_backfill" {
 		return r.backfillActors(ctx, run, src)
 	}
@@ -222,6 +225,7 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 	}
 	defer closeTab()
 	progress := func() error { return r.progress(ctx, run) }
+	var pending *model.ActorProfile
 	seen := map[string]bool{}
 	for next := run.Entry; next != "" && run.Page < run.Pages && !seen[next]; {
 		run.Page++
@@ -236,6 +240,13 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 			list, err := src.List(ctx, load, next)
 			if err != nil {
 				return err
+			}
+			if list.Profile != nil && run.Page == 1 {
+				if ok, e := r.DB.UpdateProfile(ctx, run.Source, list.Profile); e != nil {
+					return e
+				} else if !ok {
+					pending = list.Profile
+				}
 			}
 			links, next = list.Details, list.NextURL
 		}
@@ -280,6 +291,17 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 					return errors.New("保存资料失败")
 				case added:
 					run.Added++
+					if pending != nil {
+						for _, ref := range it.ActorRefs {
+							if ref.ExternalID == pending.ExternalID {
+								if _, e := r.DB.UpdateProfile(ctx, run.Source, pending); e != nil {
+									return e
+								}
+								pending = nil
+								break
+							}
+						}
+					}
 				default:
 					run.Duplicates++
 				}

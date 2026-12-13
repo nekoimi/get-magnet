@@ -110,3 +110,14 @@ func (s Store) History(ctx context.Context, f RunFilter) ([]model.Run, int, erro
 	runs, e := s.readRuns(ctx, where+" ORDER BY id DESC LIMIT $5 OFFSET $6", append(args, f.Limit, f.Offset)...)
 	return runs, total, e
 }
+
+func (s Store) EnqueueProfile(ctx context.Context, key, entry string) (int64, bool, error) {
+	var id int64
+	err := s.QueryRowContext(ctx, `INSERT INTO collection_runs(task_name,source,entry,kind,max_pages,trigger_type,status)
+ VALUES('刷新演员档案',$1,$2,'actor_profile',1,'manual','queued') ON CONFLICT DO NOTHING RETURNING id`, key, entry).Scan(&id)
+	if err != sql.ErrNoRows {
+		return id, err == nil, err
+	}
+	err = s.QueryRowContext(ctx, "SELECT id FROM collection_runs WHERE kind='actor_profile' AND source=$1 AND entry=$2 AND "+active, key, entry).Scan(&id)
+	return id, false, err
+}

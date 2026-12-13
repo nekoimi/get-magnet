@@ -44,12 +44,16 @@ const empty: Filter = {
   run: 0,
   category_id: 0,
   actor_id: 0,
+  unread: false,
   source: "",
   task_id: 0,
 };
 function initial(route: string) {
   const p = new URLSearchParams(route.split("?")[1]);
   return {
+    unread:
+      !!Number(p.get("actor_id")) &&
+      ["1", "true"].includes(p.get("unread") || ""),
     actor_id: Number(p.get("actor_id")) || 0,
     category_id: Number(p.get("category_id")) || 0,
     task_id: Number(p.get("task_id")) || 0,
@@ -63,6 +67,7 @@ function initial(route: string) {
   };
 }
 export function Library({
+  configured,
   route,
   version,
   start,
@@ -70,6 +75,7 @@ export function Library({
   refresh,
 }: {
   catalog: Catalog;
+  configured: boolean;
   refresh: () => void;
   route: string;
   version: string;
@@ -232,6 +238,25 @@ export function Library({
   }
   return (
     <>
+      {filter.unread && (
+        <div className="mb-4 text-sm flex gap-3 items-center">
+          仅显示收藏后未读的资料
+          <Button
+            size="sm"
+            variant="link"
+            onClick={() => viewActor(currentActor)}
+          >
+            查看档案并管理提醒
+          </Button>
+          <Button
+            size="sm"
+            variant="link"
+            onClick={() => change({ unread: false })}
+          >
+            显示全部
+          </Button>
+        </div>
+      )}
       {filter.run > 0 && (
         <div className="mb-4 text-sm">
           采集 #{filter.run} 新增的资料{" "}
@@ -277,7 +302,7 @@ export function Library({
               variant="ghost"
               size="icon"
               aria-label="清除演员筛选"
-              onClick={() => change({ actor_id: 0 })}
+              onClick={() => change({ unread: false, actor_id: 0 })}
             >
               <RiCloseLine />
             </Button>
@@ -657,16 +682,25 @@ export function Library({
       {actorId && (
         <ActorDetail
           id={actorId}
-          sources={catalog.sources}
+          catalog={catalog}
+          configured={configured}
+          version={version}
+          merged={(id) => {
+            if (currentActor === actorId) change({ actor_id: id });
+            viewActor(id);
+          }}
           close={() => viewActor(undefined)}
-          changed={() => retry((v) => v + 1)}
+          changed={() => {
+            retry((v) => v + 1);
+            refresh();
+          }}
         />
       )}
       {picking && (
         <ActorPicker
           close={() => pick(false)}
           pick={(a) => {
-            change({ actor_id: a.id });
+            change({ unread: false, actor_id: a.id });
             pick(false);
           }}
         />

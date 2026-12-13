@@ -13,9 +13,71 @@ import (
 
 func (h handler) actors(api *mux.Router) {
 	const path = "/actors/{id:[1-9][0-9]{0,17}}"
+	api.HandleFunc(path+"/favorite", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Favorite *bool }
+		if !parse(w, r, &body) {
+			return
+		}
+		if body.Favorite == nil {
+			http.Error(w, "请指定收藏状态", 400)
+			return
+		}
+		result(w, true, h.db.Favorite(r.Context(), id(r), *body.Favorite))
+	}).Methods("PATCH")
+	api.HandleFunc(path+"/merge", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Target int64 `json:"target_id"`
+		}
+		if !parse(w, r, &body) {
+			return
+		}
+		result(w, body.Target, h.db.MergeActors(r.Context(), id(r), body.Target))
+	}).Methods("POST")
+	api.HandleFunc(path+"/avatar", func(w http.ResponseWriter, r *http.Request) {
+		png, e := h.db.ActorAvatar(r.Context(), id(r))
+		if e != nil {
+			result(w, nil, e)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Header().Set("Vary", "Authorization")
+		w.Write(png)
+	}).Methods("GET")
+	api.HandleFunc(path+"/profile", func(w http.ResponseWriter, r *http.Request) {
+		if !h.configured {
+			http.Error(w, "请先配置远程浏览器", 400)
+			return
+		}
+		var body struct{ Source string }
+		if !parse(w, r, &body) {
+			return
+		}
+		n, created, e := h.Runner.EnqueueProfile(r.Context(), id(r), body.Source)
+		result(w, map[string]any{"id": n, "created": created}, e)
+	}).Methods("POST")
+	api.HandleFunc(path+"/read", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Through int64 }
+		if !parse(w, r, &body) {
+			return
+		}
+		if body.Through <= 0 {
+			http.Error(w, "请指定已读范围", 400)
+			return
+		}
+		result(w, true, h.db.ReadUpdates(r.Context(), id(r), body.Through))
+	}).Methods("POST")
+	api.HandleFunc("/actors/favorite-tasks", func(w http.ResponseWriter, r *http.Request) {
+		var req collect.Request
+		if !parse(w, r, &req) {
+			return
+		}
+		created, skipped, e := h.FavoriteTasks(r.Context(), req)
+		result(w, map[string]int{"created": created, "skipped": skipped}, e)
+	}).Methods("POST")
 	api.HandleFunc("/actors", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		f := store.ActorFilter{Query: q.Get("q"), Source: q.Get("source"), Sort: q.Get("sort"), Missing: q.Get("missing") == "1"}
+		f := store.ActorFilter{Favorite: q.Get("favorite") == "1", Unread: q.Get("unread") == "1", SuggestFor: number(q.Get("suggest_for")), Query: q.Get("q"), Source: q.Get("source"), Sort: q.Get("sort"), Missing: q.Get("missing") == "1"}
 		f.Limit, f.Offset = pagination(r)
 		actors, total, err := h.db.Actors(r.Context(), f)
 		if err != nil {
@@ -30,14 +92,19 @@ func (h handler) actors(api *mux.Router) {
 	}).Methods("GET")
 	save := func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Name    string
-			Aliases []string
-			Remark  string
+			Name      string
+			Aliases   []string
+			Remark    string
+			Biography string
 		}
 		if !parse(w, r, &input) {
 			return
 		}
-		a := model.Actor{ActorSummary: model.ActorSummary{ID: id(r), Name: strings.TrimSpace(input.Name)}, Remark: strings.TrimSpace(input.Remark), Aliases: []string{}}
+		a := model.Actor{Biography: strings.TrimSpace(input.Biography), ActorSummary: model.ActorSummary{ID: id(r), Name: strings.TrimSpace(input.Name)}, Remark: strings.TrimSpace(input.Remark), Aliases: []string{}}
+		if len([]rune(a.Biography)) > 2000 {
+			http.Error(w, "简介不超过 2000 字", 400)
+			return
+		}
 		if a.Name == "" || len([]rune(a.Name)) > 120 || len([]rune(a.Remark)) > 1000 || len(input.Aliases) > 50 {
 			http.Error(w, "请填写演员名称，别名最多 50 个，备注不超过 1000 字", 400)
 			return
