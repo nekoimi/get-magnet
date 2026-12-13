@@ -2,13 +2,13 @@
 .github
 .idea
 .vscode
-.agents
-.codex
+.claude
+config
 logs
 deploy
 tests
+local
 **/node_modules
 **/dist
-ui/get-magnet-ui/.git
-ui/aria-ng/.git
 *.log
+*.exe

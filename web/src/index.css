@@ -1,0 +1,162 @@
+@import "@fontsource-variable/geist/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
+@import "@fontsource-variable/archivo/wght.css";
+@import "tailwindcss";
+@import "tw-animate-css";
+@custom-variant dark (&:where(.dark, .dark *));
+@theme {
+  --breakpoint-lg: 56.3125rem;
+}
+@theme inline {
+  --font-sans: "Geist Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono Variable", Consolas, "Microsoft YaHei", monospace;
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-popover: var(--panel);
+  --color-popover-foreground: var(--fg);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--sub);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--fg);
+  --color-selection: var(--selection);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: #0062ff;
+  --color-primary-foreground: #fff;
+  --color-link: var(--link);
+  --color-destructive: var(--danger);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+}
+:root {
+  --bg: #fff;
+  --panel: #fff;
+  --fg: #0b0e14;
+  --muted: #f4f6f9;
+  --secondary: #eaedf2;
+  --sub: #5a616d;
+  --border: #dce0e6;
+  --input: #c4c9d2;
+  --selection: #e0ecfe;
+  --ring: #0062ff;
+  --link: #014fdd;
+  --danger: #c51b32;
+  --success: #037e3f;
+  --warning: #a06604;
+}
+.dark {
+  color-scheme: dark;
+  --bg: #0b0e14;
+  --panel: #13171e;
+  --fg: #f4f6f9;
+  --muted: #13171e;
+  --secondary: #1e232b;
+  --sub: #9aa0ac;
+  --border: #2b313a;
+  --input: #424853;
+  --selection: #0062ff59;
+  --ring: #5c99ff;
+  --link: #5c99ff;
+  --danger: #ff6b78;
+  --success: #02a855;
+  --warning: #f7ae0c;
+}
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-sm leading-relaxed;
+  }
+  h1,
+  h2,
+  .brand {
+    font-family: "Archivo Variable", var(--font-sans);
+  }
+  h1 {
+    @apply text-[28px] lg:text-4xl font-[650] leading-tight;
+  }
+  h2 {
+    @apply text-xl font-semibold;
+  }
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  select {
+    @apply border border-input bg-popover h-10 px-3 max-sm:h-11 max-sm:text-base;
+  }
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-slot="button"],
+[data-slot="input"] {
+  font-size: 14px;
+}
+[data-slot="input"] {
+  height: 40px;
+}
+[data-slot="table"] {
+  font-size: 14px;
+}
+[data-slot="table-head"] {
+  @apply px-4 bg-muted text-muted-foreground text-xs font-mono;
+}
+[data-slot="table-cell"] {
+  @apply h-14 px-4 py-1;
+}
+[data-slot="table-row"][data-state="selected"] {
+  background: var(--selection);
+}
+[data-slot="dialog-content"],
+[data-slot="sheet-content"] {
+  @apply bg-popover text-sm border p-0 gap-0;
+  box-shadow: 0 24px 48px -16px #0b0e1447;
+}
+[data-slot="dialog-content"] {
+  @apply sm:max-w-[504px] max-h-[92dvh] overflow-auto;
+}
+[data-slot="dialog-title"],
+[data-slot="sheet-title"]:not(.sr-only) {
+  @apply text-xl font-semibold p-5 border-b;
+}
+[data-slot="dialog-close"],
+[data-slot="sheet-close"] {
+  top: 16px;
+  right: 16px;
+}
+[data-slot="sheet-content"][data-side="right"] {
+  width: min(520px, 100vw);
+  max-width: 100vw;
+}
+[data-slot="sheet-content"][data-side="left"] {
+  width: min(288px, 92vw);
+}
+@media (max-width: 720px) {
+  [data-slot="sheet-content"][data-side="right"] {
+    width: 100vw;
+  }
+  [data-slot="input"] {
+    font-size: 16px;
+  }
+  [data-slot="input"],
+  [data-slot="button"] {
+    min-height: 44px;
+  }
+  [data-slot="table-head"],
+  [data-slot="table-cell"] {
+    padding-inline: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

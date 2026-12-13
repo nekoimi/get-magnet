@@ -15,6 +15,7 @@ import (
 
 type LoginReq struct {
 	Username string `json:"username,omitempty"`
+	Plain    string `json:"plain,omitempty"`
 	Password string `json:"password,omitempty"`
 }
 
@@ -26,6 +27,9 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, err)
 		return
 	} else {
+		if p.Plain != "" {
+			p.Password = util.Sha256Encode(p.Plain)
+		}
 		if p.Username == "" || p.Password == "" {
 			respond.Error(w, error_ext.ValidateError)
 			return
