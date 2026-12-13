@@ -22,6 +22,34 @@ func (h handler) normalize(f *store.Filter) {
 
 func (h handler) items(api *mux.Router) {
 	db := h.db
+	api.HandleFunc("/items/magnets", func(w http.ResponseWriter, r *http.Request) {
+		if !h.configured {
+			http.Error(w, "请先配置远程浏览器", 400)
+			return
+		}
+		var req struct {
+			Source string  `json:"source"`
+			Scope  string  `json:"scope"`
+			IDs    []int64 `json:"ids"`
+		}
+		if !parse(w, r, &req) {
+			return
+		}
+		n, e := h.Runner.EnqueueMagnets(r.Context(), req.Source, req.Scope, req.IDs)
+		result(w, n, e)
+	}).Methods("POST")
+	api.HandleFunc("/items/auto-category", func(w http.ResponseWriter, r *http.Request) {
+		var f store.Filter
+		if !parse(w, r, &f) {
+			return
+		}
+		if len(f.IDs) == 0 || len(f.IDs) > 100 {
+			http.Error(w, "请选择本页资料", 400)
+			return
+		}
+		n, e := db.UnlockCategory(r.Context(), f.IDs)
+		result(w, n, e)
+	}).Methods("POST")
 	api.HandleFunc("/items/move", func(w http.ResponseWriter, r *http.Request) {
 		var f store.Filter
 		if !parse(w, r, &f) {

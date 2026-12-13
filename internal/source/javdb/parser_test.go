@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/nekoimi/get-magnet/internal/model"
 )
 
 func TestLocalizedPages(t *testing.T) {
@@ -116,7 +117,7 @@ func TestDetailFallback(t *testing.T) {
 			<div class="movie-panel-info"><div class="first-block"><span class="value">EX-01</span></div></div>
 			<div id="magnets-content"><div class="item"><div>
 			  <a href="` + normal + `">Example</a>
-			  <a href="` + tc.high + `">HD</a>
+			  <a href="` + tc.high + `"><span class="tag">HD</span></a>
 			</div></div></div>`))
 		if err != nil {
 			t.Fatal(err)
@@ -148,6 +149,50 @@ func TestSoloEvidence(t *testing.T) {
 		it, _ := parseDetail(d, Default)
 		if it.CompleteCast != (extra == "") {
 			t.Fatal(extra, it)
+		}
+	}
+}
+
+func TestStrictMagnetTags(t *testing.T) {
+	const first = "magnet:?xt=urn:btih:1111111111111111111111111111111111111111"
+	const second = "magnet:?xt=urn:btih:2222222222222222222222222222222222222222"
+	for _, lang := range [][2]string{{"高清", "字幕"}, {"高畫質", "中文字幕"}, {"HD", "Subtitle"}} {
+		html := fmt.Sprintf(`<div class="video-detail"><h2>Example</h2></div>
+	<div class="movie-panel-info"><div class="first-block"><span class="value">EX-01</span></div></div>
+	<div id="magnets-content"><div class="item"><div>
+	<a href="%[1]s"><span class="name">HD-CNSUB-UC.mp4</span><span class="tag">%[3]s</span></a>
+	<a href="%[1]s"><span class="tag">%[4]s</span></a>
+	<a href="%[2]s"><span class="tag">%[3]s</span><span class="tag">%[4]s</span></a>
+	<a href="ed2k://x"><span class="tag">%[3]s</span><span class="tag">%[4]s</span></a>
+	</div></div></div>`, first, second, lang[0], lang[1])
+		doc, _ := goquery.NewDocumentFromReader(strings.NewReader(html))
+		it, e := parseDetail(doc, Default)
+		if e != nil || len(it.Links) != 2 || it.Links[0] != second || it.LinkDetails[strings.Repeat("1", 40)].Subtitle || !it.LinkDetails[strings.Repeat("2", 40)].Subtitle {
+			t.Fatal(it, e)
+		}
+	}
+}
+
+func TestMagnetHintsAndEmptyDetails(t *testing.T) {
+	d, _ := goquery.NewDocumentFromReader(strings.NewReader(`<div class="movie-list"><div><a class="box" href="/v/one?locale=en"><span class="tag">CnSub DL</span></a></div></div>`))
+	hints := map[string]bool{}
+	_, _, e := parseListWithHints(d, Default, hints)
+	if e != nil || !hints["/v/one"] {
+		t.Fatal(hints, e)
+	}
+	for _, tc := range []struct {
+		fragment string
+		want     error
+	}{
+		{`<div class="empty"></div>`, model.ErrNoMagnets},
+		{`<div class="item"><div><a href="ed2k://x">HD</a></div></div>`, model.ErrNoMagnets},
+		{`<div>unknown layout</div>`, model.ErrInvalid},
+	} {
+		doc, _ := goquery.NewDocumentFromReader(strings.NewReader(`<div class="video-detail"><h2>Example</h2></div>
+	<div class="movie-panel-info"><div class="first-block"><span class="value">EX-01</span></div></div>
+	<div id="magnets-content">` + tc.fragment + `</div>`))
+		if _, e = parseDetail(doc, Default); e != tc.want {
+			t.Fatal(e)
 		}
 	}
 }

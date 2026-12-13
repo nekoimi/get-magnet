@@ -192,6 +192,14 @@ export function TaskEditor({
       cron: "",
     },
   );
+  const autoCapable = catalog.sources.find(
+    (s) => s.key === t.source,
+  )?.auto_category;
+  const mode =
+    autoCapable &&
+    (t.category_mode ?? (t.category_id ? "fixed" : "auto")) === "auto"
+      ? "auto"
+      : "fixed";
   const set = (patch: Partial<Task>) =>
     update((prev) => ({ ...prev, ...patch }));
   const [busy, pending] = useState(false),
@@ -246,13 +254,14 @@ export function TaskEditor({
                   url: t.entry_url,
                   source: t.source,
                   category_id: t.category_id,
+                  category_mode: mode,
                   pages,
                 });
                 location.hash = "runs";
               } else
                 await api(
                   t.id ? "/tasks/" + t.id : "/tasks",
-                  { ...t, max_pages: pages },
+                  { ...t, category_mode: mode, max_pages: pages },
                   undefined,
                   t.id ? "PUT" : "POST",
                 );
@@ -284,7 +293,14 @@ export function TaskEditor({
               <select
                 required
                 value={t.source}
-                onChange={(e) => set({ source: e.target.value })}
+                onChange={(e) =>
+                  set({
+                    source: e.target.value,
+                    category_mode: undefined,
+                    category_id: 0,
+                    entry_url: "",
+                  })
+                }
               >
                 {catalog.sources.map((s) => (
                   <option key={s.key} value={s.key}>
@@ -293,6 +309,26 @@ export function TaskEditor({
                 ))}
               </select>
             </label>
+            {t.source === "javdb" && (
+              <div className="flex items-center gap-2 flex-wrap">
+                {["有码磁力", "中文字幕"].map((label, i) => {
+                  const url =
+                    "https://javdb.com/censored?vft=" + (i + 1) + "&vst=2";
+                  return (
+                    <Button
+                      key={label}
+                      type="button"
+                      size="sm"
+                      variant={t.entry_url === url ? "default" : "outline"}
+                      onClick={() => set({ entry_url: url })}
+                    >
+                      {label}
+                    </Button>
+                  );
+                })}
+                <span className="hint">也可填写自定义地址</span>
+              </div>
+            )}
             <label className="field">
               采集地址
               <Input
@@ -324,34 +360,70 @@ export function TaskEditor({
                   : catalog.sources.find((s) => s.key === t.source)
                       ?.description)}
             </p>
-            <div className="grid gap-2">
-              <div className="flex justify-between">
-                <label htmlFor="category">归属分类</label>
-                <button
-                  className="inline-flex items-center text-link gap-1"
-                  type="button"
-                  onClick={() => add(true)}
+            {autoCapable && (
+              <label className="field">
+                分类方式
+                <select
+                  value={mode}
+                  onChange={(e) =>
+                    set({
+                      category_mode:
+                        e.target.value === "auto" ? "auto" : "fixed",
+                      category_id: 0,
+                    })
+                  }
                 >
-                  <RiAddLine size={14} />
-                  新建分类
-                </button>
+                  <option value="auto">自动分类</option>
+                  <option value="fixed">固定分类</option>
+                </select>
+              </label>
+            )}
+            {mode === "auto" ? (
+              <div className="border bg-muted/40 grid gap-2 p-3 text-sm">
+                <div className="flex justify-between">
+                  <span>同一条磁力含高清和中字</span>
+                  <strong className="text-link">中文字幕</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>其余有码影片</span>
+                  <strong>有码磁力</strong>
+                </div>
+                <p className="hint">
+                  类型不明且未命中高清中字的影片保留在未分类。手动锁定的分类不变。
+                </p>
               </div>
-              <select
-                id="category"
-                required
-                value={t.category_id || ""}
-                onChange={(e) => set({ category_id: +e.target.value })}
-              >
-                <option value="" disabled>
-                  选择分类
-                </option>
-                {catalog.categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
+            ) : (
+              <div className="grid gap-2">
+                <div className="flex justify-between">
+                  <label htmlFor="category">归属分类</label>
+                  <button
+                    className="inline-flex items-center text-link gap-1"
+                    type="button"
+                    onClick={() => add(true)}
+                  >
+                    <RiAddLine size={14} />
+                    新建分类
+                  </button>
+                </div>
+                <select
+                  id="category"
+                  required
+                  value={t.category_id || ""}
+                  onChange={(e) => set({ category_id: +e.target.value })}
+                >
+                  <option value="" disabled>
+                    选择分类
                   </option>
-                ))}
-              </select>
-            </div>
+                  {catalog.categories
+                    .filter((c) => !autoCapable || !c.code)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
             {kind !== "detail" && (
               <label className="field">
                 最多采集页数

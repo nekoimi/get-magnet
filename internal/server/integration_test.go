@@ -24,10 +24,12 @@ import (
 )
 
 type fakeBrowser struct {
-	block     bool
-	manual    bool
-	waiting   chan struct{}
-	confirmed chan struct{}
+	promote     bool
+	wrongNumber bool
+	block       bool
+	manual      bool
+	waiting     chan struct{}
+	confirmed   chan struct{}
 }
 
 func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.Page, func(), error) {
@@ -64,10 +66,17 @@ func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.
 			return "<div></div>", raw, nil
 		}
 		number := "abc-01"
+		if b.wrongNumber {
+			number = "BAD-001"
+		}
+		extra := ""
+		if b.promote {
+			extra = `<a href="magnet:?xt=urn:btih:3333333333333333333333333333333333333333"><span class="tag">HD</span><span class="tag">Subtitle</span></a>`
+		}
 		if strings.HasSuffix(raw, "new") {
 			number = "abc-03"
 		}
-		return `<div class="video-detail"><h2>=sample</h2></div><div class="movie-panel-info"><div class="first-block"><span class="value">` + number + `</span></div><div class="panel-block"><span class="value"><a class="actor-female" href="/actors/AB12">演员甲</a></span></div></div><div id="magnets-content"><div class="item"><div><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">HD</a></div></div></div>`, raw, nil
+		return `<div class="video-detail"><h2>=sample</h2></div><div class="movie-panel-info"><div class="first-block"><span class="value">` + number + `</span></div><div class="panel-block"><span class="value"><a class="actor-female" href="/actors/AB12">演员甲</a></span></div></div><div id="magnets-content"><div class="item"><div><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111"><span class="tag">HD</span></a>` + extra + `</div></div></div>`, raw, nil
 	}, func() {}, nil
 }
 
@@ -155,7 +164,7 @@ func TestIntegration(t *testing.T) {
 	call("POST", "/api/runs", temporary)
 	runner.Wait()
 	list, err := runs(ctx, 0)
-	if err != nil || len(list) != 1 || list[0].Status != "partial" || list[0].Added != 1 || list[0].Failed != 1 {
+	if err != nil || len(list) != 1 || list[0].Status != "partial" || list[0].Added != 1 || list[0].AddedCensored != 1 || list[0].CategoryMode != "auto" || list[0].Failed != 1 {
 		t.Fatal(list, err)
 	}
 	call("POST", "/api/runs", temporary)
@@ -343,7 +352,7 @@ func TestIntegration(t *testing.T) {
 	if !strings.Contains(call("GET", "/api/runs?task_id=2&status=completed&page=1&size=1", ""), `"total":1`) {
 		t.Fatal("history")
 	}
-	if !strings.Contains(call("GET", "/api/items?category_id=1&source=javdb", ""), `"total":1`) {
+	if !strings.Contains(call("GET", "/api/items?category_id=2&source=javdb", ""), `"total":1`) {
 		t.Fatal("category overwritten")
 	}
 	call("POST", "/api/items/move", `{"ids":[1],"category_id":4}`)
@@ -435,7 +444,7 @@ func TestIntegration(t *testing.T) {
 		}
 	}
 	tasks, e := db.Tasks(ctx)
-	if e != nil || tasks[0].Enabled || tasks[0].CategoryID != 2 {
+	if e != nil || tasks[0].Enabled || tasks[0].CategoryMode != "auto" || tasks[0].CategoryID != 0 {
 		t.Fatal(tasks, e)
 	}
 	n, _, e := sched.Run(ctx, tasks[0].ID)
@@ -492,6 +501,33 @@ func TestIntegration(t *testing.T) {
 		t.Fatal(v)
 	}
 
+	// Explicit refresh bypasses the freshness check and never changes source
+	// identity, actor credits or the original run, even on a failed attempt.
+	call("POST", "/api/items/auto-category", `{"ids":[1]}`)
+	runner.Browser = fakeBrowser{wrongNumber: true}
+	call("POST", "/api/items/magnets", `{"source":"javdb","scope":"selected","ids":[1]}`)
+	runner.Wait()
+	list, _ = runs(ctx, 0)
+	if list[0].Failed != 1 || list[0].Kind != "magnet_refresh" || !strings.Contains(call("GET", "/api/items/1", ""), `"category_name":"有码磁力"`) {
+		t.Fatal(list[0])
+	}
+	runner.Browser = fakeBrowser{promote: true}
+	call("POST", "/api/items/magnets", `{"source":"javdb","scope":"failed"}`)
+	runner.Wait()
+	list, _ = runs(ctx, 0)
+	if list[0].Status != "completed" || list[0].Upgraded != 1 || list[0].Updated != 1 || list[0].AddedLinks != 1 || list[0].Page != 1 {
+		t.Fatal(list[0])
+	}
+	const preferred = "magnet:?xt=urn:btih:3333333333333333333333333333333333333333"
+	if txt := call("POST", "/api/items/export", `{"format":"txt","ids":[1]}`); strings.TrimSpace(txt) != preferred {
+		t.Fatal(txt)
+	}
+	if csv := call("POST", "/api/items/export", `{"format":"csv","ids":[1]}`); !strings.Contains(csv, ","+preferred+",") {
+		t.Fatal(csv)
+	}
+	if raw := call("GET", "/api/items/1", ""); !strings.Contains(raw, `"category_name":"中文字幕"`) || !strings.Contains(raw, `"run_id":1`) {
+		t.Fatal(raw)
+	}
 }
 
 type fixtureSource struct{}

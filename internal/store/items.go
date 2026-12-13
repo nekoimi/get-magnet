@@ -26,6 +26,8 @@ func (s Store) HasPath(ctx context.Context, origin, path string) (bool, error) {
 
 type SaveResult struct {
 	Added, Updated bool
+	Category       string
+	Upgraded       bool
 	Links          int
 }
 
@@ -82,36 +84,34 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 	e = tx.QueryRowContext(ctx, `INSERT INTO item_sources(item_id,origin,path,url,number,title,task_id,run_id,collected_at,complete_cast,original_cast)
  VALUES($1,$2,$3,$4,$5,$6,nullif($7::bigint,0),nullif($8::bigint,0),$9,$10,$11)
  ON CONFLICT DO NOTHING RETURNING id`, it.ID, it.Origin, it.Path, it.URL, it.RawNumber, it.Title, it.TaskID, runID, it.Created, it.CompleteCast && !pending && len(it.ActorRefs) == 1, cast).Scan(&sourceID)
+	newSource := e == nil
 	if e == sql.ErrNoRows {
 		var existing int64
-		if e = tx.QueryRowContext(ctx, "SELECT item_id FROM item_sources WHERE origin=$1 AND path=$2", it.Origin, it.Path).Scan(&existing); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT id,item_id FROM item_sources WHERE origin=$1 AND path=$2", it.Origin, it.Path).Scan(&sourceID, &existing); e != nil {
 			return result, e
 		}
 		if existing != it.ID {
 			return result, ErrConflict
 		}
-		return result, nil
-	}
-	if e != nil {
+		if !it.MagnetsChecked {
+			return result, nil
+		}
+	} else if e != nil {
 		return result, e
 	}
-	count := 0
-	for _, link := range it.Links {
-		hash := model.LinkHash(link)
-		meta := it.LinkDetails[hash]
-		r, e := tx.ExecContext(ctx, `INSERT INTO item_links(item_id,source_id,info_hash,url,name,size_label,hd,subtitle,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, it.ID, sourceID, hash, link, meta.Name, meta.Size, meta.HD, meta.Subtitle, it.Created)
-		if e != nil {
-			return result, e
-		}
-		n, e := r.RowsAffected()
-		if e != nil {
-			return result, e
-		}
-		count += int(n)
+	if it.RefreshSourceID != 0 && (newSource || it.RefreshSourceID != sourceID) {
+		return result, ErrConflict
 	}
-	if e = saveCast(ctx, tx, it, nil, added && runID > 0, sourceID, locked); e != nil {
+	var saved SaveResult
+	saved.Added = added
+	saved.Updated = !added && newSource
+	if e = saveMagnets(ctx, tx, it, sourceID, &saved); e != nil {
 		return result, e
+	}
+	if newSource {
+		if e = saveCast(ctx, tx, it, nil, added && runID > 0, sourceID, locked); e != nil {
+			return result, e
+		}
 	}
 	if !added {
 		if _, e = tx.ExecContext(ctx, "UPDATE items SET updated_at=now() WHERE id=$1", it.ID); e != nil {
@@ -121,7 +121,7 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 	if e = tx.Commit(); e != nil {
 		return result, e
 	}
-	return SaveResult{added, !added, count}, nil
+	return saved, nil
 }
 
 type Filter struct {
@@ -202,14 +202,14 @@ func (s Store) Items(ctx context.Context, f Filter, limit, offset int, visit fun
 	query := `SELECT id,origin,number,title,
  COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name) ORDER BY ia.position,a.id)
  FROM visible_credits ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id),'[]'),source_url,
- ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.id),
- (SELECT json_agg(json_build_object('origin',s.origin,'name',l.name,'size',l.size_label,'hd',l.hd,'subtitle',l.subtitle) ORDER BY l.id)
+ ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.magnet_rank,l.id),
+ (SELECT json_agg(json_build_object('origin',s.origin,'name',l.name,'size',l.size_label,'hd',l.magnet_rank<40 AND l.hd,'subtitle',l.magnet_rank<40 AND l.subtitle) ORDER BY l.magnet_rank,l.id)
  FROM item_links l JOIN item_sources s ON s.id=l.source_id WHERE l.item_id=items.id),
  (SELECT json_agg(json_build_object('origin',s.origin,'title',s.title,'number',s.number,'url',s.url,'created',s.collected_at,
  'task',coalesce(r.task_name,''),'run_id',coalesce(s.run_id,0),
  'cast',coalesce((SELECT array_agg(c.name ORDER BY c.position) FROM item_source_actors c WHERE c.source_id=s.id),string_to_array(s.original_cast,', '))) ORDER BY s.collected_at,s.id)
  FROM item_sources s LEFT JOIN collection_runs r ON r.id=s.run_id WHERE s.item_id=items.id),
- created_at,category_id,
+ created_at,category_locked,(SELECT max(last_checked_at) FROM item_sources WHERE item_id=items.id),category_id,
  (SELECT name FROM categories WHERE id=items.category_id),coalesce(task_id,0),
  coalesce((SELECT task_name FROM collection_runs WHERE id=items.run_id),''),coalesce(run_id,0) FROM items` + w + " ORDER BY created_at DESC,id DESC"
 	if limit > 0 {
@@ -226,7 +226,7 @@ func (s Store) Items(ctx context.Context, f Filter, limit, offset int, visit fun
 	for rows.Next() {
 		var it model.Item
 		var cast, links, sources []byte
-		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.Created, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
+		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.Created, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
 			return 0, err
 		}
 		if err = json.Unmarshal(cast, &it.Actors); err != nil {

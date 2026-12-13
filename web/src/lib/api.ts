@@ -1,4 +1,5 @@
 export type Category = {
+  code?: string;
   id: number;
   name: string;
   color: string;
@@ -9,8 +10,14 @@ export type Category = {
   items: number;
   updated_at: string;
 };
-export type Source = { key: string; name: string; description: string };
+export type Source = {
+  auto_category?: boolean;
+  key: string;
+  name: string;
+  description: string;
+};
 export type Task = {
+  category_mode?: "auto" | "fixed";
   id: number;
   name: string;
   source: string;
@@ -61,6 +68,8 @@ export type ActorDetailData = Actor & {
   recent: Pick<Item, "id" | "number" | "title" | "created">[];
 };
 export type Item = {
+  category_locked: boolean;
+  last_checked_at: string | null;
   sources: {
     origin: string;
     url: string;
@@ -92,6 +101,11 @@ export type Item = {
   links: string[];
 };
 export type Run = {
+  category_mode: string;
+  added_subtitles: number;
+  added_censored: number;
+  upgraded: number;
+  skipped: number;
   id: number;
   entry: string;
   started: string | null;

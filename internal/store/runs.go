@@ -9,21 +9,23 @@ import (
 	"github.com/nekoimi/get-magnet/internal/model"
 )
 
-const runColumns = `id,COALESCE(task_id,0),task_name,source,COALESCE(category_id,0),category_name,
+const runColumns = `id,COALESCE(task_id,0),task_name,source,COALESCE(category_id,0),category_name,category_mode,added_subtitles,added_censored,upgraded,skipped,
  entry,kind,max_pages,trigger_type,status,page,added,updated_items,added_links,duplicates,failed,errors,queued_at,started_at,finished_at`
 const active = `status IN ('queued','running','waiting_age')`
 
 func scanRun(row scanner) (r model.Run, err error) {
-	err = row.Scan(&r.ID, &r.TaskID, &r.TaskName, &r.Source, &r.CategoryID, &r.CategoryName, &r.Entry, &r.Kind, &r.Pages,
+	err = row.Scan(&r.ID, &r.TaskID, &r.TaskName, &r.Source, &r.CategoryID, &r.CategoryName, &r.CategoryMode, &r.AddedSubtitles, &r.AddedCensored, &r.Upgraded, &r.Skipped, &r.Entry, &r.Kind, &r.Pages,
 		&r.Trigger, &r.Status, &r.Page, &r.Added, &r.Updated, &r.AddedLinks, &r.Duplicates, &r.Failed, pq.Array(&r.Errors), &r.Queued, &r.Started, &r.Finished)
 	return
 }
 
 func (s Store) Enqueue(ctx context.Context, r model.Run) (int64, bool, error) {
 	var id int64
-	err := s.QueryRowContext(ctx, `INSERT INTO collection_runs(task_id,task_name,source,category_id,category_name,entry,kind,max_pages,trigger_type,status)
- SELECT NULLIF($1::bigint,0),$2,$3,id,name,$5,$6,$7,$8,'queued' FROM categories WHERE id=$4
- ON CONFLICT DO NOTHING RETURNING id`, r.TaskID, r.TaskName, r.Source, r.CategoryID, r.Entry, r.Kind, r.Pages, r.Trigger).Scan(&id)
+	err := s.QueryRowContext(ctx, `INSERT INTO collection_runs(task_id,task_name,source,category_id,category_name,entry,kind,max_pages,trigger_type,status,category_mode)
+ SELECT NULLIF($1::bigint,0),$2,$3,c.id,coalesce(c.name,'自动分类'),$5,$6,$7,$8,'queued',coalesce(nullif($9,''),'fixed')
+ FROM (SELECT 1) AS seed LEFT JOIN categories c ON c.id=$4 AND $9<>'auto'
+ WHERE $9='auto' OR c.id IS NOT NULL
+ ON CONFLICT DO NOTHING RETURNING id`, r.TaskID, r.TaskName, r.Source, r.CategoryID, r.Entry, r.Kind, r.Pages, r.Trigger, r.CategoryMode).Scan(&id)
 	if err == sql.ErrNoRows && r.TaskID > 0 {
 		err = s.QueryRowContext(ctx, "SELECT id FROM collection_runs WHERE task_id=$1 AND "+active, r.TaskID).Scan(&id)
 		return id, false, err
@@ -63,7 +65,9 @@ func (s Store) CancelQueued(ctx context.Context, id int64) (bool, error) {
 }
 
 func (s Store) Progress(ctx context.Context, r model.Run) error {
-	_, err := s.ExecContext(ctx, `UPDATE collection_runs SET page=$2,added=$3,duplicates=$4,failed=$5,errors=$6,status=$7,updated_items=$8,added_links=$9,finished_at=CASE WHEN $7 IN ('running','waiting_age') THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status, r.Updated, r.AddedLinks)
+	_, err := s.ExecContext(ctx, `UPDATE collection_runs SET page=$2,added=$3,duplicates=$4,failed=$5,errors=$6,status=$7,
+ updated_items=$8,added_links=$9,added_subtitles=$10,added_censored=$11,upgraded=$12,skipped=$13,
+ finished_at=CASE WHEN $7 IN ('running','waiting_age') THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status, r.Updated, r.AddedLinks, r.AddedSubtitles, r.AddedCensored, r.Upgraded, r.Skipped)
 	return err
 }
 

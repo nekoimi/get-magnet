@@ -5,6 +5,8 @@ import {
   RiArrowLeftSLine,
   RiArrowRightSLine,
   RiCalendarLine,
+  RiRefreshLine,
+  RiLockLine,
   RiDownload2Line,
   RiFileCopyLine,
   RiSearchLine,
@@ -98,6 +100,13 @@ export function Library({
   const [notice, say] = useState(""),
     [fallback, manual] = useState("");
   const [moving, move] = useState<number[]>([]);
+  const [magnetIDs, setMagnetIDs] = useState<number[]>([]);
+  const magnetSource = catalog.sources.find((s) => s.auto_category);
+  function checkMagnets(ids: number[]) {
+    setMagnetIDs(ids);
+    details(undefined);
+    open("magnets");
+  }
   const search = useRef<HTMLInputElement>(null);
   const { page, size, ...filter } = query;
   const [actorId, viewActor] = useState<number>(),
@@ -390,6 +399,16 @@ export function Library({
               </Button>
             </>
           )}
+          {magnetSource && (
+            <Button
+              variant="outline"
+              disabled={!configured || !total || !!error}
+              onClick={() => checkMagnets(chosen.map((it) => it.id))}
+            >
+              <RiRefreshLine />
+              {chosen.length ? "刷新所选磁力" : "磁力补全"}
+            </Button>
+          )}
           <Button
             variant="outline"
             disabled={!total || !!error}
@@ -453,7 +472,7 @@ export function Library({
                     分类 / 来源
                   </TableHead>
                   <TableHead className="hidden md:table-cell w-22 text-right">
-                    链接数
+                    磁力
                   </TableHead>
                   <TableHead className="hidden min-[1100px]:table-cell w-48">
                     采集时间 <RiArrowDownLine size={15} className="inline" />
@@ -523,6 +542,14 @@ export function Library({
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-right font-mono">
                       {it.links.length}
+                      <div className="text-xs font-sans flex gap-1 justify-end">
+                        {it.link_info?.[0]?.hd && (
+                          <span className="text-success">HD</span>
+                        )}
+                        {it.link_info?.[0]?.subtitle && (
+                          <span className="text-link">中字</span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="hidden min-[1100px]:table-cell text-[13px] font-mono">
                       {timestamp(it.created)}
@@ -597,6 +624,12 @@ export function Library({
                 <h2>{item.title}</h2>
                 <p>
                   分类　　　{item.category_name}{" "}
+                  {item.category_locked && (
+                    <span className="hint inline-flex items-center gap-1">
+                      <RiLockLine size={14} />
+                      已锁定
+                    </span>
+                  )}
                   <Button
                     variant="link"
                     onClick={() => {
@@ -685,6 +718,25 @@ export function Library({
                   采集时间　
                   <time className="font-mono">{timestamp(item.created)}</time>
                 </p>
+                {magnetSource &&
+                  item.sources?.some((s) => s.origin === magnetSource.name) && (
+                    <div className="flex flex-wrap gap-2 justify-between items-center">
+                      <span className="hint">
+                        {item.last_checked_at
+                          ? "上次磁力检查　" + timestamp(item.last_checked_at)
+                          : "磁力属性待补全"}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!configured}
+                        onClick={() => checkMagnets([item.id])}
+                      >
+                        <RiRefreshLine />
+                        重新获取磁力
+                      </Button>
+                    </div>
+                  )}
                 <div className="flex items-center justify-between">
                   <strong>磁力链接 ({item.links.length})</strong>
                   <Button variant="ghost" onClick={() => copy(item.links)}>
@@ -784,6 +836,7 @@ export function Library({
           <DialogTitle>
             {
               {
+                magnets: "检查并补全磁力",
                 move: "移动分类",
                 dates: "采集日期",
                 export: "导出资料",
@@ -804,14 +857,35 @@ export function Library({
                 }
                 change({ from, until });
               }
+              if (modal === "magnets") {
+                pending(true);
+                try {
+                  await api("/items/magnets", {
+                    source: magnetSource?.key,
+                    scope: magnetIDs.length ? "selected" : form.get("scope"),
+                    ids: magnetIDs,
+                  });
+                  refresh();
+                  location.hash = "runs";
+                } catch (e) {
+                  warn(message(e));
+                  return;
+                } finally {
+                  pending(false);
+                }
+              }
               if (modal === "move") {
                 pending(true);
                 try {
-                  const n = await api<number>("/items/move", {
-                    category_id: Number(form.get("category_id")),
-                    ids: moving,
-                  });
-                  say("已移动 " + n + " 条资料");
+                  const auto = form.get("category_id") === "auto";
+                  const n = await api<number>(
+                    auto ? "/items/auto-category" : "/items/move",
+                    {
+                      category_id: auto ? 0 : Number(form.get("category_id")),
+                      ids: moving,
+                    },
+                  );
+                  say((auto ? "已恢复自动分类 " : "已移动 ") + n + " 条资料");
                   select([]);
                   refresh();
                   retry(tick + 1);
@@ -841,19 +915,48 @@ export function Library({
             }}
           >
             <div className="p-6 grid gap-4">
-              {modal === "move" ? (
+              {modal === "magnets" ? (
+                <>
+                  {magnetIDs.length ? (
+                    <p>
+                      重新获取所选 {magnetIDs.length} 条资料中的{" "}
+                      {magnetSource?.name} 磁力。
+                    </p>
+                  ) : (
+                    <label className="field">
+                      检查范围
+                      <select name="scope" defaultValue="missing">
+                        <option value="missing">仅补全缺失属性</option>
+                        <option value="failed">重试失败资料</option>
+                        <option value="all">重新检查全部资料</option>
+                      </select>
+                      <span className="hint">
+                        范围覆盖全库 {magnetSource?.name}{" "}
+                        来源，不受当前筛选条件影响。
+                      </span>
+                    </label>
+                  )}
+                  <p className="hint">
+                    逐条访问详情，保留已有磁力并更新优选。自动分类会同步更新，已锁定的分类保持不变。可在执行记录中查看进度或停止。
+                  </p>
+                </>
+              ) : modal === "move" ? (
                 <label className="field">
                   将 {moving.length} 条资料移至
                   <select name="category_id" required defaultValue="">
                     <option value="" disabled>
                       请选择分类
                     </option>
+                    {magnetSource && <option value="auto">恢复自动分类</option>}
                     {catalog.categories.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>
                     ))}
                   </select>
+                  <span className="hint">
+                    手动移动会锁定分类。恢复自动分类前需先补全磁力属性。
+                  </span>
                 </label>
               ) : modal === "dates" ? (
                 <>
@@ -934,15 +1037,17 @@ export function Library({
                 </Button>
               )}
               <Button type="submit" disabled={busy}>
-                {modal === "move"
-                  ? "确认移动"
-                  : modal === "dates"
-                    ? "应用"
-                    : modal === "export"
-                      ? busy
-                        ? "正在导出…"
-                        : "确认导出"
-                      : "完成"}
+                {modal === "magnets"
+                  ? "开始检查"
+                  : modal === "move"
+                    ? "确认移动"
+                    : modal === "dates"
+                      ? "应用"
+                      : modal === "export"
+                        ? busy
+                          ? "正在导出…"
+                          : "确认导出"
+                        : "完成"}
               </Button>
             </div>
           </form>

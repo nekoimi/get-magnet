@@ -22,7 +22,7 @@ func (h handler) runs(api *mux.Router) {
 		if !parse(w, r, &req) {
 			return
 		}
-		n, created, e := h.Runner.Enqueue(r.Context(), model.Task{Name: "临时采集", Source: req.Source, URL: req.URL, Pages: req.Pages, CategoryID: req.CategoryID}, "manual")
+		n, created, e := h.Runner.Enqueue(r.Context(), model.Task{CategoryMode: req.CategoryMode, Name: "临时采集", Source: req.Source, URL: req.URL, Pages: req.Pages, CategoryID: req.CategoryID}, "manual")
 		result(w, map[string]any{"id": n, "created": created}, e)
 	}).Methods("POST")
 	api.HandleFunc("/runs", func(w http.ResponseWriter, r *http.Request) {

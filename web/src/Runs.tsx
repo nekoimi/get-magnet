@@ -51,7 +51,8 @@ function Status({ run: r }: { run: Run }) {
     </Badge>
   );
 }
-const isCast = (r: Run) =>
+const isMaintenance = (r: Run) =>
+  r.kind === "magnet_refresh" ||
   r.kind === "actor_backfill" ||
   r.kind === "actor_profile" ||
   r.kind === "actor_match";
@@ -62,7 +63,7 @@ function Counts({ run: r }: { run: Run }) {
         ? "自动合并 " + r.updated_items + " 组"
         : r.kind === "actor_profile"
           ? "刷新 " + r.updated_items + " 份档案"
-          : isCast(r)
+          : r.kind === "actor_backfill"
             ? "补全 " + r.updated_items + " 条资料"
             : "新增 " +
               r.added +
@@ -73,6 +74,17 @@ function Counts({ run: r }: { run: Run }) {
               "　重复 " +
               r.duplicates}
       　失败 {r.failed}
+      {r.skipped > 0 && <>　无磁力 {r.skipped}</>}
+      {r.category_mode === "auto" && (
+        <span className="hint block mt-1">
+          {r.kind !== "magnet_refresh" && (
+            <>
+              新增中字 {r.added_subtitles}　新增有码 {r.added_censored}　
+            </>
+          )}
+          升级为中字 {r.upgraded}
+        </span>
+      )}
     </p>
   );
 }
@@ -125,7 +137,7 @@ export function Runs({
             <Status run={active} />
             <strong>
               {active.task_name} ·{" "}
-              {isCast(active)
+              {isMaintenance(active)
                 ? active.page + " / " + active.max_pages + " 条"
                 : "第 " + (active.page || 1) + " / " + active.max_pages + " 页"}
             </strong>
@@ -272,7 +284,7 @@ export function Runs({
                         ? "身份匹配"
                         : run.kind === "actor_profile"
                           ? "档案刷新"
-                          : isCast(run)
+                          : isMaintenance(run)
                             ? "信息补全"
                             : run.category_name}
                     </span>
@@ -281,7 +293,7 @@ export function Runs({
                     <Status run={run} />
                   </TableCell>
                   <TableCell className="text-right font-mono">
-                    {isCast(run)
+                    {isMaintenance(run)
                       ? run.updated_items
                       : run.added + " / " + (run.updated_items || 0)}
                   </TableCell>
@@ -347,16 +359,16 @@ export function Runs({
                     ? "身份匹配"
                     : r.kind === "actor_profile"
                       ? "档案刷新"
-                      : isCast(r)
+                      : isMaintenance(r)
                         ? "信息补全"
                         : r.category_name}{" "}
                   · {r.trigger === "manual" ? "手动" : "定时"}
-                  {r.max_pages && !isCast(r)
+                  {r.max_pages && !isMaintenance(r)
                     ? " · 最多 " + r.max_pages + " 页"
                     : ""}
                 </p>
                 <p>入队时间　{timestamp(r.queued_at)}</p>
-                {r.kind && !isCast(r) && (
+                {r.kind && !isMaintenance(r) && (
                   <p>
                     入口类型　
                     {r.kind === "detail"

@@ -452,9 +452,12 @@ function Console({ logout }: { logout: () => void }) {
                           ? "刷新档案"
                           : last.kind === "actor_backfill"
                             ? "补全演员"
-                            : "新增"}{" "}
+                            : last.kind === "magnet_refresh"
+                              ? "更新磁力"
+                              : "新增"}{" "}
                       <strong className="text-foreground font-mono">
-                        {last.kind === "actor_match" ||
+                        {last.kind === "magnet_refresh" ||
+                        last.kind === "actor_match" ||
                         last.kind === "actor_backfill" ||
                         last.kind === "actor_profile"
                           ? last.updated_items

@@ -13,7 +13,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/source"
 )
 
-const Default = "https://javdb.com/censored?vft=2&vst=2"
+const Default = "https://javdb.com/censored?vft=1&vst=2"
 
 var detailPath = regexp.MustCompile("^/v/[a-zA-Z0-9_-]+/?$")
 
@@ -28,7 +28,7 @@ func Entry(raw string) (string, bool, error) {
 type Source struct{}
 
 func (Source) Info() source.Info {
-	return source.Info{Key: "javdb", Name: "JavDB", Description: "支持 /censored 列表、/actors/ 演员主页和 /v/ 详情地址"}
+	return source.Info{AutoCategory: true, Key: "javdb", Name: "JavDB", Description: "支持 /censored 列表、/actors/ 演员主页和 /v/ 详情地址"}
 }
 
 func (Source) Validate(raw string) (source.Entry, error) {
@@ -39,7 +39,7 @@ func (Source) Validate(raw string) (source.Entry, error) {
 	} else if actorRef("", u).ExternalID != "" {
 		kind = "actor"
 	}
-	return source.Entry{URL: u, Kind: kind}, e
+	return source.Entry{URL: u, Kind: kind, Censored: kind == "list"}, e
 }
 
 func (Source) Identity(raw string) (string, error) {
@@ -87,8 +87,9 @@ func (Source) List(ctx context.Context, page browser.Page, raw string) (source.L
 	if e != nil {
 		return source.ListResult{}, e
 	}
-	links, next, e := parseList(doc, raw)
-	result := source.ListResult{Details: links, NextURL: next}
+	hints := make(map[string]bool)
+	links, next, e := parseListWithHints(doc, raw, hints)
+	result := source.ListResult{Details: links, NextURL: next, SubtitleHints: hints}
 	if ref.ExternalID != "" {
 		result.Profile = profile(doc, ref, capture.PNG)
 	}

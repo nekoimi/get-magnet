@@ -61,7 +61,7 @@ func run() error {
 	defer engine.Close()
 	data := store.Store{DB: engine.DB().DB}
 	sources := source.NewRegistry(javdb.Source{})
-	seed := model.Task{Name: "JavDB · 中文字幕", Source: "javdb", URL: javdb.Default, Pages: 3, Cron: cfg.LegacyCron}
+	seed := model.Task{Name: "JavDB · 有码磁力", Source: "javdb", URL: javdb.Default, Pages: 3, Cron: cfg.LegacyCron}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	// Only the active instance may mark abandoned runs and launch new ones.

@@ -28,7 +28,7 @@ func TestPreview(t *testing.T) {
 
 func TestRequest(t *testing.T) {
 	r := Runner{Sources: source.NewRegistry(javdb.Source{})}
-	for _, input := range []Request{{}, {Source: "missing", CategoryID: 1, URL: javdb.Default}, {Source: "javdb", URL: javdb.Default}, {Source: "javdb", CategoryID: 1, URL: javdb.Default, Pages: 21}} {
+	for _, input := range []Request{{}, {Source: "missing", CategoryID: 1, URL: javdb.Default}, {Source: "javdb", CategoryMode: "fixed", URL: javdb.Default}, {Source: "javdb", CategoryID: 1, URL: javdb.Default, Pages: 21}} {
 		if _, _, err := r.Validate(input); err == nil {
 			t.Fatal(input)
 		}

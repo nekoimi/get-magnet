@@ -31,7 +31,7 @@ const item = {
   ],
   created: "2026-12-12T20:00:00Z",
 };
-function setup(runs: object[] = []) {
+function setup(runs: object[] = [], javdb = false) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
@@ -117,9 +117,21 @@ function setup(runs: object[] = []) {
       });
     if (path === "/api/sources")
       return Response.json({
-        data: [{ key: "sample", name: "示例来源", description: "采集示例" }],
+        data: javdb
+          ? [
+              {
+                key: "javdb",
+                name: "JavDB",
+                auto_category: true,
+                description: "JavDB",
+              },
+            ]
+          : [{ key: "sample", name: "示例来源", description: "采集示例" }],
       });
-    if (path === "/api/sources/sample/validate")
+    if (
+      path === "/api/sources/sample/validate" ||
+      path === "/api/sources/javdb/validate"
+    )
       return Response.json({
         data: {
           kind: String(init.body).includes("/actors/")
@@ -537,4 +549,45 @@ test("资料详情保留跨站原始编号和标题", async () => {
   await screen.findByText("示例站点");
   await screen.findByText("另一种标题");
   await screen.findByText("abc01");
+});
+
+test("JavDB 预置入口使用自动分类，也可切换到自定义分类", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#tasks");
+  const { user, fetcher } = setup([], true);
+  await screen.findByText("还没有采集任务");
+  await user.click(screen.getByText("新建任务"));
+  await user.type(await screen.findByLabelText("任务名称"), "每日磁力");
+  await user.click(screen.getByRole("button", { name: "有码磁力" }));
+  await screen.findByText("已识别为列表页");
+  expect(screen.queryByLabelText("归属分类")).toBeNull();
+  await user.selectOptions(screen.getByLabelText("分类方式"), "fixed");
+  await user.selectOptions(screen.getByLabelText("归属分类"), "1");
+  await user.selectOptions(screen.getByLabelText("分类方式"), "auto");
+  await user.click(screen.getByText("保存任务"));
+  const save = fetcher.mock.calls.find(
+    ([path, r]) => path === "/api/tasks" && r.method === "POST",
+  );
+  expect(JSON.parse(String(save?.[1].body))).toMatchObject({
+    category_id: 0,
+    category_mode: "auto",
+    entry_url: "https://javdb.com/censored?vft=1&vst=2",
+  });
+});
+
+test("单条刷新只提交选中的资料 ID", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user, fetcher } = setup([], true);
+  await user.click(await screen.findByText("沿海公路"));
+  await user.click(await screen.findByText("重新获取磁力"));
+  await user.click(await screen.findByText("开始检查"));
+  await screen.findByText("历史记录");
+  const req = fetcher.mock.calls.find(
+    ([path]) => path === "/api/items/magnets",
+  );
+  expect(JSON.parse(String(req?.[1].body))).toEqual({
+    source: "javdb",
+    scope: "selected",
+    ids: [5],
+  });
 });

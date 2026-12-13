@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+var ErrNoMagnets = errors.New("没有有效磁力")
 var ErrInvalid = errors.New("记录缺少有效字段或磁力链接")
 
 // Only fold simple alphabetic series. Preserve padding, suffixes and
@@ -40,34 +41,41 @@ type ItemSource struct {
 	Cast    []string  `json:"cast"`
 }
 type LinkInfo struct {
-	Name     string `json:"name"`
-	HD       bool   `json:"hd"`
-	Subtitle bool   `json:"subtitle"`
-	Origin   string `json:"origin"`
-	Size     string `json:"size"`
+	Preference int    `json:"-"`
+	Name       string `json:"name"`
+	HD         bool   `json:"hd"`
+	Subtitle   bool   `json:"subtitle"`
+	Origin     string `json:"origin"`
+	Size       string `json:"size"`
 }
 type Item struct {
-	Sources      []ItemSource        `json:"sources"`
-	LinkInfo     []LinkInfo          `json:"link_info"`
-	RawNumber    string              `json:"-"`
-	CompleteCast bool                `json:"-"`
-	LinkDetails  map[string]LinkInfo `json:"-"`
-	CategoryID   int64               `json:"category_id"`
-	CategoryName string              `json:"category_name"`
-	TaskID       int64               `json:"task_id"`
-	TaskName     string              `json:"task_name"`
-	RunID        int64               `json:"run_id"`
-	Path         string              `json:"-"`
-	ID           int64               `json:"id"`
-	Origin       string              `json:"origin"`
-	Number       string              `json:"number"`
-	Title        string              `json:"title"`
-	Actors       []ActorSummary      `json:"actors"`
-	ActorRefs    []ActorRef          `json:"-"`
-	SourceKey    string              `json:"-"`
-	URL          string              `json:"url"`
-	Links        []string            `json:"links"`
-	Created      time.Time           `json:"created"`
+	RefreshSourceID int64               `json:"-"`
+	MagnetsChecked  bool                `json:"-"`
+	Censored        bool                `json:"-"`
+	CategoryMode    string              `json:"-"`
+	CategoryLocked  bool                `json:"category_locked"`
+	LastChecked     *time.Time          `json:"last_checked_at"`
+	Sources         []ItemSource        `json:"sources"`
+	LinkInfo        []LinkInfo          `json:"link_info"`
+	RawNumber       string              `json:"-"`
+	CompleteCast    bool                `json:"-"`
+	LinkDetails     map[string]LinkInfo `json:"-"`
+	CategoryID      int64               `json:"category_id"`
+	CategoryName    string              `json:"category_name"`
+	TaskID          int64               `json:"task_id"`
+	TaskName        string              `json:"task_name"`
+	RunID           int64               `json:"run_id"`
+	Path            string              `json:"-"`
+	ID              int64               `json:"id"`
+	Origin          string              `json:"origin"`
+	Number          string              `json:"number"`
+	Title           string              `json:"title"`
+	Actors          []ActorSummary      `json:"actors"`
+	ActorRefs       []ActorRef          `json:"-"`
+	SourceKey       string              `json:"-"`
+	URL             string              `json:"url"`
+	Links           []string            `json:"links"`
+	Created         time.Time           `json:"created"`
 }
 
 func Path(u *url.URL) string {

@@ -3,7 +3,6 @@ package javdb
 import (
 	"errors"
 	"net/url"
-	"sort"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -11,6 +10,10 @@ import (
 )
 
 func parseList(doc *goquery.Document, raw string) ([]string, string, error) {
+	return parseListWithHints(doc, raw, nil)
+}
+
+func parseListWithHints(doc *goquery.Document, raw string, hints map[string]bool) ([]string, string, error) {
 	base, _ := url.Parse(raw)
 	resolve := func(s *goquery.Selection, detail bool) string {
 		href, _ := s.Attr("href")
@@ -41,6 +44,15 @@ func parseList(doc *goquery.Document, raw string) ([]string, string, error) {
 					return
 				}
 			}
+			if hints != nil {
+				key, _ := (Source{}).Identity(v)
+				s.Find(".tag").Each(func(_ int, tag *goquery.Selection) {
+					switch strings.ToUpper(strings.TrimSpace(tag.Text())) {
+					case "含中字磁链", "含中字磁鏈", "CNSUB DL":
+						hints[key] = true
+					}
+				})
+			}
 			links = append(links, v)
 		}
 	})
@@ -67,49 +79,17 @@ func parseDetail(doc *goquery.Document, raw string) (model.Item, error) {
 		panel := doc.Find(".movie-panel-info .panel-block span.value").FilterFunction(func(_ int, s *goquery.Selection) bool { return s.Find("a[href*='/actors/']").Length() > 0 })
 		it.CompleteCast = panel.Length() == 1 && panel.Find("a").Length() == 1 && strings.TrimSpace(panel.Text()) == it.ActorRefs[0].Name && panel.Find("[hidden],.more,.is-hidden").Length() == 0
 	}
-	type candidate struct {
-		rank int
-		link string
+	parseMagnets(doc, &it)
+	it.MagnetsChecked = true
+	// JavDB uses /tags?… for censored works and /tags/{section}?… for other sections.
+	it.Censored = doc.Find(".movie-panel-info a[href^='/tags?']").Length() > 0
+	if it.Title == "" || it.Number == "" {
+		return it, model.ErrInvalid
 	}
-	var ranked []candidate
-	var hd, other []string
-	doc.Find("#magnets-content>.item>div>a").Each(func(_ int, a *goquery.Selection) {
-		href, _ := a.Attr("href")
-		other = append(other, href)
-		name := strings.ToUpper(a.Find("span.name").Text())
-		for i, key := range []string{"-UC.", "-C.", "-U.", "-UNCENSORED-HD.", "-AI."} {
-			if strings.Contains(name, key) {
-				ranked = append(ranked, candidate{i, href})
-				break
-			}
+	if len(it.Links) == 0 {
+		if doc.Find("#magnets-content .empty, #magnets-content a[href^='ed2k:'], #magnets-content a[href^='magnet:']").Length() > 0 {
+			return it, model.ErrNoMagnets
 		}
-		text := strings.ToUpper(a.Text())
-		info := model.LinkInfo{Name: strings.TrimSpace(a.Find("span.name").Text()), Size: strings.TrimSpace(a.Find(".meta").Text()), Subtitle: strings.Contains(text, "字幕") || strings.Contains(text, "CNSUB") || strings.Contains(text, "-C.") || strings.Contains(text, "-UC.")}
-		if strings.Contains(text, "高清") || strings.Contains(text, "高畫質") || strings.Contains(text, "HD") {
-			hd = append(hd, href)
-			info.HD = true
-		}
-		if key := model.LinkHash(href); key != "" {
-			if old, exists := it.LinkDetails[key]; exists {
-				info.HD = old.HD || info.HD
-				info.Subtitle = old.Subtitle || info.Subtitle
-				if old.Name != "" {
-					info.Name = old.Name
-				}
-				if old.Size != "" {
-					info.Size = old.Size
-				}
-			}
-			it.LinkDetails[key] = info
-		}
-	})
-	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].rank < ranked[j].rank })
-	for _, c := range ranked {
-		it.Links = append(it.Links, c.link)
-	}
-	// Preserve the preferred order while retaining alternative hashes.
-	it.Links = model.UniqueLinks(append(append(it.Links, hd...), other...))
-	if it.Title == "" || it.Number == "" || len(it.Links) == 0 {
 		return it, model.ErrInvalid
 	}
 	return it, nil

@@ -53,7 +53,10 @@ export function Tasks({
     (t) =>
       t.name.toLowerCase().includes(query.toLowerCase()) &&
       (!source || source === t.source) &&
-      (!category || category === t.category_id) &&
+      (!category ||
+        (category === -1
+          ? t.category_mode === "auto"
+          : category === t.category_id)) &&
       (!status ||
         status ===
           (t.schedule_enabled ? "enabled" : t.cron ? "paused" : "manual")),
@@ -104,6 +107,9 @@ export function Tasks({
           onChange={(e) => select(+e.target.value)}
         >
           <option value={0}>全部分类</option>
+          {catalog.sources.some((s) => s.auto_category) && (
+            <option value={-1}>自动分类</option>
+          )}
           {catalog.categories.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
@@ -177,12 +183,16 @@ export function Tasks({
                       · {t.max_pages} 页 · {t.entry_url}
                     </div>
                     <div className="md:hidden hint truncate">
-                      {cat?.name}{" "}
+                      {t.category_mode === "auto" ? "自动分类" : cat?.name}{" "}
                       <span className="sm:hidden">{scheduleName(t.cron)}</span>
                     </div>
                   </TableCell>
                   <TableCell className="hidden md:table-cell max-w-40">
-                    <CategoryLabel category={cat} />
+                    {t.category_mode === "auto" ? (
+                      <span className="text-link">自动分类</span>
+                    ) : (
+                      <CategoryLabel category={cat} />
+                    )}
                   </TableCell>
                   <TableCell className="hidden sm:table-cell">
                     <div className="truncate max-w-48" title={t.cron}>

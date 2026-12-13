@@ -12,20 +12,23 @@ import (
 // Key identifies a source in task configurations. Name also identifies the
 // origin in legacy items and must remain stable across releases.
 type Info struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	AutoCategory bool   `json:"auto_category"`
+	Key          string `json:"key"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
 }
 
 type Entry struct {
-	URL  string `json:"url"`
-	Kind string `json:"kind"`
+	Censored bool   `json:"-"`
+	URL      string `json:"url"`
+	Kind     string `json:"kind"`
 }
 
 type ListResult struct {
-	Profile *model.ActorProfile
-	Details []string
-	NextURL string
+	SubtitleHints map[string]bool
+	Profile       *model.ActorProfile
+	Details       []string
+	NextURL       string
 }
 
 type Source interface {

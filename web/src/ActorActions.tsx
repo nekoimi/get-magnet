@@ -103,6 +103,8 @@ export function FavoriteTasks({
   close,
   changed,
 }: DialogProps & { catalog: Catalog }) {
+  const [source, setSource] = useState(catalog.sources[0]?.key || "");
+  const auto = catalog.sources.find((s) => s.key === source)?.auto_category;
   const [busy, set] = useState(false),
     [error, warn] = useState(""),
     [result, show] = useState<{ created: number; skipped: number }>();
@@ -149,6 +151,8 @@ export function FavoriteTasks({
                     {
                       source: data.get("source"),
                       category_id: Number(data.get("category")),
+                      category_mode:
+                        data.get("category") === "0" ? "auto" : "fixed",
                       pages: Number(data.get("pages")),
                     },
                   ),
@@ -167,7 +171,12 @@ export function FavoriteTasks({
               </p>
               <label className="field">
                 采集源
-                <select required name="source">
+                <select
+                  required
+                  name="source"
+                  value={source}
+                  onChange={(e) => setSource(e.target.value)}
+                >
                   {catalog.sources.map((s) => (
                     <option key={s.key} value={s.key}>
                       {s.name}
@@ -177,15 +186,23 @@ export function FavoriteTasks({
               </label>
               <label className="field">
                 归属分类
-                <select required name="category" defaultValue="">
+                <select
+                  required
+                  name="category"
+                  key={source}
+                  defaultValue={auto ? "0" : ""}
+                >
+                  {auto && <option value="0">自动分类</option>}
                   <option value="" disabled>
                     选择分类
                   </option>
-                  {catalog.categories.map((c) => (
-                    <option value={c.id} key={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
+                  {catalog.categories
+                    .filter((c) => !auto || !c.code)
+                    .map((c) => (
+                      <option value={c.id} key={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
                 </select>
               </label>
               <label className="field">
@@ -313,7 +330,6 @@ export function MergeActor({
                     <button
                       key={a.id}
                       className="w-full flex items-center gap-3 p-3 text-left hover:bg-muted disabled:opacity-60"
-
                       onClick={() => choose(a)}
                     >
                       <Avatar actor={a} />

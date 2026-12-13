@@ -32,10 +32,11 @@ type Runner struct {
 }
 
 type Request struct {
-	Source     string `json:"source"`
-	CategoryID int64  `json:"category_id"`
-	URL        string `json:"url"`
-	Pages      int    `json:"pages"`
+	CategoryMode string `json:"category_mode"`
+	Source       string `json:"source"`
+	CategoryID   int64  `json:"category_id"`
+	URL          string `json:"url"`
+	Pages        int    `json:"pages"`
 }
 
 func (r *Runner) Validate(req Request) (source.Entry, int, error) {
@@ -47,7 +48,7 @@ func (r *Runner) Validate(req Request) (source.Entry, int, error) {
 	if e != nil {
 		return entry, 0, e
 	}
-	if req.CategoryID <= 0 {
+	if req.CategoryID < 0 || (req.CategoryID == 0 && (req.CategoryMode == "fixed" || !src.Info().AutoCategory)) {
 		return entry, 0, errors.New("请选择分类")
 	}
 	if req.Pages == 0 {
@@ -62,13 +63,26 @@ func (r *Runner) Validate(req Request) (source.Entry, int, error) {
 	return entry, req.Pages, nil
 }
 
+func (r *Runner) resolveCategory(ctx context.Context, key, mode string, id int64) (string, int64, error) {
+	src, e := r.Sources.Get(key)
+	if e != nil {
+		return "", 0, e
+	}
+	return r.DB.ResolveCategory(ctx, src.Info().AutoCategory, mode, id)
+}
+
 func (r *Runner) Enqueue(ctx context.Context, t model.Task, trigger string) (int64, bool, error) {
-	entry, pages, e := r.Validate(Request{Source: t.Source, CategoryID: t.CategoryID, URL: t.URL, Pages: t.Pages})
+	entry, pages, e := r.Validate(Request{CategoryMode: t.CategoryMode, Source: t.Source, CategoryID: t.CategoryID, URL: t.URL, Pages: t.Pages})
+	if e != nil {
+		return 0, false, e
+	}
+	t.CategoryMode, t.CategoryID, e = r.resolveCategory(ctx, t.Source, t.CategoryMode, t.CategoryID)
 	if e != nil {
 		return 0, false, e
 	}
 	run := model.Run{
-		TaskID: t.ID, TaskName: t.Name, Source: t.Source, CategoryID: t.CategoryID,
+		CategoryMode: t.CategoryMode,
+		TaskID:       t.ID, TaskName: t.Name, Source: t.Source, CategoryID: t.CategoryID,
 		Entry: entry.URL, Kind: entry.Kind, Pages: pages, Trigger: trigger,
 	}
 	r.mu.Lock()
@@ -131,7 +145,7 @@ func (r *Runner) drain() {
 		r.id, r.cancel = run.ID, cancel
 		r.mu.Unlock()
 		err = r.execute(ctx, &run)
-		if err == nil && run.Kind != "actor_match" {
+		if err == nil && run.Kind != "actor_match" && run.Kind != "magnet_refresh" {
 			if _, e := r.DB.MatchActors(ctx, false); e != nil {
 				log.Printf("演员增量匹配失败: %v", e)
 				err = errors.New("资料已保存，演员匹配失败，请在智能整理中重新匹配")
@@ -199,6 +213,9 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 	if err != nil {
 		return err
 	}
+	if run.Kind == "magnet_refresh" {
+		return r.refreshMagnets(ctx, run, src)
+	}
 	if run.Kind == "actor_profile" {
 		return r.syncProfile(ctx, run, src)
 	}
@@ -210,12 +227,18 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 		return err
 	}
 	single := entry.Kind == "detail"
+	var hints map[string]bool
 	known := func(raw string) (bool, error) {
 		path, err := src.Identity(raw)
 		if err != nil {
 			return false, err
 		}
-		found, err := r.DB.HasPath(ctx, src.Info().Name, path)
+		var found bool
+		if src.Info().AutoCategory {
+			found, err = r.DB.SkipMagnetCheck(ctx, src.Info().Name, path, hints[path], entry.Censored)
+		} else {
+			found, err = r.DB.HasPath(ctx, src.Info().Name, path)
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Print(err)
@@ -262,7 +285,7 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 					pending = list.Profile
 				}
 			}
-			links, next = list.Details, list.NextURL
+			links, next, hints = list.Details, list.NextURL, list.SubtitleHints
 		}
 		for _, raw := range links {
 			if ctx.Err() != nil {
@@ -292,13 +315,15 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 				it.Origin = src.Info().Name
 				it.SourceKey = src.Info().Key
 				it.CategoryID = run.CategoryID
+				it.CategoryMode = run.CategoryMode
+				it.Censored = it.Censored || entry.Censored
 				it.TaskID = run.TaskID
 				it.Path, err = src.Identity(it.URL)
 			}
 			if err == nil {
 				var res store.SaveResult
 				res, err = r.DB.Ingest(ctx, it, run.ID)
-				run.AddedLinks += res.Links
+				countMagnets(run, res)
 				switch {
 				case errors.Is(err, store.ErrConflict), errors.Is(err, model.ErrInvalid):
 				case err != nil:
@@ -325,7 +350,16 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 					run.Duplicates++
 				}
 			}
-			if err != nil {
+			if err != nil && src.Info().AutoCategory && !errors.Is(err, model.ErrNoMagnets) {
+				if path, e := src.Identity(raw); e == nil && path != "" {
+					if e = r.DB.MagnetFailed(ctx, src.Info().Name, path); e != nil {
+						return e
+					}
+				}
+			}
+			if errors.Is(err, model.ErrNoMagnets) {
+				run.Skipped++
+			} else if err != nil {
 				run.Failed++
 				if len(run.Errors) < 10 {
 					run.Errors = append(run.Errors, fmt.Sprintf("%s · %s", raw, err))

@@ -13,12 +13,12 @@ var ErrInUse = errors.New("仍有关联任务、资料或正在排队和执行�
 
 type scanner interface{ Scan(...any) error }
 
-const taskQuery = `SELECT id,name,source,entry_url,category_id,max_pages,cron,schedule_enabled,remark,created_at,updated_at,
+const taskQuery = `SELECT id,name,source,entry_url,coalesce(category_id,0),category_mode,max_pages,cron,schedule_enabled,remark,created_at,updated_at,
  (SELECT max(queued_at) FROM collection_runs WHERE task_id=t.id)
  FROM collection_tasks t`
 
 func scanTask(row scanner) (t model.Task, err error) {
-	err = row.Scan(&t.ID, &t.Name, &t.Source, &t.URL, &t.CategoryID, &t.Pages, &t.Cron, &t.Enabled, &t.Remark, &t.Created, &t.Updated, &t.Last)
+	err = row.Scan(&t.ID, &t.Name, &t.Source, &t.URL, &t.CategoryID, &t.CategoryMode, &t.Pages, &t.Cron, &t.Enabled, &t.Remark, &t.Created, &t.Updated, &t.Last)
 	return
 }
 
@@ -44,12 +44,12 @@ func (s Store) Tasks(ctx context.Context) ([]model.Task, error) {
 }
 
 func (s Store) SaveTask(ctx context.Context, t model.Task) (int64, error) {
-	q := `INSERT INTO collection_tasks(name,source,entry_url,category_id,max_pages,cron,schedule_enabled,remark)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`
-	args := []any{t.Name, t.Source, t.URL, t.CategoryID, t.Pages, t.Cron, t.Enabled, t.Remark}
+	q := `INSERT INTO collection_tasks(name,source,entry_url,category_id,max_pages,cron,schedule_enabled,remark,category_mode)
+ VALUES($1,$2,$3,nullif($4::bigint,0),$5,$6,$7,$8,$9) RETURNING id`
+	args := []any{t.Name, t.Source, t.URL, t.CategoryID, t.Pages, t.Cron, t.Enabled, t.Remark, t.CategoryMode}
 	if t.ID != 0 {
-		q = `UPDATE collection_tasks SET name=$1,source=$2,entry_url=$3,category_id=$4,max_pages=$5,cron=$6,
- schedule_enabled=$7,remark=$8,updated_at=now() WHERE id=$9 RETURNING id`
+		q = `UPDATE collection_tasks SET name=$1,source=$2,entry_url=$3,category_id=nullif($4::bigint,0),max_pages=$5,cron=$6,
+ schedule_enabled=$7,remark=$8,category_mode=$9,updated_at=now() WHERE id=$10 RETURNING id`
 		args = append(args, t.ID)
 	}
 	var id int64
@@ -69,7 +69,7 @@ func (s Store) DeleteTask(ctx context.Context, id int64) error {
 
 // The actor URLs are canonical source identities. Batch creation never
 // modifies an existing task, including its schedule and page limit.
-func (s Store) FavoriteTasks(ctx context.Context, key string, category int64, pages int, valid func(string) bool) (int, int, error) {
+func (s Store) FavoriteTasks(ctx context.Context, key, mode string, category int64, pages int, valid func(string) bool) (int, int, error) {
 	rows, e := s.QueryContext(ctx, `SELECT src.url FROM actors a LEFT JOIN visible_sources src
  ON a.id=src.actor_id AND src.source=$1 WHERE a.favorite`, key)
 	if e != nil {
@@ -91,14 +91,38 @@ func (s Store) FavoriteTasks(ctx context.Context, key string, category int64, pa
 	if e = rows.Err(); e != nil {
 		return 0, 0, e
 	}
-	res, e := s.ExecContext(ctx, `INSERT INTO collection_tasks(name,source,entry_url,category_id,max_pages,schedule_enabled,cron,remark)
- SELECT '演员 · '||left(a.name,95),src.source,src.url,$2,$3,false,'',''
+	res, e := s.ExecContext(ctx, `INSERT INTO collection_tasks(name,source,entry_url,category_id,max_pages,schedule_enabled,cron,remark,category_mode)
+ SELECT '演员 · '||left(a.name,95),src.source,src.url,nullif($2::bigint,0),$3,false,'','',$5
  FROM actors a JOIN visible_sources src ON a.id=src.actor_id
  WHERE a.favorite AND src.source=$1 AND src.url=ANY($4)
- AND NOT EXISTS(SELECT 1 FROM collection_tasks t WHERE t.source=src.source AND t.entry_url=src.url AND t.category_id=$2)`, key, category, pages, pq.Array(urls))
+ AND NOT EXISTS(SELECT 1 FROM collection_tasks t WHERE t.source=src.source AND t.entry_url=src.url AND coalesce(t.category_id,0)=$2 AND t.category_mode=$5)`, key, category, pages, pq.Array(urls), mode)
 	if e != nil {
 		return 0, 0, e
 	}
 	n, e := res.RowsAffected()
 	return int(n), total - int(n), e
+}
+
+// Older clients sent a category without a mode. Treat built-in JavDB targets
+// as automatic and keep user categories fixed.
+func (s Store) ResolveCategory(ctx context.Context, capable bool, mode string, id int64) (string, int64, error) {
+	if capable && (mode == "auto" || (mode == "" && id == 0)) {
+		return "auto", 0, nil
+	}
+	if (mode != "" && mode != "fixed") || id <= 0 {
+		return "", 0, errors.New("请选择有效的分类方式和分类")
+	}
+	if capable {
+		var builtin bool
+		if e := s.QueryRowContext(ctx, "SELECT code IS NOT NULL FROM categories WHERE id=$1", id).Scan(&builtin); e != nil {
+			return "", 0, e
+		}
+		if builtin {
+			if mode == "" {
+				return "auto", 0, nil
+			}
+			return "", 0, errors.New("固定分类请选择自定义分类")
+		}
+	}
+	return "fixed", id, nil
 }

@@ -159,7 +159,7 @@ func (s *Scheduler) save(ctx context.Context, t model.Task) (int64, error) {
 	if t.Name == "" || len([]rune(t.Name)) > 100 || len([]rune(t.Remark)) > 500 {
 		return 0, errors.New("请填写任务名称（最多 100 字），备注不超过 500 字")
 	}
-	entry, pages, e := s.Runner.Validate(Request{Source: t.Source, CategoryID: t.CategoryID, URL: t.URL, Pages: t.Pages})
+	entry, pages, e := s.Runner.Validate(Request{CategoryMode: t.CategoryMode, Source: t.Source, CategoryID: t.CategoryID, URL: t.URL, Pages: t.Pages})
 	if e != nil {
 		return 0, e
 	}
@@ -167,6 +167,10 @@ func (s *Scheduler) save(ctx context.Context, t model.Task) (int64, error) {
 		if _, e = Preview(t.Cron); e != nil {
 			return 0, e
 		}
+	}
+	t.CategoryMode, t.CategoryID, e = s.Runner.resolveCategory(ctx, t.Source, t.CategoryMode, t.CategoryID)
+	if e != nil {
+		return 0, e
 	}
 	t.URL, t.Pages = entry.URL, pages
 	t.ID, e = s.Runner.DB.SaveTask(ctx, t)

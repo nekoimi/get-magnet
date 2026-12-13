@@ -9,7 +9,7 @@ import (
 )
 
 func (s Store) Categories(ctx context.Context) ([]model.Category, error) {
-	rows, e := s.QueryContext(ctx, `SELECT id,name,color,sort_order,description,is_system,updated_at,
+	rows, e := s.QueryContext(ctx, `SELECT id,coalesce(code,''),name,color,sort_order,description,is_system,updated_at,
  (SELECT count(*) FROM collection_tasks WHERE category_id=c.id),
  (SELECT count(*) FROM items WHERE category_id=c.id)
  FROM categories c ORDER BY sort_order,id`)
@@ -20,7 +20,7 @@ func (s Store) Categories(ctx context.Context) ([]model.Category, error) {
 	out := []model.Category{}
 	for rows.Next() {
 		var c model.Category
-		if e = rows.Scan(&c.ID, &c.Name, &c.Color, &c.Order, &c.Description, &c.System, &c.Updated, &c.Tasks, &c.Items); e != nil {
+		if e = rows.Scan(&c.ID, &c.Code, &c.Name, &c.Color, &c.Order, &c.Description, &c.System, &c.Updated, &c.Tasks, &c.Items); e != nil {
 			return nil, e
 		}
 		out = append(out, c)
@@ -32,7 +32,7 @@ func (s Store) SaveCategory(ctx context.Context, c model.Category) (int64, error
 	args := []any{c.Name, c.Color, c.Order, c.Description}
 	q := `INSERT INTO categories(name,color,sort_order,description) VALUES($1,$2,$3,$4) RETURNING id`
 	if c.ID != 0 {
-		q = `UPDATE categories SET name=$1,color=$2,sort_order=$3,description=$4,updated_at=now() WHERE id=$5 AND NOT is_system RETURNING id`
+		q = `UPDATE categories SET name=$1,color=$2,sort_order=$3,description=$4,updated_at=now() WHERE id=$5 AND code IS NULL RETURNING id`
 		args = append(args, c.ID)
 	}
 	var id int64
@@ -48,7 +48,7 @@ func (s Store) DeleteCategory(ctx context.Context, id, target int64) error {
 	}
 	defer tx.Rollback()
 	var locked int64
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE id=$1 AND NOT is_system FOR UPDATE`, id).Scan(&locked); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE id=$1 AND code IS NULL FOR UPDATE`, id).Scan(&locked); e != nil {
 		return e
 	}
 	var busy bool
@@ -61,7 +61,7 @@ func (s Store) DeleteCategory(ctx context.Context, id, target int64) error {
 		return ErrInUse
 	}
 	if target > 0 {
-		if _, e = tx.ExecContext(ctx, "UPDATE items SET category_id=$1 WHERE category_id=$2", target, id); e != nil {
+		if _, e = tx.ExecContext(ctx, "UPDATE items SET category_id=$1,category_locked=true WHERE category_id=$2", target, id); e != nil {
 			return e
 		}
 	}
@@ -72,7 +72,7 @@ func (s Store) DeleteCategory(ctx context.Context, id, target int64) error {
 }
 
 func (s Store) MoveItems(ctx context.Context, ids []int64, target int64) (int64, error) {
-	result, e := s.ExecContext(ctx, "UPDATE items SET category_id=$1 WHERE id=ANY($2)", target, pq.Array(ids))
+	result, e := s.ExecContext(ctx, "UPDATE items SET category_id=$1,category_locked=true WHERE id=ANY($2)", target, pq.Array(ids))
 	if e != nil {
 		return 0, e
 	}

@@ -183,8 +183,10 @@ export function Categories({
                   {timestamp(c.updated_at)}
                 </TableCell>
                 <TableCell className="text-right">
-                  {c.is_system ? (
-                    <span className="hint">系统分类</span>
+                  {c.code || c.is_system ? (
+                    <span className="hint">
+                      {c.is_system ? "系统分类" : "自动分类"}
+                    </span>
                   ) : (
                     <>
                       <Button
