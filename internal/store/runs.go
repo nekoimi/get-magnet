@@ -26,7 +26,7 @@ func (s Store) BeginRun(ctx context.Context, r *Run) error {
 }
 
 func (s Store) Progress(ctx context.Context, r Run) error {
-	_, err := s.ExecContext(ctx, `UPDATE collection_runs SET page=$2,added=$3,duplicates=$4,failed=$5,errors=$6,status=$7,finished_at=CASE WHEN $7='running' THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status)
+	_, err := s.ExecContext(ctx, `UPDATE collection_runs SET page=$2,added=$3,duplicates=$4,failed=$5,errors=$6,status=$7,finished_at=CASE WHEN $7 IN ('running','waiting_age') THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status)
 	return err
 }
 

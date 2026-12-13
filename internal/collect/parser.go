@@ -15,7 +15,6 @@ const Default = "https://javdb.com/censored?vft=2&vst=2"
 const Alternate = "https://javdb.com/censored?vft=2&vst=1"
 
 var detailPath = regexp.MustCompile("^/v/[a-zA-Z0-9_-]+/?$")
-var ErrManual = errors.New("请在远程浏览器中完成登录或人工确认，然后重新发起")
 
 func Entry(raw string) (string, bool, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -64,14 +63,12 @@ func parseDetail(doc *goquery.Document, raw string) (store.Item, error) {
 	it.Title = strings.Join(strings.Fields(doc.Find("div.video-detail > h2").First().Text()), " ")
 	it.Number = strings.ToUpper(strings.TrimSpace(doc.Find(".movie-panel-info>div.first-block>span.value").First().Text()))
 	var actors []string
-	doc.Find(".movie-panel-info .panel-block").Each(func(_ int, row *goquery.Selection) {
-		label := row.Find("strong").Text()
-		if strings.Contains(label, "演員") || strings.Contains(label, "Actor") {
-			row.Find("span.value a").Each(func(_ int, a *goquery.Selection) {
-				if a.Next().HasClass("female") {
-					actors = append(actors, strings.TrimSpace(a.Text()))
-				}
-			})
+	// Both generations of actor markers are independent of the UI locale.
+	doc.Find(".movie-panel-info .panel-block span.value a").Each(func(_ int, a *goquery.Selection) {
+		if a.HasClass("actor-female") || a.Next().HasClass("female") {
+			if name := strings.TrimSpace(a.Text()); name != "" {
+				actors = append(actors, name)
+			}
 		}
 	})
 	it.Actors = strings.Join(actors, ", ")
@@ -80,9 +77,10 @@ func parseDetail(doc *goquery.Document, raw string) (store.Item, error) {
 		link string
 	}
 	var ranked []candidate
-	var hd []string
+	var hd, other []string
 	doc.Find("#magnets-content>.item>div>a").Each(func(_ int, a *goquery.Selection) {
 		href, _ := a.Attr("href")
+		other = append(other, href)
 		name := strings.ToUpper(a.Find("span.name").Text())
 		for i, key := range []string{"-UC.", "-C.", "-U.", "-UNCENSORED-HD.", "-AI."} {
 			if strings.Contains(name, key) {
@@ -90,7 +88,8 @@ func parseDetail(doc *goquery.Document, raw string) (store.Item, error) {
 				break
 			}
 		}
-		if strings.Contains(a.Text(), "高清") || strings.Contains(a.Text(), "HD") {
+		text := strings.ToUpper(a.Text())
+		if strings.Contains(text, "高清") || strings.Contains(text, "高畫質") || strings.Contains(text, "HD") {
 			hd = append(hd, href)
 		}
 	})
@@ -101,6 +100,11 @@ func parseDetail(doc *goquery.Document, raw string) (store.Item, error) {
 	it.Links = store.UniqueLinks(it.Links)
 	if len(it.Links) == 0 {
 		it.Links = store.UniqueLinks(hd)
+	}
+	// The only HD entry can be an ED2K link. Keep eligible magnets in
+	// page order when neither of the preferred groups contains one.
+	if len(it.Links) == 0 {
+		it.Links = store.UniqueLinks(other)
 	}
 	if it.Title == "" || it.Number == "" || len(it.Links) == 0 {
 		return it, store.ErrInvalid

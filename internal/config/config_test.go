@@ -16,9 +16,15 @@ func TestConfig(t *testing.T) {
 	t.Setenv("DB_DSN", "override")
 	t.Setenv("CLOAK_PROFILE_ID", "sample")
 	t.Setenv("COLLECT_CRON", "")
+	t.Setenv("COLLECT_AUTO_CONFIRM_AGE", "")
 	t.Setenv("PORT", "")
 	c, err := Load()
-	if err != nil || c.Port != 8093 || c.DSN != "override" || c.Profile != "sample" || c.Cron != "" {
+	if err != nil || c.Port != 8093 || c.DSN != "override" || c.Profile != "sample" || c.Cron != "" || c.AutoConfirmAge {
 		t.Fatal("unexpected config", err)
+	}
+	t.Setenv("COLLECT_AUTO_CONFIRM_AGE", "true")
+	c, err = Load()
+	if err != nil || !c.AutoConfirmAge {
+		t.Fatal("missing age confirmation setting", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Port                                       int
 	DSN, Secret, Manager, Profile, Token, Cron string
+	AutoConfirmAge                             bool
 }
 
 func Load() (Config, error) {
@@ -35,13 +36,14 @@ func Load() (Config, error) {
 		}
 	}
 	c := Config{
-		Port:    v.GetInt("port"),
-		DSN:     v.GetString("db.dsn"),
-		Secret:  v.GetString("jwt_secret"),
-		Manager: strings.TrimRight(v.GetString("cloak.manager_url"), "/"),
-		Profile: v.GetString("cloak.profile_id"),
-		Token:   v.GetString("cloak.auth_token"),
-		Cron:    v.GetString("collect.cron"),
+		Port:           v.GetInt("port"),
+		DSN:            v.GetString("db.dsn"),
+		Secret:         v.GetString("jwt_secret"),
+		Manager:        strings.TrimRight(v.GetString("cloak.manager_url"), "/"),
+		Profile:        v.GetString("cloak.profile_id"),
+		Token:          v.GetString("cloak.auth_token"),
+		Cron:           v.GetString("collect.cron"),
+		AutoConfirmAge: v.GetBool("collect.auto_confirm_age"),
 	}
 	if c.DSN == "" || c.Secret == "" {
 		return c, errors.New("请配置 DB_DSN 和 JWT_SECRET")

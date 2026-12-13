@@ -1,11 +1,51 @@
 package collect
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
 )
+
+func TestLocalizedPages(t *testing.T) {
+	const hd = "magnet:?xt=urn:btih:2222222222222222222222222222222222222222"
+	for _, tc := range []struct{ locale, number, actors, quality, next string }{
+		{"zh-CN", "番号", "演员", "高清", "下一页"},
+		{"zh", "番號", "演員", "高清", "下一頁"},
+		{"en", "ID", "Actor(s)", "HD", "Next"},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			list, err := goquery.NewDocumentFromReader(strings.NewReader(fmt.Sprintf(`
+				<div class="movie-list"><div><a class="box" href="/v/example?locale=%[1]s"></a></div></div>
+				<div class="pagination"><a class="pagination-next" href="?locale=%[1]s&amp;page=2">%[2]s</a></div>`, tc.locale, tc.next)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			links, next, err := parseList(list, Default)
+			if err != nil || len(links) != 1 || links[0] != "https://javdb.com/v/example?locale="+tc.locale || next != "https://javdb.com/censored?locale="+tc.locale+"&page=2" {
+				t.Fatal(links, next, err)
+			}
+			detail, err := goquery.NewDocumentFromReader(strings.NewReader(fmt.Sprintf(`
+				<div class="video-detail"><h2>Example</h2></div>
+				<div class="movie-panel-info">
+				 <div class="first-block"><strong>%s:</strong><span class="value">ab-01</span></div>
+				 <div class="panel-block"><strong>%s:</strong><span class="value"><a class="actor-female">甲</a><a>乙</a></span></div>
+				</div>
+				<div id="magnets-content"><div class="item"><div>
+				 <a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">Example</a>
+				 <a href="%s"><span class="tag">%s</span></a>
+				</div></div></div>`, tc.number, tc.actors, hd, tc.quality)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			it, err := parseDetail(detail, links[0])
+			if err != nil || it.Number != "AB-01" || it.Actors != "甲" || len(it.Links) != 1 || it.Links[0] != hd {
+				t.Fatal(it, err)
+			}
+		})
+	}
+}
 
 func TestEntry(t *testing.T) {
 	for _, s := range []string{"http://javdb.com/v/abc", "https://other.test/v/a", "https://javdb.com/v/../a", "https://javdb.com:8888/censored", "https://javdb.com/"} {
@@ -40,5 +80,50 @@ func TestDetail(t *testing.T) {
 	it, err := parseDetail(doc, "https://javdb.com/v/test")
 	if err != nil || it.Actors != "甲" || it.Number != "AB-01" || len(it.Links) != 2 || !strings.HasSuffix(it.Links[0], "2222") {
 		t.Fatal(it, err)
+	}
+}
+
+func TestActorLinkClass(t *testing.T) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(`
+		<div class="video-detail"><h2>Example</h2></div>
+		<div class="movie-panel-info">
+		  <div class="first-block"><span class="value">EX-01</span></div>
+		  <div class="panel-block"><strong>Actor(s):</strong><span class="value">
+		    <a class="actor-female">甲</a><a>乙</a><a class="actor-female">丙</a>
+		  </span></div>
+		</div>
+		<div id="magnets-content"><div class="item"><div>
+		  <a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">HD</a>
+		</div></div></div>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := parseDetail(doc, "https://javdb.com/v/example")
+	if err != nil || it.Actors != "甲, 丙" {
+		t.Fatal(it.Actors, err)
+	}
+}
+
+func TestDetailFallback(t *testing.T) {
+	const normal = "magnet:?xt=urn:btih:1111111111111111111111111111111111111111"
+	const hd = "magnet:?xt=urn:btih:2222222222222222222222222222222222222222"
+	for _, tc := range []struct{ high, want string }{
+		{"ed2k://example", normal},
+		{hd, hd},
+	} {
+		doc, err := goquery.NewDocumentFromReader(strings.NewReader(`
+			<div class="video-detail"><h2>Example</h2></div>
+			<div class="movie-panel-info"><div class="first-block"><span class="value">EX-01</span></div></div>
+			<div id="magnets-content"><div class="item"><div>
+			  <a href="` + normal + `">Example</a>
+			  <a href="` + tc.high + `">HD</a>
+			</div></div></div>`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		it, err := parseDetail(doc, "https://javdb.com/v/example")
+		if err != nil || len(it.Links) != 1 || it.Links[0] != tc.want {
+			t.Fatal(it.Links, err)
+		}
 	}
 }

@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { api, message, timestamp, type History } from "@/lib/api";
+import { api, isActive, message, timestamp, type History } from "@/lib/api";
 import { Library } from "./Library";
 import { Runs, Start } from "./Runs";
 import "./index.css";
@@ -99,7 +99,8 @@ function Console({ logout }: { logout: () => void }) {
   const runs = route === "#runs",
     title = runs ? "采集记录" : "资料库",
     last = history?.runs[0],
-    active = last?.status === "running";
+    active = isActive(last),
+    activeLabel = last?.status === "waiting_age" ? "等待年龄确认" : "采集中";
   const refresh = () => reload((i) => i + 1);
   useEffect(() => {
     const change = () => {
@@ -130,8 +131,7 @@ function Console({ logout }: { logout: () => void }) {
         const h = await api<History>("/runs", undefined, ac.signal);
         setHistory(h);
         setError("");
-        if (h.runs[0]?.status === "running")
-          timer = window.setTimeout(load, 2000);
+        if (isActive(h.runs[0])) timer = window.setTimeout(load, 2000);
       } catch (e) {
         if (!ac.signal.aborted) setError(message(e));
       }
@@ -207,7 +207,7 @@ function Console({ logout }: { logout: () => void }) {
                 {!history
                   ? "读取中"
                   : active
-                    ? "采集中"
+                    ? activeLabel
                     : history.configured
                       ? "已配置 · 按需连接"
                       : "未配置"}
@@ -276,7 +276,7 @@ function Console({ logout }: { logout: () => void }) {
         <main className="max-w-[1600px] mx-auto px-4 py-6 sm:p-8 xl:px-10">
           <div className="flex justify-between items-center mb-3">
             <h1>{title}</h1>
-            {active ? (
+            {active && last ? (
               <Button
                 variant={runs ? "destructive" : "default"}
                 onClick={async () => {
@@ -316,7 +316,7 @@ function Console({ logout }: { logout: () => void }) {
               <div className="flex flex-wrap items-center gap-2 text-muted-foreground mb-6">
                 {last ? (
                   <>
-                    {active ? "采集中" : "最近采集"}{" "}
+                    {active ? activeLabel : "最近采集"}{" "}
                     <time className="font-mono">{timestamp(last.started)}</time>
                     <span className="h-3 border-l mx-1" />
                     新增{" "}

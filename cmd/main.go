@@ -69,7 +69,7 @@ func run() error {
 	if !locked {
 		return errors.New("已有 Scrapio 实例正在运行")
 	}
-	if _, err = data.Exec("UPDATE collection_runs SET status='interrupted',finished_at=now() WHERE status='running'"); err != nil {
+	if _, err = data.Exec("UPDATE collection_runs SET status='interrupted',finished_at=now() WHERE status IN ('running','waiting_age')"); err != nil {
 		return err
 	}
 	runner := &collect.Runner{DB: data, Parent: ctx, Browser: browser.Client{Config: cfg}}

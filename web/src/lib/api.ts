@@ -22,6 +22,8 @@ export type Run = {
   status: string;
 };
 export type History = { runs: Run[]; configured: boolean; presets: string[] };
+export const isActive = (run?: Run) =>
+  run?.status === "running" || run?.status === "waiting_age";
 export type Filter = { q: string; from: string; until: string; run: number };
 export const timestamp = (s: string) =>
   new Date(s)

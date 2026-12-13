@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/nekoimi/get-magnet/internal/browser"
 	"github.com/nekoimi/get-magnet/internal/store"
 )
 
 type Browser interface {
-	Open(context.Context) (func(string, bool) (string, string, error), func(), error)
+	Open(context.Context, func(bool) error) (func(string, bool) (string, string, error), func(), error)
 }
 
 type Runner struct {
@@ -73,7 +74,7 @@ func (r *Runner) Start(req Request, trigger string) (int64, bool, error) {
 		switch {
 		case ctx.Err() != nil:
 			run.Status = "stopped"
-		case errors.Is(err, ErrManual):
+		case errors.Is(err, browser.ErrManual), errors.Is(err, browser.ErrAgeTimeout), errors.Is(err, browser.ErrAgeRequired):
 			run.Status = "manual"
 		case err != nil:
 			run.Status = "failed"
@@ -126,14 +127,38 @@ func (r *Runner) execute(ctx context.Context, run *store.Run, single bool, pages
 			return err
 		}
 	}
-	fetch, closeTab, err := r.Browser.Open(ctx)
+	errProgress := errors.New("无法更新采集进度")
+	progress := func() error {
+		if err := r.DB.Progress(ctx, *run); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			log.Print(err)
+			return errProgress
+		}
+		return nil
+	}
+	fetch, closeTab, err := r.Browser.Open(ctx, func(waiting bool) error {
+		run.Status = "running"
+		if waiting {
+			if run.Trigger == "schedule" {
+				return browser.ErrAgeRequired
+			}
+			run.Status = "waiting_age"
+		}
+		return progress()
+	})
 	if err != nil {
 		return err
 	}
 	defer closeTab()
+	terminal := func(err error) bool {
+		return errors.Is(err, browser.ErrManual) || errors.Is(err, browser.ErrDisconnected) ||
+			errors.Is(err, browser.ErrAgeTimeout) || errors.Is(err, browser.ErrAgeRequired) || errors.Is(err, errProgress)
+	}
 	load := func(raw string, detail bool) (*goquery.Document, error) {
 		html, final, err := fetch(raw, detail)
-		if err != nil && ctx.Err() == nil {
+		if err != nil && !terminal(err) && ctx.Err() == nil {
 			html, final, err = fetch(raw, detail)
 		}
 		if err != nil {
@@ -143,23 +168,10 @@ func (r *Runner) execute(ctx context.Context, run *store.Run, single bool, pages
 		if err != nil {
 			return nil, errors.New("无法解析网页")
 		}
-		if doc.Find("input[type=password], .over18-modal.is-active, .rucaptcha-image, #challenge-running").Length() > 0 {
-			return nil, ErrManual
-		}
 		if _, d, e := Entry(final); e != nil || detail != d {
 			return nil, errors.New("页面跳转到非预期地址，请检查登录状态")
 		}
 		return doc, nil
-	}
-	progress := func() error {
-		if err := r.DB.Progress(ctx, *run); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			log.Print(err)
-			return errors.New("无法更新采集进度")
-		}
-		return nil
 	}
 	seen := map[string]bool{}
 	for next := run.Entry; next != "" && run.Page < pages && !seen[next]; {
@@ -202,7 +214,7 @@ func (r *Runner) execute(ctx context.Context, run *store.Run, single bool, pages
 				}
 			}
 			doc, err := load(raw, true)
-			if errors.Is(err, ErrManual) {
+			if terminal(err) {
 				return err
 			}
 			var it store.Item

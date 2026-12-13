@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nekoimi/get-magnet/internal/browser"
 	"github.com/nekoimi/get-magnet/internal/collect"
 	database "github.com/nekoimi/get-magnet/internal/db"
 	"github.com/nekoimi/get-magnet/internal/pkg/jwt"
@@ -20,21 +21,37 @@ import (
 )
 
 type fakeBrowser struct {
-	block  bool
-	manual bool
+	block     bool
+	manual    bool
+	waiting   chan struct{}
+	confirmed chan struct{}
 }
 
-func (b fakeBrowser) Open(ctx context.Context) (func(string, bool) (string, string, error), func(), error) {
+func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (func(string, bool) (string, string, error), func(), error) {
 	return func(raw string, detail bool) (string, string, error) {
+		if b.waiting != nil && !detail {
+			if err := onAge(true); err != nil {
+				return "", "", err
+			}
+			close(b.waiting)
+			select {
+			case <-ctx.Done():
+				return "", "", ctx.Err()
+			case <-b.confirmed:
+			}
+			if err := onAge(false); err != nil {
+				return "", "", err
+			}
+		}
 		if b.block {
 			<-ctx.Done()
 			return "", "", ctx.Err()
 		}
 		if b.manual {
-			return "<input type=password>", raw, nil
+			return "", "", browser.ErrManual
 		}
 		if !detail {
-			return `<div class="movie-list"><div><a class="box" href="/v/one"></a><a class="box" href="/v/two"></a></div></div>`, raw, nil
+			return `<div hidden><input type="password"></div><div class="movie-list"><div><a class="box" href="/v/one"></a><a class="box" href="/v/two"></a></div></div>`, raw, nil
 		}
 		if strings.HasSuffix(raw, "two") {
 			return "<div></div>", raw, nil
@@ -145,7 +162,7 @@ func TestIntegration(t *testing.T) {
 		t.Fatal(list)
 	}
 	runner.Browser = fakeBrowser{manual: true}
-	call("POST", "/api/runs", `{"url":"https://javdb.com/v/one/?utm_source=test"}`)
+	call("POST", "/api/runs", `{"url":"https://javdb.com/v/one/?locale=zh-CN&utm_source=test"}`)
 	runner.Wait()
 	list, _ = db.Runs(ctx, 0)
 	if list[0].Status != "completed" || list[0].Duplicates != 1 {
@@ -156,6 +173,51 @@ func TestIntegration(t *testing.T) {
 	list, _ = db.Runs(ctx, 0)
 	if list[0].Status != "manual" {
 		t.Fatal(list)
+	}
+	// A scheduled run cannot wait for an operator or retry an unknown prompt.
+	blocked := fakeBrowser{waiting: make(chan struct{}), confirmed: make(chan struct{})}
+	close(blocked.confirmed)
+	runner.Browser = blocked
+	scheduled, started, err := runner.Start(collect.Request{Pages: 1}, "schedule")
+	if err != nil || !started {
+		t.Fatal("schedule", started, err)
+	}
+	runner.Wait()
+	state, err := db.Runs(ctx, scheduled)
+	if err != nil || len(state) != 1 || state[0].Status != "manual" || state[0].Finished == nil ||
+		len(state[0].Errors) != 1 || state[0].Errors[0] != browser.ErrAgeRequired.Error() {
+		t.Fatal(state, err)
+	}
+	for _, stop := range []bool{false, true} {
+		b := fakeBrowser{waiting: make(chan struct{}), confirmed: make(chan struct{})}
+		runner.Browser = b
+		id, _, err := runner.Start(collect.Request{}, "manual")
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-b.waiting:
+		case <-time.After(5 * time.Second):
+			runner.Stop(id)
+			t.Fatal("no waiting state")
+		}
+		state, err := db.Runs(ctx, id)
+		if err != nil || len(state) != 1 || state[0].Status != "waiting_age" || state[0].Finished != nil {
+			runner.Stop(id)
+			t.Fatal(state, err)
+		}
+		want := "partial"
+		if stop {
+			runner.Stop(id)
+			want = "stopped"
+		} else {
+			close(b.confirmed)
+		}
+		runner.Wait()
+		state, err = db.Runs(ctx, id)
+		if err != nil || len(state) != 1 || state[0].Status != want || state[0].Finished == nil {
+			t.Fatal(state, err)
+		}
 	}
 	_, err = db.Exec(`CREATE TABLE magnets AS SELECT 7 id,'JavDB' origin,'legacy' number,'示例' title,'actor' actress0,'https://javdb.com' raw_url_host,'/v/sample' raw_url_path,'magnet:?xt=urn:btih:2222222222222222222222222222222222222222' optimal_link,'[]' links,timestamp '2024-12-31 23:59:59' created_at,0 status`)
 	if err != nil {

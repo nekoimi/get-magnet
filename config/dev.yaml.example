@@ -8,3 +8,4 @@ cloak:
   auth_token: ""
 collect:
   cron: "" # 留空关闭定时采集，例如 "5 3,14 * * *"
+  auto_confirm_age: false # 仅在本人符合站点要求并授权重复确认的专用 Profile 上开启

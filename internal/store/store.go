@@ -47,6 +47,18 @@ func Path(u *url.URL) string {
 	return path
 }
 
+// Keep locale in navigation URLs, but never use it as a detail's identity.
+func itemPath(origin string, u *url.URL) string {
+	if origin == "JavDB" {
+		q := u.Query()
+		q.Del("locale")
+		copyURL := *u
+		copyURL.RawQuery = q.Encode()
+		return Path(&copyURL)
+	}
+	return Path(u)
+}
+
 func UniqueLinks(raw []string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -93,7 +105,7 @@ func (s Store) HasURL(ctx context.Context, origin, raw string) (bool, error) {
 		return false, err
 	}
 	var found bool
-	err = s.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM items WHERE origin=$1 AND path=$2 AND path <> '')", origin, Path(u)).Scan(&found)
+	err = s.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM items WHERE origin=$1 AND path=$2 AND path <> '')", origin, itemPath(origin, u)).Scan(&found)
 	return found, err
 }
 
@@ -108,7 +120,8 @@ func (s Store) Save(ctx context.Context, it Item, runID int64) (bool, error) {
 	if it.Created.IsZero() {
 		it.Created = time.Now()
 	}
-	res, err := s.ExecContext(ctx, `INSERT INTO items(origin,path,source_url,number,title,actors,links,created_at,run_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9::bigint,0)) ON CONFLICT DO NOTHING`, it.Origin, Path(u), it.URL, it.Number, it.Title, it.Actors, pq.Array(it.Links), it.Created, runID)
+	path := itemPath(it.Origin, u)
+	res, err := s.ExecContext(ctx, `INSERT INTO items(origin,path,source_url,number,title,actors,links,created_at,run_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9::bigint,0)) ON CONFLICT DO NOTHING`, it.Origin, path, it.URL, it.Number, it.Title, it.Actors, pq.Array(it.Links), it.Created, runID)
 	if err != nil {
 		return false, err
 	}
@@ -117,7 +130,7 @@ func (s Store) Save(ctx context.Context, it Item, runID int64) (bool, error) {
 		return n > 0, err
 	}
 	var count int
-	err = s.QueryRowContext(ctx, "SELECT count(*) FROM items WHERE origin=$1 AND (path=$2 OR number=$3)", it.Origin, Path(u), it.Number).Scan(&count)
+	err = s.QueryRowContext(ctx, "SELECT count(*) FROM items WHERE origin=$1 AND (path=$2 OR number=$3)", it.Origin, path, it.Number).Scan(&count)
 	if count > 1 {
 		return false, ErrConflict
 	}

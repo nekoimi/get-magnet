@@ -18,9 +18,11 @@ go run ./cmd
 
 ## 运行方式
 
-- 页面使用已配置的浏览器 Profile，每批只开一个独立标签页。用户需要事先在远程浏览器登录。遇到人工确认、登录等页面时本次采集结束，处理后可重新发起。
+- 每批使用同一浏览器 Profile 的独立标签页。若你已在专用 Profile 中亲自确认符合 JavDB 的法定年龄及所在地访问要求，并授权重复确认，可设 `COLLECT_AUTO_CONFIRM_AGE=true`。手动和定时任务都会在已识别的年龄弹窗中点击一次站点的肯定按钮，等待页面恢复最多 30 秒。无法识别或未通过时，本次任务标记为需人工处理。
+- 默认关闭自动确认。手动任务会保留当前标签页最多 3 分钟，在 CloakBrowser Manager 完成确认后自动继续。定时任务遇到年龄提示时直接报告需人工处理。登录、验证码等其他验证始终由本人处理，服务不保存站点账号密码。
+- 支持简体中文、繁体中文和英文页面。访问时保留语言选择，资料去重忽略详情地址中的 `locale` 参数，标题保留首次采集时的原文。
 - 默认手动采集，列表默认 3 页，最多 20 页。环境变量 `COLLECT_CRON` 可开启默认列表的定时采集，使用上海时间的五段 cron。已有任务时不重复启动。
-- 以来源和编号、来源和路径去重，保留首条记录。优选链接排在首位。批量选择只作用于本页，未选择时导出所有匹配记录。
+- 以来源和编号、来源和路径去重，保留首条记录。优先按文件名标记筛选磁力链接，其次选高清链接。两组都没有有效磁力链接时按页面顺序保留普通磁力链接。批量选择只作用于本页，未选择时导出所有匹配记录。
 - 登录、查询和导出不依赖浏览器在线。CSV 包含全部候选链接，TXT 每行一条优选链接。
 
 ## 配置与部署
@@ -36,6 +38,7 @@ go run ./cmd
 | `CLOAK_MANAGER_URL`、`CLOAK_PROFILE_ID` | 采集用的 Manager 基地址和专用 Profile |
 | `CLOAK_AUTH_TOKEN` | 可选的 Manager API 令牌 |
 | `COLLECT_CRON` | 留空关闭定时采集，例如 `5 3,14 * * *` |
+| `COLLECT_AUTO_CONFIRM_AGE` | 对应 YAML 的 `collect.auto_confirm_age`，默认 `false`。仅用于已授权的专用 Profile |
 
 [Compose 示例](docker-compose.example.yaml) 通过环境变量配置，使用根目录的 [Dockerfile](Dockerfile) 构建。镜像只运行 Scrapio，数据库与远程浏览器由外部提供。
 
@@ -65,3 +68,5 @@ pnpm --dir web build
 ```
 
 指定独立测试数据库 URL 到 `SCRAPIO_TEST_DSN` 会启用 PostgreSQL 集成测试。测试创建临时 schema，结束后移除。构建 web 后可另设 `CHECK_UI=1` 核对嵌入首页。测试使用离线页面样例，不连接第三方站点。
+
+设置 `SCRAPIO_TEST_MANAGER` 和 `SCRAPIO_TEST_PROFILE` 后，运行 `go test -count=1 ./internal/browser -run TestRenderedPrompts` 可以在专用的 Manager 测试 Profile 中验证提示框识别和 WebSocket 心跳。测试仅打开内联样例页面，结束后关闭测试标签页。

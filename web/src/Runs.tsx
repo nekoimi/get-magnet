@@ -13,7 +13,14 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
-import { api, message, timestamp, type Run, type History } from "@/lib/api";
+import {
+  api,
+  isActive,
+  message,
+  timestamp,
+  type Run,
+  type History,
+} from "@/lib/api";
 
 export function Start({
   close,
@@ -124,6 +131,7 @@ export function Start({
 }
 const labels: Record<string, string> = {
   running: "正在采集",
+  waiting_age: "等待年龄确认",
   completed: "已完成",
   failed: "失败",
   partial: "部分失败",
@@ -162,7 +170,7 @@ const duration = (r: Run) =>
 export function Runs({ history }: { history?: History }) {
   const [current, setCurrent] = useState<number>();
   const runs = history?.runs || [],
-    active = runs.find((r) => r.status === "running"),
+    active = runs.find(isActive),
     r = runs.find((r) => r.id === current);
   return (
     <>
@@ -176,6 +184,13 @@ export function Runs({ history }: { history?: History }) {
             <strong>JavDB · 第 {active.page || 1} 页</strong>
             <span className="ml-auto font-mono">{duration(active)}</span>
           </div>
+          {active.status === "waiting_age" && (
+            <p role="status" className="text-warning">
+              请在 CloakBrowser Manager
+              中查看当前采集标签页。完成年龄确认后采集会自动继续，最多等待 3
+              分钟。
+            </p>
+          )}
           <strong>
             已处理 {active.added + active.duplicates + active.failed} 条
           </strong>

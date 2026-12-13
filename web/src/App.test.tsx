@@ -13,7 +13,7 @@ const item = {
   links: ["test-link"],
   created: "2026-12-12T20:00:00Z",
 };
-function setup() {
+function setup(runs: object[] = []) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
@@ -24,7 +24,7 @@ function setup() {
           ? { username: "admin" }
           : path === "/api/runs"
             ? {
-                runs: [],
+                runs,
                 configured: true,
                 presets: [
                   "https://javdb.com/censored?vst=2",
@@ -62,6 +62,27 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
+});
+test("等待年龄确认时保留停止操作和继续提示", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#runs");
+  const { user, fetcher } = setup([
+    {
+      id: 12,
+      status: "waiting_age",
+      started: new Date().toISOString(),
+      entry: "https://javdb.com/censored",
+      added: 0,
+      duplicates: 0,
+      failed: 0,
+    },
+  ]);
+  expect(await screen.findByText(/完成年龄确认后采集会自动继续/)).toBeTruthy();
+  expect(screen.queryByText("发起采集")).toBeNull();
+  await user.click(screen.getByText("停止采集"));
+  expect(fetcher.mock.calls.some(([url]) => url === "/api/runs/12/stop")).toBe(
+    true,
+  );
 });
 test("登录并搜索，保留查询条件", async () => {
   const { user, fetcher } = setup();
