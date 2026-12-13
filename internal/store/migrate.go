@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -40,8 +41,18 @@ func (s Store) Init(seed model.Task) error {
 		if err != nil {
 			return err
 		}
+		if f.Name() == "005_catalog.sql" {
+			if err = prepareCatalog(tx, false); err != nil {
+				return fmt.Errorf("编号预检失败: %w", err)
+			}
+		}
 		if _, err = tx.Exec(string(b)); err != nil {
 			return fmt.Errorf("%s: %w", f.Name(), err)
+		}
+		if f.Name() == "006_identity.sql" {
+			if err = refreshMatches(context.Background(), tx, false); err != nil {
+				return err
+			}
 		}
 		if f.Name() == "002_tasks.sql" {
 			if err = seedTask(tx, seed); err != nil {

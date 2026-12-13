@@ -29,7 +29,7 @@ func (s Store) Import(ctx context.Context, out io.Writer, sources source.Registr
 		return err
 	}
 	defer rows.Close()
-	var total, added, dups, rejected int
+	var total, added, updated, dups, rejected int
 	for rows.Next() {
 		var id int64
 		var it model.Item
@@ -59,14 +59,16 @@ func (s Store) Import(ctx context.Context, out io.Writer, sources source.Registr
 				break
 			}
 		}
-		ok, err := s.Save(ctx, it, 0)
+		res, err := s.Ingest(ctx, it, 0)
 		switch {
 		case errors.Is(err, ErrConflict) || errors.Is(err, model.ErrInvalid):
 			fmt.Fprintf(out, "id=%d %s\n", id, err)
 			rejected++
 		case err != nil:
 			return err
-		case ok:
+		case res.Updated:
+			updated++
+		case res.Added:
 			added++
 		default:
 			dups++
@@ -75,6 +77,6 @@ func (s Store) Import(ctx context.Context, out io.Writer, sources source.Registr
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "总计 %d，新增 %d，重复 %d，待核对 %d\n", total, added, dups, rejected)
+	fmt.Fprintf(out, "总计 %d，新增 %d，补充 %d，重复 %d，待核对 %d\n", total, added, updated, dups, rejected)
 	return nil
 }

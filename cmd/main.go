@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"log"
@@ -32,6 +33,7 @@ func main() {
 }
 
 func run() error {
+	check := flag.Bool("check-numbers", false, "report duplicate catalog numbers without applying migrations")
 	legacy := flag.Bool("import-legacy", false, "import magnets without starting the server")
 	flag.Parse()
 	loc, err := time.LoadLocation("Asia/Shanghai")
@@ -42,6 +44,14 @@ func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if *check {
+		conn, e := sql.Open("postgres", cfg.DSN)
+		if e != nil {
+			return e
+		}
+		defer conn.Close()
+		return (store.Store{DB: conn}).CheckNumbers()
 	}
 	jwt.SetSecret(cfg.Secret)
 	engine, err := db.Open(cfg.DSN)

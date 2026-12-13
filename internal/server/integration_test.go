@@ -386,7 +386,7 @@ func TestIntegration(t *testing.T) {
 	if err != nil || castRuns[0].Kind != "actor_backfill" || castRuns[0].Updated != 1 || castRuns[0].Added != 0 {
 		t.Fatal(castRuns[0], err)
 	}
-	// The same number and path from a different source must not collide.
+	// The second source supplements ABC-01 and adds ABC-02.
 	runner.Browser = fakeBrowser{}
 	other := model.Task{Source: "fixture", Name: "第二站点", CategoryID: 2, URL: "https://sample.test/list", Pages: 2}
 	otherID, err := sched.Save(ctx, other)
@@ -399,12 +399,15 @@ func TestIntegration(t *testing.T) {
 	}
 	runner.Wait()
 	rr, err := db.Run(ctx, otherRun)
-	if err != nil || rr.Page != 2 || rr.Added != 2 || rr.Failed != 0 || rr.TaskID != otherID {
+	if err != nil || rr.Page != 2 || rr.Added != 1 || rr.Updated != 1 || rr.AddedLinks != 1 || rr.Failed != 0 || rr.TaskID != otherID {
 		t.Fatal(rr, err)
 	}
 	page := call("GET", fmt.Sprintf("/api/items?source=fixture&task_id=%d&category_id=2", otherID), "")
-	if !strings.Contains(page, `"total":2`) || !strings.Contains(page, "ABC-01") {
+	if !strings.Contains(page, `"total":1`) || !strings.Contains(page, "ABC-02") {
 		t.Fatal(page)
+	}
+	if v := call("GET", "/api/items?source=fixture&q=abc01", ""); !strings.Contains(v, "ABC-01") || !strings.Contains(v, "JavDB") || !strings.Contains(v, "Sample") {
+		t.Fatal(v)
 	}
 	if err = sched.Delete(ctx, otherID); err != nil {
 		t.Fatal(err)
@@ -464,7 +467,7 @@ func TestIntegration(t *testing.T) {
 	}
 	call("POST", "/api/actors/1/merge", fmt.Sprintf(`{"target_id":%d}`, target))
 	merged, e := db.Actor(ctx, target)
-	if e != nil || merged.Count != 4 || !merged.Favorite || len(merged.Sources) != 2 || merged.Unread != 1 || merged.Remark != "示例" || len(merged.Aliases) != 2 {
+	if e != nil || merged.Count != 3 || !merged.Favorite || len(merged.Sources) != 2 || merged.Unread != 1 || merged.Remark != "示例" || len(merged.Aliases) != 2 {
 		t.Fatal(merged, e)
 	}
 	if v := call("GET", "/api/runs", ""); !strings.Contains(v, `"actor_updates":1`) {
@@ -474,6 +477,21 @@ func TestIntegration(t *testing.T) {
 	if count, e := db.Updates(ctx); e != nil || count != 0 {
 		t.Fatal(count, e)
 	}
+	if v := call("GET", "/api/actors/matches?tab=history", ""); !strings.Contains(v, `"method":"manual"`) && !strings.Contains(v, `"method": "manual"`) {
+		t.Fatal(v)
+	}
+	call("POST", "/api/actors/merges/1/undo", "{}")
+	if v := call("GET", "/api/actors/matches?tab=excluded", ""); !strings.Contains(v, `"total":1`) {
+		t.Fatal(v)
+	}
+	call("POST", "/api/actors/matches/exclude", fmt.Sprintf(`{"lo":1,"hi":%d,"exclude":false}`, target))
+	call("PUT", "/api/actors/matches/settings", `{"automatic":false}`)
+	call("POST", "/api/actors/matches/run", "{}")
+	runner.Wait()
+	if v := call("GET", "/api/actors/matches", ""); !strings.Contains(v, `"total":1`) {
+		t.Fatal(v)
+	}
+
 }
 
 type fixtureSource struct{}
@@ -499,7 +517,7 @@ func (fixtureSource) List(_ context.Context, _ browser.Page, raw string) (source
 }
 
 func (fixtureSource) Detail(_ context.Context, _ browser.Page, raw string) (model.Item, error) {
-	n := "ABC-01"
+	n := "ａｂｃ＿０１"
 	if strings.HasSuffix(raw, "other") {
 		n = "ABC-02"
 	}

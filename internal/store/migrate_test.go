@@ -11,7 +11,8 @@ import (
 	"github.com/nekoimi/get-magnet/internal/model"
 )
 
-func TestUpgrade(t *testing.T) {
+func isolatedDB(t *testing.T) *sql.DB {
+	t.Helper()
 	dsn := os.Getenv("SCRAPIO_TEST_DSN")
 	if dsn == "" {
 		t.Skip("requires SCRAPIO_TEST_DSN")
@@ -20,7 +21,7 @@ func TestUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(1)
 	schema := fmt.Sprintf("upgrade_%d", time.Now().UnixNano())
 	must := func(q string) {
@@ -30,8 +31,18 @@ func TestUpgrade(t *testing.T) {
 		}
 	}
 	must("CREATE SCHEMA " + schema)
-	defer db.Exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { db.Exec("DROP SCHEMA " + schema + " CASCADE") })
 	must("SET search_path TO " + schema)
+	return db
+}
+func TestUpgrade(t *testing.T) {
+	db := isolatedDB(t)
+	must := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
 	initial, err := migrations.ReadFile("migrations/001_initial.sql")
 	if err != nil {
 		t.Fatal(err)

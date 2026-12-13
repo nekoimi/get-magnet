@@ -12,6 +12,7 @@ import (
 )
 
 func (h handler) actors(api *mux.Router) {
+	h.matching(api)
 	const path = "/actors/{id:[1-9][0-9]{0,17}}"
 	api.HandleFunc(path+"/favorite", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Favorite *bool }
@@ -26,12 +27,13 @@ func (h handler) actors(api *mux.Router) {
 	}).Methods("PATCH")
 	api.HandleFunc(path+"/merge", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Target int64 `json:"target_id"`
+			Target   int64 `json:"target_id"`
+			SameSite bool  `json:"confirm_same_site"`
 		}
 		if !parse(w, r, &body) {
 			return
 		}
-		result(w, body.Target, h.db.MergeActors(r.Context(), id(r), body.Target))
+		result(w, body.Target, h.db.ConfirmMerge(r.Context(), id(r), body.Target, body.SameSite))
 	}).Methods("POST")
 	api.HandleFunc(path+"/avatar", func(w http.ResponseWriter, r *http.Request) {
 		png, e := h.db.ActorAvatar(r.Context(), id(r))
@@ -49,11 +51,14 @@ func (h handler) actors(api *mux.Router) {
 			http.Error(w, "请先配置远程浏览器", 400)
 			return
 		}
-		var body struct{ Source string }
+		var body struct {
+			Source     string
+			ExternalID string `json:"external_id"`
+		}
 		if !parse(w, r, &body) {
 			return
 		}
-		n, created, e := h.Runner.EnqueueProfile(r.Context(), id(r), body.Source)
+		n, created, e := h.Runner.EnqueueProfile(r.Context(), id(r), body.Source, body.ExternalID)
 		result(w, map[string]any{"id": n, "created": created}, e)
 	}).Methods("POST")
 	api.HandleFunc(path+"/read", func(w http.ResponseWriter, r *http.Request) {
@@ -92,15 +97,17 @@ func (h handler) actors(api *mux.Router) {
 	}).Methods("GET")
 	save := func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Name      string
-			Aliases   []string
-			Remark    string
-			Biography string
+			Name       string
+			Aliases    []string
+			Remark     string
+			Biography  string
+			NameLocked *bool `json:"name_locked"`
 		}
 		if !parse(w, r, &input) {
 			return
 		}
 		a := model.Actor{Biography: strings.TrimSpace(input.Biography), ActorSummary: model.ActorSummary{ID: id(r), Name: strings.TrimSpace(input.Name)}, Remark: strings.TrimSpace(input.Remark), Aliases: []string{}}
+		a.NameLocked = input.NameLocked == nil || *input.NameLocked
 		if len([]rune(a.Biography)) > 2000 {
 			http.Error(w, "简介不超过 2000 字", 400)
 			return

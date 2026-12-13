@@ -90,12 +90,12 @@ func (r *Runner) backfillActors(ctx context.Context, run *model.Run, src source.
 	return nil
 }
 
-func (r *Runner) EnqueueProfile(ctx context.Context, id int64, key string) (int64, bool, error) {
+func (r *Runner) EnqueueProfile(ctx context.Context, id int64, key, external string) (int64, bool, error) {
 	src, e := r.Sources.Get(key)
 	if e != nil {
 		return 0, false, e
 	}
-	raw, e := r.DB.ActorEntry(ctx, id, key)
+	raw, e := r.DB.ActorEntry(ctx, id, key, external)
 	if e != nil {
 		return 0, false, e
 	}
@@ -154,4 +154,23 @@ func (s *Scheduler) FavoriteTasks(ctx context.Context, req Request) (int, int, e
 		entry, err := src.Validate(raw)
 		return err == nil && entry.Kind == "actor" && entry.URL == raw
 	})
+}
+
+func (r *Runner) EnqueueMatch(ctx context.Context) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.Parent.Err(); e != nil {
+		return 0, e
+	}
+	var id int64
+	err := r.DB.QueryRowContext(ctx, `INSERT INTO collection_runs(task_name,entry,kind,max_pages,trigger_type,status)
+ VALUES('演员身份匹配','','actor_match',1,'manual','queued')
+ ON CONFLICT DO NOTHING RETURNING id`).Scan(&id)
+	if err == sql.ErrNoRows {
+		err = r.DB.QueryRowContext(ctx, `SELECT id FROM collection_runs WHERE kind='actor_match' AND status IN ('queued','running','waiting_age')`).Scan(&id)
+	}
+	if err == nil {
+		r.startLocked()
+	}
+	return id, err
 }

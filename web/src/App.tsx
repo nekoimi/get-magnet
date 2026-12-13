@@ -35,7 +35,7 @@ const Actors = lazy(() =>
 import { Library } from "./Library";
 const Runs = lazy(() => import("./Runs").then((m) => ({ default: m.Runs })));
 import { Categories, CategoryEditor } from "./Categories";
-import { Tasks } from "./Tasks";
+const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
 import { TaskEditor } from "./TaskEditor";
 const nav = [
   ["资料库", "#library", RiDatabase2Line],
@@ -446,13 +446,16 @@ function Console({ logout }: { logout: () => void }) {
                         {timestamp(last.started || last.queued_at)}
                       </time>
                       <span className="h-3 border-l mx-1" />
-                      {last.kind === "actor_profile"
-                        ? "刷新档案"
-                        : last.kind === "actor_backfill"
-                          ? "补全演员"
-                          : "新增"}{" "}
+                      {last.kind === "actor_match"
+                        ? "自动合并"
+                        : last.kind === "actor_profile"
+                          ? "刷新档案"
+                          : last.kind === "actor_backfill"
+                            ? "补全演员"
+                            : "新增"}{" "}
                       <strong className="text-foreground font-mono">
-                        {last.kind === "actor_backfill" ||
+                        {last.kind === "actor_match" ||
+                        last.kind === "actor_backfill" ||
                         last.kind === "actor_profile"
                           ? last.updated_items
                           : last.added}

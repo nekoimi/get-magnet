@@ -36,6 +36,11 @@ import {
 import { ActorDetail } from "./ActorDetail";
 import { ActorPicker } from "./ActorEditor";
 import type { ActorSummary } from "@/lib/api";
+function origins(it: Item) {
+  const others = new Set(it.sources?.map((s) => s.origin));
+  others.delete(it.origin);
+  return it.origin + (others.size ? " +" + others.size : "");
+}
 type Result = { items: Item[]; total: number };
 const empty: Filter = {
   q: "",
@@ -491,7 +496,7 @@ export function Library({
                         onClick={() => details(it)}
                       >
                         <span className="block md:hidden font-mono text-link text-xs">
-                          {it.number} · {it.category_name} · {it.origin}
+                          {it.number} · {it.category_name} · {origins(it)}
                         </span>
                         {it.title}
                       </button>
@@ -514,7 +519,7 @@ export function Library({
                     </TableCell>
                     <TableCell className="hidden md:table-cell truncate">
                       {it.category_name}
-                      <div className="hint">{it.origin}</div>
+                      <div className="hint">{origins(it)}</div>
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-right font-mono">
                       {it.links.length}
@@ -629,18 +634,53 @@ export function Library({
                     调整演员
                   </Button>
                 </div>
-                <p>
-                  来源　　　
-                  <a
-                    className="text-link"
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {item.origin}{" "}
-                    <RiExternalLinkLine size={14} className="inline" />
-                  </a>
-                </p>
+                <section className="grid gap-3">
+                  <strong>站点来源 · {item.sources?.length || 1}</strong>
+                  {(
+                    item.sources || [
+                      {
+                        origin: item.origin,
+                        url: item.url,
+                        number: item.number,
+                        title: item.title,
+                        created: item.created,
+                        task: item.task_name,
+                        cast: [],
+                      },
+                    ]
+                  ).map((s) => (
+                    <div key={s.url} className="border p-3 grid gap-1 min-w-0">
+                      <div className="flex flex-wrap gap-x-3 items-center">
+                        <a
+                          className="text-link hover:underline"
+                          href={s.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {s.origin}{" "}
+                          <RiExternalLinkLine size={14} className="inline" />
+                        </a>
+                        <span className="font-mono text-xs break-all">
+                          {s.number}
+                        </span>
+                        <span className="hint ml-auto">
+                          {timestamp(s.created)}
+                        </span>
+                      </div>
+                      {s.title !== item.title && (
+                        <div className="text-sm break-words">{s.title}</div>
+                      )}
+                      {!!s.cast?.length && (
+                        <p className="hint break-words">
+                          站点演员　{s.cast.join("、")}
+                        </p>
+                      )}
+                      {s.task && (
+                        <p className="hint break-words">来源任务　{s.task}</p>
+                      )}
+                    </div>
+                  ))}
+                </section>
                 <p>
                   采集时间　
                   <time className="font-mono">{timestamp(item.created)}</time>
@@ -661,6 +701,25 @@ export function Library({
                         复制
                       </Button>
                     </div>
+                    {item.link_info?.[i] && (
+                      <div className="flex flex-wrap gap-2 items-center mb-1 text-xs">
+                        {item.link_info[i].subtitle && (
+                          <span className="text-link bg-selection px-1.5 py-0.5">
+                            中文字幕
+                          </span>
+                        )}
+                        {item.link_info[i].hd && (
+                          <span className="text-success">HD</span>
+                        )}
+                        <span className="hint">{item.link_info[i].origin}</span>
+                        <span className="hint">{item.link_info[i].size}</span>
+                        {item.link_info[i].name && (
+                          <p className="w-full break-all">
+                            {item.link_info[i].name}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     <p className="font-mono text-[13px] break-all select-all text-muted-foreground">
                       {link}
                     </p>

@@ -5,29 +5,69 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
 
 var ErrInvalid = errors.New("记录缺少有效字段或磁力链接")
 
+// Only fold simple alphabetic series. Preserve padding, suffixes and
+// punctuation in compound identifiers.
+var series = regexp.MustCompile(`^([A-Z]+)[ _-]*([0-9]+)$`)
+
+func NormalizeNumber(raw string) string {
+	v := strings.ToUpper(strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r >= 0xff01 && r <= 0xff5e {
+			return r - 0xfee0
+		}
+		if r == 0x3000 {
+			return ' '
+		}
+		return r
+	}, raw)))
+	return series.ReplaceAllString(v, "$1-$2")
+}
+
+type ItemSource struct {
+	Origin  string    `json:"origin"`
+	Number  string    `json:"number"`
+	Title   string    `json:"title"`
+	URL     string    `json:"url"`
+	Task    string    `json:"task"`
+	Run     int64     `json:"run_id"`
+	Created time.Time `json:"created"`
+	Cast    []string  `json:"cast"`
+}
+type LinkInfo struct {
+	Name     string `json:"name"`
+	HD       bool   `json:"hd"`
+	Subtitle bool   `json:"subtitle"`
+	Origin   string `json:"origin"`
+	Size     string `json:"size"`
+}
 type Item struct {
-	CategoryID   int64          `json:"category_id"`
-	CategoryName string         `json:"category_name"`
-	TaskID       int64          `json:"task_id"`
-	TaskName     string         `json:"task_name"`
-	RunID        int64          `json:"run_id"`
-	Path         string         `json:"-"`
-	ID           int64          `json:"id"`
-	Origin       string         `json:"origin"`
-	Number       string         `json:"number"`
-	Title        string         `json:"title"`
-	Actors       []ActorSummary `json:"actors"`
-	ActorRefs    []ActorRef     `json:"-"`
-	SourceKey    string         `json:"-"`
-	URL          string         `json:"url"`
-	Links        []string       `json:"links"`
-	Created      time.Time      `json:"created"`
+	Sources      []ItemSource        `json:"sources"`
+	LinkInfo     []LinkInfo          `json:"link_info"`
+	RawNumber    string              `json:"-"`
+	CompleteCast bool                `json:"-"`
+	LinkDetails  map[string]LinkInfo `json:"-"`
+	CategoryID   int64               `json:"category_id"`
+	CategoryName string              `json:"category_name"`
+	TaskID       int64               `json:"task_id"`
+	TaskName     string              `json:"task_name"`
+	RunID        int64               `json:"run_id"`
+	Path         string              `json:"-"`
+	ID           int64               `json:"id"`
+	Origin       string              `json:"origin"`
+	Number       string              `json:"number"`
+	Title        string              `json:"title"`
+	Actors       []ActorSummary      `json:"actors"`
+	ActorRefs    []ActorRef          `json:"-"`
+	SourceKey    string              `json:"-"`
+	URL          string              `json:"url"`
+	Links        []string            `json:"links"`
+	Created      time.Time           `json:"created"`
 }
 
 func Path(u *url.URL) string {
@@ -44,34 +84,39 @@ func Path(u *url.URL) string {
 	return path
 }
 
+func LinkHash(v string) string {
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "magnet" || strings.ContainsAny(v, "\r\n") {
+		return ""
+	}
+	hash, ok := strings.CutPrefix(strings.ToUpper(u.Query().Get("xt")), "URN:BTIH:")
+	if !ok {
+		return ""
+	}
+	if len(hash) == 32 {
+		b, e := base32.StdEncoding.DecodeString(hash)
+		if e != nil {
+			return ""
+		}
+		hash = hex.EncodeToString(b)
+	}
+	if len(hash) != 40 {
+		return ""
+	}
+	if _, e := hex.DecodeString(hash); e != nil {
+		return ""
+	}
+	return strings.ToUpper(hash)
+}
 func UniqueLinks(raw []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, v := range raw {
 		v = strings.TrimSpace(v)
-		u, err := url.Parse(v)
-		if err != nil || u.Scheme != "magnet" || strings.ContainsAny(v, "\r\n") {
+		hash := LinkHash(v)
+		if hash == "" {
 			continue
 		}
-		xt := strings.ToUpper(u.Query().Get("xt"))
-		hash, ok := strings.CutPrefix(xt, "URN:BTIH:")
-		if !ok {
-			continue
-		}
-		if len(hash) == 32 {
-			decoded, err := base32.StdEncoding.DecodeString(hash)
-			if err != nil {
-				continue
-			}
-			hash = hex.EncodeToString(decoded)
-		}
-		if len(hash) != 40 {
-			continue
-		}
-		if _, err := hex.DecodeString(hash); err != nil {
-			continue
-		}
-		hash = strings.ToUpper(hash)
 		if !seen[hash] {
 			seen[hash] = true
 			out = append(out, v)

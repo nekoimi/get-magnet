@@ -52,15 +52,26 @@ function Status({ run: r }: { run: Run }) {
   );
 }
 const isCast = (r: Run) =>
-  r.kind === "actor_backfill" || r.kind === "actor_profile";
+  r.kind === "actor_backfill" ||
+  r.kind === "actor_profile" ||
+  r.kind === "actor_match";
 function Counts({ run: r }: { run: Run }) {
   return (
     <p>
-      {r.kind === "actor_profile"
-        ? "刷新 " + r.updated_items + " 份档案"
-        : isCast(r)
-          ? "补全 " + r.updated_items + " 条资料"
-          : "新增 " + r.added + "　重复 " + r.duplicates}
+      {r.kind === "actor_match"
+        ? "自动合并 " + r.updated_items + " 组"
+        : r.kind === "actor_profile"
+          ? "刷新 " + r.updated_items + " 份档案"
+          : isCast(r)
+            ? "补全 " + r.updated_items + " 条资料"
+            : "新增 " +
+              r.added +
+              "　补充 " +
+              (r.updated_items || 0) +
+              "　新增链接 " +
+              (r.added_links || 0) +
+              "　重复 " +
+              r.duplicates}
       　失败 {r.failed}
     </p>
   );
@@ -228,7 +239,7 @@ export function Runs({
                 <TableHead>入队时间</TableHead>
                 <TableHead>任务 / 触发方式</TableHead>
                 <TableHead>状态</TableHead>
-                <TableHead className="text-right">新增 / 补全</TableHead>
+                <TableHead className="text-right">新增 / 更新</TableHead>
                 {["重复", "失败", "耗时"].map((s) => (
                   <TableHead
                     key={s}
@@ -257,18 +268,22 @@ export function Runs({
                     <div className="truncate">{run.task_name}</div>
                     <span className="hint">
                       {run.trigger === "manual" ? "手动" : "定时"} ·{" "}
-                      {run.kind === "actor_profile"
-                        ? "档案刷新"
-                        : isCast(run)
-                          ? "信息补全"
-                          : run.category_name}
+                      {run.kind === "actor_match"
+                        ? "身份匹配"
+                        : run.kind === "actor_profile"
+                          ? "档案刷新"
+                          : isCast(run)
+                            ? "信息补全"
+                            : run.category_name}
                     </span>
                   </TableCell>
                   <TableCell>
                     <Status run={run} />
                   </TableCell>
                   <TableCell className="text-right font-mono">
-                    {isCast(run) ? run.updated_items : run.added}
+                    {isCast(run)
+                      ? run.updated_items
+                      : run.added + " / " + (run.updated_items || 0)}
                   </TableCell>
                   {[run.duplicates, run.failed, duration(run)].map((v, i) => (
                     <TableCell
@@ -328,11 +343,13 @@ export function Runs({
                   {catalog.sources.find((s) => s.key === r.source)?.name ||
                     r.source}{" "}
                   ·{" "}
-                  {r.kind === "actor_profile"
-                    ? "档案刷新"
-                    : isCast(r)
-                      ? "信息补全"
-                      : r.category_name}{" "}
+                  {r.kind === "actor_match"
+                    ? "身份匹配"
+                    : r.kind === "actor_profile"
+                      ? "档案刷新"
+                      : isCast(r)
+                        ? "信息补全"
+                        : r.category_name}{" "}
                   · {r.trigger === "manual" ? "手动" : "定时"}
                   {r.max_pages && !isCast(r)
                     ? " · 最多 " + r.max_pages + " 页"

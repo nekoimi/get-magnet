@@ -20,60 +20,108 @@ var ErrConflict = errors.New("编号与路径对应不同记录")
 
 func (s Store) HasPath(ctx context.Context, origin, path string) (bool, error) {
 	var found bool
-	err := s.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM items WHERE origin=$1 AND path=$2 AND path <> '')", origin, path).Scan(&found)
+	err := s.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM item_sources WHERE origin=$1 AND path=$2 AND path <> '')", origin, path).Scan(&found)
 	return found, err
 }
 
+type SaveResult struct {
+	Added, Updated bool
+	Links          int
+}
+
 func (s Store) Save(ctx context.Context, it model.Item, runID int64) (bool, error) {
+	res, e := s.Ingest(ctx, it, runID)
+	return res.Added, e
+}
+
+func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResult, error) {
+	var result SaveResult
 	u, err := url.Parse(it.URL)
-	it.Number = strings.ToUpper(strings.TrimSpace(it.Number))
+	if it.RawNumber == "" {
+		it.RawNumber = it.Number
+	}
+	it.Number = model.NormalizeNumber(it.RawNumber)
 	it.Title = strings.TrimSpace(it.Title)
 	it.Links = model.UniqueLinks(it.Links)
-	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Path == "" || model.Path(u) == "" || it.Number == "" || it.Title == "" || it.Origin == "" || len(it.Links) == 0 {
-		return false, model.ErrInvalid
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || model.Path(u) == "" || it.Number == "" || it.Title == "" || it.Origin == "" || len(it.Links) == 0 {
+		return result, model.ErrInvalid
 	}
 	if it.Created.IsZero() {
 		it.Created = time.Now()
 	}
-	path := it.Path
-	if path == "" {
-		path = model.Path(u)
+	if it.Path == "" {
+		it.Path = model.Path(u)
 	}
-	var names []string
 	pending := len(it.ActorRefs) == 0
+	var names []string
 	for _, ref := range it.ActorRefs {
 		names = append(names, ref.Name)
 		if ref.ExternalID == "" {
 			pending = true
 		}
 	}
-	tx, err := s.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
+	cast := strings.Join(names, ", ")
+	tx, e := s.BeginTx(ctx, nil)
+	if e != nil {
+		return result, e
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `INSERT INTO items(origin,path,source_url,number,title,actors,links,created_at,run_id,category_id,task_id,actors_pending)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9::bigint,0),
- COALESCE(NULLIF($10::bigint,0),(SELECT id FROM categories WHERE is_system)),NULLIF($11::bigint,0),$12)
- ON CONFLICT DO NOTHING RETURNING id`, it.Origin, path, it.URL, it.Number, it.Title, strings.Join(names, ", "), pq.Array(it.Links), it.Created, runID, it.CategoryID, it.TaskID, pending).Scan(&it.ID)
-	if err == nil {
-		if err = saveCast(ctx, tx, it, nil, runID > 0); err != nil {
-			return false, err
+	// The unique number serializes simultaneous observations from different sources.
+	e = tx.QueryRowContext(ctx, `INSERT INTO items(origin,path,source_url,number,normalized_number,title,actors,created_at,run_id,category_id,task_id,actors_pending)
+ VALUES($1,$2,$3,$4,$4,$5,$6,$7,NULLIF($8::bigint,0),coalesce(nullif($9::bigint,0),(SELECT id FROM categories WHERE is_system)),nullif($10::bigint,0),$11)
+ ON CONFLICT(normalized_number) DO NOTHING RETURNING id`, it.Origin, it.Path, it.URL, it.Number, it.Title, cast, it.Created, runID, it.CategoryID, it.TaskID, pending).Scan(&it.ID)
+	added := e == nil
+	var locked bool
+	if e == sql.ErrNoRows {
+		e = tx.QueryRowContext(ctx, "SELECT id,cast_locked FROM items WHERE normalized_number=$1 FOR UPDATE", it.Number).Scan(&it.ID, &locked)
+	}
+	if e != nil {
+		return result, e
+	}
+	var sourceID int64
+	e = tx.QueryRowContext(ctx, `INSERT INTO item_sources(item_id,origin,path,url,number,title,task_id,run_id,collected_at,complete_cast,original_cast)
+ VALUES($1,$2,$3,$4,$5,$6,nullif($7::bigint,0),nullif($8::bigint,0),$9,$10,$11)
+ ON CONFLICT DO NOTHING RETURNING id`, it.ID, it.Origin, it.Path, it.URL, it.RawNumber, it.Title, it.TaskID, runID, it.Created, it.CompleteCast && !pending && len(it.ActorRefs) == 1, cast).Scan(&sourceID)
+	if e == sql.ErrNoRows {
+		var existing int64
+		if e = tx.QueryRowContext(ctx, "SELECT item_id FROM item_sources WHERE origin=$1 AND path=$2", it.Origin, it.Path).Scan(&existing); e != nil {
+			return result, e
 		}
-		if err = tx.Commit(); err != nil {
-			return false, err
+		if existing != it.ID {
+			return result, ErrConflict
 		}
-		return true, nil
+		return result, nil
 	}
-	if err != sql.ErrNoRows {
-		return false, err
+	if e != nil {
+		return result, e
 	}
-	var count int
-	err = tx.QueryRowContext(ctx, "SELECT count(*) FROM items WHERE origin=$1 AND (path=$2 OR number=$3)", it.Origin, path, it.Number).Scan(&count)
-	if count > 1 {
-		return false, ErrConflict
+	count := 0
+	for _, link := range it.Links {
+		hash := model.LinkHash(link)
+		meta := it.LinkDetails[hash]
+		r, e := tx.ExecContext(ctx, `INSERT INTO item_links(item_id,source_id,info_hash,url,name,size_label,hd,subtitle,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, it.ID, sourceID, hash, link, meta.Name, meta.Size, meta.HD, meta.Subtitle, it.Created)
+		if e != nil {
+			return result, e
+		}
+		n, e := r.RowsAffected()
+		if e != nil {
+			return result, e
+		}
+		count += int(n)
 	}
-	return false, err
+	if e = saveCast(ctx, tx, it, nil, added && runID > 0, sourceID, locked); e != nil {
+		return result, e
+	}
+	if !added {
+		if _, e = tx.ExecContext(ctx, "UPDATE items SET updated_at=now() WHERE id=$1", it.ID); e != nil {
+			return result, e
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		return result, e
+	}
+	return SaveResult{added, !added, count}, nil
 }
 
 type Filter struct {
@@ -94,9 +142,13 @@ func (f Filter) Where() (string, []any, error) {
 	var args []any
 	add := func(clause string, arg any) { args = append(args, arg); w += " AND " + fmt.Sprintf(clause, len(args)) }
 	if q := strings.TrimSpace(f.Q); q != "" {
-		add(`(strpos(lower(number||' '||title),lower($%[1]d))>0 OR EXISTS(
- SELECT 1 FROM item_actors ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id
- AND strpos(lower(a.name||' '||array_to_string(a.aliases,' ')),lower($%[1]d))>0))`, q)
+		args = append(args, model.NormalizeNumber(q))
+		key := len(args)
+		args = append(args, q)
+		w += fmt.Sprintf(` AND (strpos(lower(normalized_number),lower($%[1]d))>0
+ OR strpos(lower(number||' '||title),lower($%[2]d))>0
+ OR EXISTS(SELECT 1 FROM item_sources s WHERE s.item_id=items.id AND strpos(lower(s.title||' '||s.number),lower($%[2]d))>0)
+ OR EXISTS(SELECT 1 FROM visible_credits ia JOIN visible_names n ON n.actor_id=ia.actor_id WHERE ia.item_id=items.id AND strpos(n.normalized_name,actor_key($%[2]d))>0))`, key, len(args))
 	}
 	if f.From != "" && f.Until != "" && f.From > f.Until {
 		return "", nil, errors.New("日期范围无效")
@@ -116,7 +168,7 @@ func (f Filter) Where() (string, []any, error) {
 		}
 	}
 	if f.ActorID > 0 {
-		condition := "EXISTS(SELECT 1 FROM item_actors ia WHERE ia.item_id=items.id AND ia.actor_id=$%d"
+		condition := "EXISTS(SELECT 1 FROM visible_credits ia WHERE ia.item_id=items.id AND ia.actor_id=$%d"
 		if f.Unread {
 			condition += " AND ia.unread"
 		}
@@ -129,7 +181,7 @@ func (f Filter) Where() (string, []any, error) {
 		add("task_id=$%d", f.TaskID)
 	}
 	if f.Source != "" {
-		add("origin=$%d", f.Source)
+		add("EXISTS(SELECT 1 FROM item_sources src WHERE src.item_id=items.id AND src.origin=$%d)", f.Source)
 	}
 	if f.Run > 0 {
 		add("run_id=$%d", f.Run)
@@ -149,7 +201,15 @@ func (s Store) Items(ctx context.Context, f Filter, limit, offset int, visit fun
 	var total int
 	query := `SELECT id,origin,number,title,
  COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name) ORDER BY ia.position,a.id)
- FROM item_actors ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id),'[]'),source_url,links,created_at,category_id,
+ FROM visible_credits ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id),'[]'),source_url,
+ ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.id),
+ (SELECT json_agg(json_build_object('origin',s.origin,'name',l.name,'size',l.size_label,'hd',l.hd,'subtitle',l.subtitle) ORDER BY l.id)
+ FROM item_links l JOIN item_sources s ON s.id=l.source_id WHERE l.item_id=items.id),
+ (SELECT json_agg(json_build_object('origin',s.origin,'title',s.title,'number',s.number,'url',s.url,'created',s.collected_at,
+ 'task',coalesce(r.task_name,''),'run_id',coalesce(s.run_id,0),
+ 'cast',coalesce((SELECT array_agg(c.name ORDER BY c.position) FROM item_source_actors c WHERE c.source_id=s.id),string_to_array(s.original_cast,', '))) ORDER BY s.collected_at,s.id)
+ FROM item_sources s LEFT JOIN collection_runs r ON r.id=s.run_id WHERE s.item_id=items.id),
+ created_at,category_id,
  (SELECT name FROM categories WHERE id=items.category_id),coalesce(task_id,0),
  coalesce((SELECT task_name FROM collection_runs WHERE id=items.run_id),''),coalesce(run_id,0) FROM items` + w + " ORDER BY created_at DESC,id DESC"
 	if limit > 0 {
@@ -165,12 +225,18 @@ func (s Store) Items(ctx context.Context, f Filter, limit, offset int, visit fun
 	defer rows.Close()
 	for rows.Next() {
 		var it model.Item
-		var cast []byte
-		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &it.Created, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
+		var cast, links, sources []byte
+		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.Created, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
 			return 0, err
 		}
 		if err = json.Unmarshal(cast, &it.Actors); err != nil {
 			return 0, err
+		}
+		if e := json.Unmarshal(links, &it.LinkInfo); e != nil {
+			return 0, e
+		}
+		if e := json.Unmarshal(sources, &it.Sources); e != nil {
+			return 0, e
 		}
 		if err = visit(it); err != nil {
 			return 0, err

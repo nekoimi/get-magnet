@@ -131,6 +131,12 @@ func (r *Runner) drain() {
 		r.id, r.cancel = run.ID, cancel
 		r.mu.Unlock()
 		err = r.execute(ctx, &run)
+		if err == nil && run.Kind != "actor_match" {
+			if _, e := r.DB.MatchActors(ctx, false); e != nil {
+				log.Printf("演员增量匹配失败: %v", e)
+				err = errors.New("资料已保存，演员匹配失败，请在智能整理中重新匹配")
+			}
+		}
 		r.mu.Lock()
 		r.finish(ctx, &run, err)
 		cancel()
@@ -181,6 +187,14 @@ func (r *Runner) Stop(id int64) bool {
 }
 
 func (r *Runner) execute(ctx context.Context, run *model.Run) error {
+	if run.Kind == "actor_match" {
+		n, e := r.DB.MatchActors(ctx, true)
+		if e == nil {
+			run.Updated = n
+			run.Page = 1
+		}
+		return e
+	}
 	src, err := r.Sources.Get(run.Source)
 	if err != nil {
 		return err
@@ -282,15 +296,20 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 				it.Path, err = src.Identity(it.URL)
 			}
 			if err == nil {
-				var added bool
-				added, err = r.DB.Save(ctx, it, run.ID)
+				var res store.SaveResult
+				res, err = r.DB.Ingest(ctx, it, run.ID)
+				run.AddedLinks += res.Links
 				switch {
 				case errors.Is(err, store.ErrConflict), errors.Is(err, model.ErrInvalid):
 				case err != nil:
 					log.Print(err)
 					return errors.New("保存资料失败")
-				case added:
-					run.Added++
+				case res.Added || res.Updated:
+					if res.Added {
+						run.Added++
+					} else {
+						run.Updated++
+					}
 					if pending != nil {
 						for _, ref := range it.ActorRefs {
 							if ref.ExternalID == pending.ExternalID {

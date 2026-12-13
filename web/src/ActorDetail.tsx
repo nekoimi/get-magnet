@@ -118,6 +118,29 @@ export function ActorDetail({
                 <span className="text-muted-foreground mr-4">别名</span>
                 {actor.aliases.join("、") || "—"}
               </p>
+              {!!actor.name_history?.length && (
+                <details>
+                  <summary className="text-link cursor-pointer">
+                    曾用名与站点别名记录 · {actor.name_history.length}
+                  </summary>
+                  <div className="grid gap-2 mt-3">
+                    {actor.name_history.map((h) => (
+                      <div
+                        className="flex flex-wrap gap-2 items-center"
+                        key={h.source + h.external_id + h.name}
+                      >
+                        {h.name}
+                        <span className="hint">
+                          {h.source} / {h.external_id}
+                        </span>
+                        <span className="hint ml-auto">
+                          {timestamp(h.seen)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
               {actor.biography && (
                 <p className="whitespace-pre-wrap">{actor.biography}</p>
               )}
@@ -176,7 +199,10 @@ export function ActorDetail({
             <section className="py-5 grid gap-3">
               <strong>站点身份</strong>
               {actor.sources.map((s) => (
-                <div className="grid gap-3 min-w-0" key={s.source}>
+                <div
+                  className="grid gap-3 min-w-0"
+                  key={s.source + ":" + s.external_id}
+                >
                   <div className="flex gap-2 items-center justify-between">
                     <div>
                       {sources.find((v) => v.key === s.source)?.name ||
@@ -227,7 +253,12 @@ export function ActorDetail({
                         busy ||
                         !sources.some((v) => v.key === s.source)
                       }
-                      onClick={() => action("/profile", { source: s.source })}
+                      onClick={() =>
+                        action("/profile", {
+                          source: s.source,
+                          external_id: s.external_id,
+                        })
+                      }
                     >
                       刷新档案
                     </Button>

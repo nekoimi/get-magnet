@@ -32,6 +32,7 @@ export type ActorSummary = { id: number; name: string };
 export type Actor = ActorSummary & {
   aliases: string[];
   favorite: boolean;
+  name_locked: boolean;
   unread: number;
   last_unread_id: number;
   biography: string;
@@ -50,10 +51,32 @@ export type Actor = ActorSummary & {
   }[];
 };
 export type ActorDetailData = Actor & {
+  name_history: {
+    name: string;
+    source: string;
+    external_id: string;
+    seen: string;
+  }[];
   categories: { id: number; name: string; item_count: number }[];
   recent: Pick<Item, "id" | "number" | "title" | "created">[];
 };
 export type Item = {
+  sources: {
+    origin: string;
+    url: string;
+    number: string;
+    title: string;
+    task: string;
+    created: string;
+    cast: string[];
+  }[];
+  link_info: {
+    name: string;
+    size: string;
+    hd: boolean;
+    subtitle: boolean;
+    origin: string;
+  }[];
   category_id: number;
   category_name: string;
   task_id: number;
@@ -85,6 +108,7 @@ export type Run = {
   page: number;
   added: number;
   updated_items: number;
+  added_links: number;
   duplicates: number;
   failed: number;
   errors: string[];

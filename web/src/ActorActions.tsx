@@ -163,7 +163,7 @@ export function FavoriteTasks({
           >
             <div className="p-6 grid gap-4">
               <p className="hint">
-                为全部收藏演员各建一个手动任务。跳过没有该站点身份的演员，以及同一来源、地址和分类下已有的任务。
+                为收藏演员在该站点的每个身份创建一个手动任务。跳过没有该站点身份的演员，以及同一来源、地址和分类下已有的任务。
               </p>
               <label className="field">
                 采集源
@@ -274,8 +274,16 @@ export function MergeActor({
                 <Avatar actor={target} />
                 {identity(target)}
               </div>
+              {target.sources.some((s) =>
+                actor.sources.some((v) => s.source === v.source),
+              ) && (
+                <p className="text-warning">
+                  两份档案在同一站点拥有不同
+                  ID。请确认是同一位演员，合并后会保留两个身份。
+                </p>
+              )}
               <p>
-                保留目标名称，迁移站点身份、别名、收藏、简介和备注。重复关联只保留一份。原档案将删除，此操作无法撤销。
+                保留目标名称，迁移站点身份、别名、收藏、简介和备注。重复关联只保留一份。可在智能整理的合并历史中撤销。
               </p>
             </>
           ) : (
@@ -305,13 +313,13 @@ export function MergeActor({
                     <button
                       key={a.id}
                       className="w-full flex items-center gap-3 p-3 text-left hover:bg-muted disabled:opacity-60"
-                      disabled={conflict}
+
                       onClick={() => choose(a)}
                     >
                       <Avatar actor={a} />
                       {identity(a)}
                       {conflict ? (
-                        <span className="hint">同站点冲突</span>
+                        <span className="hint">同站不同 ID</span>
                       ) : (
                         <RiArrowRightLine size={16} />
                       )}
@@ -376,7 +384,13 @@ export function MergeActor({
                 try {
                   const id = await api<number>(
                     "/actors/" + actor.id + "/merge",
-                    { target_id: target.id },
+                    {
+                      target_id: target.id,
+                      confirm_same_site:
+                        target.sources.some((s) =>
+                          actor.sources.some((v) => s.source === v.source),
+                        ) || undefined,
+                    },
                   );
                   merged(id);
                 } catch (e) {

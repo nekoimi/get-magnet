@@ -114,7 +114,12 @@ func (h handler) export() http.HandlerFunc {
 					return err
 				}
 			}
-			return cw.Write([]string{safeCSV(it.Number), safeCSV(it.Title), safeCSV(it.ActorNames()), safeCSV(it.Origin), safeCSV(it.CategoryName), safeCSV(it.TaskName), it.URL, it.Created.In(time.FixedZone("CST", 8*3600)).Format(time.DateTime), it.Links[0], strings.Join(it.Links, "\n")})
+			var origins, urls []string
+			for _, src := range it.Sources {
+				origins = append(origins, src.Origin)
+				urls = append(urls, src.URL)
+			}
+			return cw.Write([]string{safeCSV(it.Number), safeCSV(it.Title), safeCSV(it.ActorNames()), safeCSV(strings.Join(origins, " | ")), safeCSV(it.CategoryName), safeCSV(it.TaskName), safeCSV(strings.Join(urls, " | ")), it.Created.In(time.FixedZone("CST", 8*3600)).Format(time.DateTime), it.Links[0], strings.Join(it.Links, "\n")})
 		})
 		cw.Flush()
 		if err == nil {

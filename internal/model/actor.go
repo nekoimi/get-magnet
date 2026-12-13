@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -31,6 +32,7 @@ type ActorProfile struct {
 }
 
 type Actor struct {
+	NameLocked    bool   `json:"name_locked"`
 	Favorite      bool   `json:"favorite"`
 	Unread        int    `json:"unread"`
 	LastUnreadID  int64  `json:"last_unread_id"`
@@ -59,6 +61,7 @@ type RecentItem struct {
 }
 
 type ActorDetail struct {
+	History json.RawMessage `json:"name_history"`
 	Actor
 	Categories []ActorCategory `json:"categories"`
 	Recent     []RecentItem    `json:"recent"`

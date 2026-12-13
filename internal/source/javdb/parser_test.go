@@ -40,7 +40,7 @@ func TestLocalizedPages(t *testing.T) {
 				t.Fatal(err)
 			}
 			it, err := parseDetail(detail, links[0])
-			if err != nil || it.Number != "AB-01" || len(it.ActorRefs) != 1 || it.ActorRefs[0].Name != "甲" || len(it.Links) != 1 || it.Links[0] != hd {
+			if err != nil || it.Number != "AB-01" || len(it.ActorRefs) != 1 || it.ActorRefs[0].Name != "甲" || len(it.Links) != 2 || it.Links[0] != hd {
 				t.Fatal(it, err)
 			}
 		})
@@ -122,7 +122,7 @@ func TestDetailFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 		it, err := parseDetail(doc, "https://javdb.com/v/example")
-		if err != nil || len(it.Links) != 1 || it.Links[0] != tc.want {
+		if err != nil || len(it.Links) == 0 || it.Links[0] != tc.want || it.Links[len(it.Links)-1] != normal {
 			t.Fatal(it.Links, err)
 		}
 	}
@@ -139,5 +139,15 @@ func TestActorIdentities(t *testing.T) {
 	a := parseActors(doc)
 	if len(a) != 3 || a[0].ExternalID != "Ab-1" || a[0].URL != "https://javdb.com/actors/Ab-1" || a[1].ExternalID != "B_2" || a[2].Name != "乙" || a[2].URL != "" {
 		t.Fatal(a)
+	}
+}
+
+func TestSoloEvidence(t *testing.T) {
+	for _, extra := range []string{"", `<a href="/actors/other">乙</a>`, `<span class="more"></span>`, "、乙"} {
+		d, _ := goquery.NewDocumentFromReader(strings.NewReader(`<div class="movie-panel-info"><div class="panel-block"><span class="value"><a class="actor-female" href="/actors/solo">甲</a>` + extra + `</span></div></div>`))
+		it, _ := parseDetail(d, Default)
+		if it.CompleteCast != (extra == "") {
+			t.Fatal(extra, it)
+		}
 	}
 }

@@ -63,7 +63,7 @@ func (Source) ReadActors(ctx context.Context, page browser.Page, raw, number str
 	if err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(strings.TrimSpace(doc.Find(".movie-panel-info>div.first-block>span.value").First().Text()), number) {
+	if model.NormalizeNumber(doc.Find(".movie-panel-info>div.first-block>span.value").First().Text()) != model.NormalizeNumber(number) {
 		return nil, errors.New("详情编号变化，已保留原演员")
 	}
 	return parseActors(doc), nil

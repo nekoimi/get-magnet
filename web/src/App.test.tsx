@@ -11,6 +11,24 @@ const item = {
   origin: "JavDB",
   url: "https://example.test",
   links: ["test-link"],
+  sources: [
+    {
+      origin: "JavDB",
+      url: "https://example.test",
+      title: "沿海公路",
+      number: "ABC-01",
+      cast: ["林夏"],
+      created: "2026-12-12T20:00:00Z",
+    },
+    {
+      origin: "示例站点",
+      title: "另一种标题",
+      url: "https://sample.test/1",
+      number: "abc01",
+      cast: ["小夏"],
+      created: "2026-12-12T20:00:00Z",
+    },
+  ],
   created: "2026-12-12T20:00:00Z",
 };
 function setup(runs: object[] = []) {
@@ -36,6 +54,39 @@ function setup(runs: object[] = []) {
         },
       ],
     };
+    if (path.startsWith("/api/actors/matches?")) {
+      const pair = {
+        lo: 1,
+        hi: 2,
+        left_name: "林夏",
+        right_name: "小夏",
+        left_sites: ["sample / A1"],
+        right_sites: ["other / B2"],
+        numbers: ["ABC-01"],
+        same_name: false,
+        shared: 5,
+        solo: 5,
+        smaller: 5,
+        eligible: true,
+      };
+      return Response.json({
+        data: {
+          total: 1,
+          automatic: false,
+          entries: [
+            path.includes("history")
+              ? {
+                  ...pair,
+                  id: 8,
+                  created_at: item.created,
+                  method: "auto",
+                  evidence: pair,
+                }
+              : pair,
+          ],
+        },
+      });
+    }
     if (path.startsWith("/api/actors?"))
       return Response.json({
         data: {
@@ -436,4 +487,54 @@ test("未读入口只查询当前演员的未读资料", async () => {
         url.includes("actor_id=1"),
     ),
   ).toBe(true);
+});
+
+test("智能整理默认仅推荐，确认后才开启自动合并", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("智能整理"));
+  await screen.findByText("符合高可信规则");
+  await user.click(screen.getByText("查看共同作品"));
+  await screen.findByText("ABC-01");
+  await user.click(screen.getByText("开启自动合并"));
+  const settings = () =>
+    fetcher.mock.calls.find(([url]) => url === "/api/actors/matches/settings");
+  expect(settings()).toBeUndefined();
+  await user.click(await screen.findByText("确认"));
+  expect(JSON.parse(String(settings()?.[1].body))).toEqual({ automatic: true });
+});
+test("批量合并仅提交主动选择的候选", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("智能整理"));
+  await user.click(await screen.findByLabelText("选择此组"));
+  await user.click(screen.getByText("批量合并"));
+  await user.click(await screen.findByText("确认"));
+  const r = fetcher.mock.calls.find(
+    ([url]) => url === "/api/actors/matches/merge",
+  );
+  expect(JSON.parse(String(r?.[1].body))).toEqual({ pairs: [[1, 2]] });
+});
+test("合并历史需二次确认才可撤销", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("智能整理"));
+  await user.click(await screen.findByText("合并历史"));
+  await user.click(await screen.findByText("撤销合并"));
+  const undo = () =>
+    fetcher.mock.calls.find(([url]) => url === "/api/actors/merges/8/undo");
+  expect(undo()).toBeUndefined();
+  await user.click(await screen.findByText("确认"));
+  expect(undo()?.[1].method).toBe("POST");
+});
+test("资料详情保留跨站原始编号和标题", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user } = setup();
+  await user.click(await screen.findByText("沿海公路"));
+  await screen.findByText("示例站点");
+  await screen.findByText("另一种标题");
+  await screen.findByText("abc01");
 });

@@ -3,6 +3,7 @@ package model
 import "time"
 
 type Run struct {
+	AddedLinks   int        `json:"added_links"`
 	Updated      int        `json:"updated_items"`
 	TaskID       int64      `json:"task_id"`
 	TaskName     string     `json:"task_name"`
