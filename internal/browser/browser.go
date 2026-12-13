@@ -21,36 +21,9 @@ var ErrAgeTimeout = errors.New("等待年龄确认超时，请在远程浏览器
 var ErrAgeRequired = errors.New("年龄确认未完成，请检查专用 Profile 的确认设置和站点提示")
 var ErrDisconnected = errors.New("浏览器连接已断开，已保存的资料会在下次采集时跳过")
 
-// JavDB includes hidden login forms on ordinary list and detail pages.
-// Check rendered visibility before treating a password input as a login prompt.
-const pageState = `(content) => {
-	if (document.readyState === "loading") return false;
-	const prompts = document.querySelectorAll('input[type=password], .rucaptcha-image, #challenge-running');
-	if (Array.from(prompts).some(el => el.getClientRects().length &&
-			el.checkVisibility({visibilityProperty: true, opacityProperty: true}))) return "manual";
-	if (document.querySelector('.over18-modal.is-active')) return "age";
-	return document.querySelector(content) ? "ready" : false;
-}`
-
-// Only follow the site's own affirmative link on an expected collection page.
-// Never synthesize a URL or modify the profile's cookies.
-const confirmAge = `(() => {
-	if (location.origin !== "https://javdb.com" ||
-		!/^\/(censored|v\/[a-zA-Z0-9_-]+)\/?$/.test(location.pathname)) return false;
-	if ((` + pageState + `)("html") !== "age") return false;
-	const links = document.querySelectorAll(".over18-modal.is-active a.button.is-success.is-large[href]");
-	if (links.length !== 1) return false;
-	const link = links[0];
-	if (!link.getClientRects().length || !link.checkVisibility({visibilityProperty:true, opacityProperty:true}) ||
-		link.matches('[aria-disabled=true], .is-disabled, [disabled]') || (link.target && link.target !== "_self")) return false;
-	const url = new URL(link.href);
-	const label = link.textContent.replace(/[\s,.，。]/g, "").toLowerCase();
-	if (url.origin !== location.origin || url.pathname !== "/over18" ||
-		url.searchParams.getAll("respond").join(",") !== "1" ||
-		!["yesiam", "是我已满18岁", "是我已滿18歲"].includes(label)) return false;
-	link.click();
-	return true;
-})()`
+// Rules are supplied by a compiled source, never by task input.
+type Rules struct{ Selector, State, Confirm string }
+type Page func(string, Rules) (string, string, error)
 
 func (c Client) endpoint(ctx context.Context) (string, error) {
 	cfg := c.Config
@@ -90,7 +63,7 @@ func (c Client) endpoint(ctx context.Context) (string, error) {
 
 // A remote allocator creates a fresh tab. Cancel the tab before disconnecting;
 // the shared browser and its other tabs belong to the operator.
-func (c Client) Open(ctx context.Context, onAge func(bool) error) (func(string, bool) (string, string, error), func(), error) {
+func (c Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(), error) {
 	setup, done := context.WithTimeout(ctx, 40*time.Second)
 	defer done()
 	ws, err := c.endpoint(setup)
@@ -108,13 +81,9 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (func(string, 
 		closeAll()
 		return nil, nil, errors.New("无法连接 Chromium，请检查浏览器状态")
 	}
-	return func(raw string, detail bool) (string, string, error) {
+	return func(raw string, rules Rules) (string, string, error) {
 		page, cancel := context.WithTimeout(tab, 35*time.Second)
 		defer cancel()
-		selector := ".movie-list>div>a.box, .movie-list .empty, .movie-list .no-results"
-		if detail {
-			selector = "#magnets-content .item a, #magnets-content .empty"
-		}
 		pageError := func() error {
 			if tab.Err() != nil {
 				return ErrDisconnected
@@ -124,13 +93,13 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (func(string, 
 		if err := chromedp.Do(page, chromedp.Navigate(raw)); err != nil {
 			return "", "", pageError()
 		}
-		state, err := chromedp.Run(page, chromedp.PollFunction[string](pageState,
-			chromedp.WithPollingArgs(selector), chromedp.WithPollingTimeout(0)))
+		state, err := chromedp.Run(page, chromedp.PollFunction[string](rules.State,
+			chromedp.WithPollingArgs(rules.Selector), chromedp.WithPollingTimeout(0)))
 		if err != nil {
 			return "", "", pageError()
 		}
 		if state == "age" {
-			state, err = c.handleAge(tab, selector, onAge)
+			state, err = c.handleAge(tab, rules, onAge)
 			if err != nil {
 				return "", "", err
 			}
@@ -150,21 +119,21 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (func(string, 
 	}, closeAll, nil
 }
 
-func (c Client) handleAge(tab context.Context, selector string, onAge func(bool) error) (string, error) {
-	if c.Config.AutoConfirmAge {
+func (c Client) handleAge(tab context.Context, rules Rules, onAge func(bool) error) (string, error) {
+	if c.Config.AutoConfirmAge && rules.Confirm != "" {
 		// Click at most once. A navigation can destroy the evaluation context.
 		clickCtx, cancel := context.WithTimeout(tab, 5*time.Second)
-		clicked, err := chromedp.Run(clickCtx, chromedp.Evaluate[bool](confirmAge))
+		clicked, err := chromedp.Run(clickCtx, chromedp.Evaluate[bool](rules.Confirm))
 		cancel()
 		if err == nil && !clicked {
 			return "", ErrAgeRequired
 		}
-		return waitForAge(tab, selector, 30*time.Second)
+		return waitForAge(tab, rules, 30*time.Second)
 	}
 	if err := onAge(true); err != nil {
 		return "", err
 	}
-	state, err := waitForAge(tab, selector, 3*time.Minute)
+	state, err := waitForAge(tab, rules, 3*time.Minute)
 	if err != nil {
 		return "", err
 	}
@@ -172,12 +141,12 @@ func (c Client) handleAge(tab context.Context, selector string, onAge func(bool)
 }
 
 // Re-evaluate after navigation as the site may reload after confirmation.
-func waitForAge(tab context.Context, selector string, timeout time.Duration) (string, error) {
+func waitForAge(tab context.Context, rules Rules, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(tab, timeout)
 	defer cancel()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	expr := fmt.Sprintf("(%s)(%q) || 'loading'", pageState, selector)
+	expr := fmt.Sprintf("(%s)(%q) || 'loading'", rules.State, rules.Selector)
 	for {
 		select {
 		case <-ctx.Done():

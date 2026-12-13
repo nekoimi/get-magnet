@@ -1,8 +1,6 @@
 import { useState } from "react";
-import { RiPlayLine } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -18,118 +16,13 @@ import {
   isActive,
   message,
   timestamp,
+  type Catalog,
   type Run,
   type History,
 } from "@/lib/api";
 
-export function Start({
-  close,
-  started,
-  configured,
-  presets = [],
-}: {
-  close: () => void;
-  started: () => void;
-  configured?: boolean;
-  presets?: string[];
-}) {
-  const [url, setUrl] = useState(""),
-    [pages, setPages] = useState(3),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  const detail = url.includes("/v/");
-  return (
-    <>
-      <DialogTitle>发起采集</DialogTitle>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          try {
-            await api("/runs", { url: url.trim(), pages: detail ? 1 : pages });
-            started();
-          } catch (e) {
-            setError(message(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <div className="p-6 grid gap-5">
-          <div className="grid gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="entry">JavDB 地址</label>
-              <div className="flex gap-3">
-                {presets.map((value, i) => (
-                  <button
-                    key={value}
-                    type="button"
-                    title={value}
-                    className="text-link hover:underline"
-                    onClick={() => {
-                      setUrl(value);
-                      setError("");
-                    }}
-                  >
-                    {i === 0 ? "默认列表" : "备用列表"}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <Input
-              id="entry"
-              type="url"
-              autoFocus
-              value={url}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                setError("");
-              }}
-              placeholder="留空使用默认列表"
-            />
-            <span className="text-muted-foreground text-xs">
-              {detail
-                ? "已识别为单条详情"
-                : "支持 /censored 列表和 /v/ 详情地址。"}
-            </span>
-          </div>
-          {!detail && (
-            <label className="grid gap-2">
-              最多采集页数
-              <select value={pages} onChange={(e) => setPages(+e.target.value)}>
-                {[1, 2, 3, 4, 5, 10, 20].map((n) => (
-                  <option key={n} value={n}>
-                    {n} 页
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {configured === false && (
-            <p className="text-warning">
-              请先在服务端配置浏览器管理器和 Profile，然后重启服务。
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
-            </p>
-          )}
-        </div>
-        <div className="flex justify-end gap-3 p-5 border-t">
-          <Button type="button" variant="outline" onClick={close}>
-            取消
-          </Button>
-          <Button type="submit" disabled={busy || !configured}>
-            <RiPlayLine />
-            {busy ? "正在提交…" : "开始采集"}
-          </Button>
-        </div>
-      </form>
-    </>
-  );
-}
 const labels: Record<string, string> = {
+  queued: "排队中",
   running: "正在采集",
   waiting_age: "等待年龄确认",
   completed: "已完成",
@@ -158,32 +51,77 @@ function Status({ run: r }: { run: Run }) {
     </Badge>
   );
 }
+const isCast = (r: Run) => r.kind === "actor_backfill";
+function Counts({ run: r }: { run: Run }) {
+  return (
+    <p>
+      {isCast(r)
+        ? "补全 " + r.updated_items + " 条资料"
+        : "新增 " + r.added + "　重复 " + r.duplicates}
+      　失败 {r.failed}
+    </p>
+  );
+}
 const duration = (r: Run) =>
-  Math.max(
-    0,
-    Math.round(
-      ((r.finished ? Date.parse(r.finished) : Date.now()) -
-        Date.parse(r.started)) /
-        1000,
-    ),
-  ) + " 秒";
-export function Runs({ history }: { history?: History }) {
+  !r.started
+    ? "—"
+    : Math.max(
+        0,
+        Math.round(
+          ((r.finished ? Date.parse(r.finished) : Date.now()) -
+            Date.parse(r.started)) /
+            1000,
+        ),
+      ) + " 秒";
+export function Runs({
+  history,
+  catalog,
+  route,
+  refresh,
+}: {
+  history?: History;
+  catalog: Catalog;
+  route: string;
+  refresh: () => void;
+}) {
+  const params = new URLSearchParams(route.split("?")[1]);
+  const page = Number(params.get("page")) || 1;
+  const pages = Math.max(1, Math.ceil((history?.total || 0) / 10));
+  function change(k: string, v: string) {
+    if (k !== "page") params.delete("page");
+    if (v) params.set(k, v);
+    else params.delete(k);
+    location.hash = "runs?" + params;
+  }
+  const [error, warn] = useState("");
+  const queued = history?.active?.filter((r) => r.status === "queued") || [];
+
   const [current, setCurrent] = useState<number>();
   const runs = history?.runs || [],
-    active = runs.find(isActive),
+    active = history?.active?.find(isActive),
     r = runs.find((r) => r.id === current);
   return (
     <>
       <p className="text-muted-foreground mb-6">
-        查看最近 100 次采集的进度、结果和失败原因。
+        查看当前进度、排队任务和历史批次。
       </p>
       {active && (
         <div className="mb-8 p-5 bg-popover border border-l-[3px] border-l-primary grid gap-3">
           <div className="flex items-center gap-3">
             <Status run={active} />
-            <strong>JavDB · 第 {active.page || 1} 页</strong>
+            <strong>
+              {active.task_name} ·{" "}
+              {isCast(active)
+                ? active.page + " / " + active.max_pages + " 条"
+                : "第 " + (active.page || 1) + " / " + active.max_pages + " 页"}
+            </strong>
             <span className="ml-auto font-mono">{duration(active)}</span>
           </div>
+          <progress
+            className="w-full h-1 accent-primary"
+            value={active.page}
+            max={active.max_pages || 1}
+          />
           {active.status === "waiting_age" && (
             <p role="status" className="text-warning">
               请在 CloakBrowser Manager
@@ -191,15 +129,90 @@ export function Runs({ history }: { history?: History }) {
               分钟。
             </p>
           )}
-          <strong>
-            已处理 {active.added + active.duplicates + active.failed} 条
-          </strong>
-          <p>
-            新增 {active.added}　重复 {active.duplicates}　失败 {active.failed}
-          </p>
+          <Counts run={active} />
         </div>
       )}
+      {queued.length > 0 && (
+        <section className="mb-8">
+          <h2 className="mb-3">等待执行 · {queued.length}</h2>
+          <div className="border divide-y bg-popover">
+            {queued.map((r, i) => (
+              <div key={r.id} className="flex gap-3 items-center px-4 py-2">
+                <span className="hint">{i + 1}</span>
+                <strong className="truncate">{r.task_name}</strong>
+                <span className="hint hidden sm:block">
+                  {r.category_name} · {timestamp(r.queued_at)}
+                </span>
+                <Button
+                  className="ml-auto"
+                  variant="ghost"
+                  onClick={async () => {
+                    try {
+                      await api("/runs/" + r.id + "/stop", {});
+                      refresh();
+                    } catch (e) {
+                      warn(message(e));
+                    }
+                  }}
+                >
+                  取消排队
+                </Button>
+              </div>
+            ))}
+          </div>
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+        </section>
+      )}
       <h2 className="mb-4">历史记录</h2>
+      <div className="flex flex-wrap gap-3 items-center mb-4">
+        <select
+          aria-label="筛选任务"
+          value={params.get("task_id") || ""}
+          onChange={(e) => change("task_id", e.target.value)}
+        >
+          <option value="">全部任务</option>
+          {catalog.tasks.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="执行状态"
+          value={params.get("status") || ""}
+          onChange={(e) => change("status", e.target.value)}
+        >
+          <option value="">全部状态</option>
+          {Object.entries(labels).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+        <Input
+          type="date"
+          className="w-40"
+          aria-label="开始日期"
+          value={params.get("from") || ""}
+          onChange={(e) => change("from", e.target.value)}
+        />
+        <Input
+          type="date"
+          className="w-40"
+          aria-label="结束日期"
+          value={params.get("until") || ""}
+          onChange={(e) => change("until", e.target.value)}
+        />
+        {params.size > 0 && (
+          <Button variant="link" onClick={() => (location.hash = "runs")}>
+            重置
+          </Button>
+        )}
+      </div>
       <div className="border bg-popover">
         {!history || !runs.length ? (
           <p className="text-center p-12 text-muted-foreground">
@@ -209,10 +222,10 @@ export function Runs({ history }: { history?: History }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>开始时间</TableHead>
-                <TableHead className="hidden md:table-cell">入口</TableHead>
+                <TableHead>入队时间</TableHead>
+                <TableHead>任务 / 触发方式</TableHead>
                 <TableHead>状态</TableHead>
-                <TableHead className="text-right">新增</TableHead>
+                <TableHead className="text-right">新增 / 补全</TableHead>
                 {["重复", "失败", "耗时"].map((s) => (
                   <TableHead
                     key={s}
@@ -229,23 +242,26 @@ export function Runs({ history }: { history?: History }) {
                 <TableRow key={run.id}>
                   <TableCell className="font-mono text-xs">
                     <span className="sm:hidden">
-                      {timestamp(run.started).slice(5, 10)}
+                      {timestamp(run.queued_at).slice(5, 10)}
                       <br />
-                      {timestamp(run.started).slice(11)}
+                      {timestamp(run.queued_at).slice(11)}
                     </span>
                     <span className="hidden sm:inline">
-                      {timestamp(run.started)}
+                      {timestamp(run.queued_at)}
                     </span>
                   </TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    {run.trigger === "manual" ? "手动" : "定时"} ·{" "}
-                    {run.entry.includes("/v/") ? "详情" : "列表"}
+                  <TableCell className="max-w-[25vw] truncate">
+                    <div className="truncate">{run.task_name}</div>
+                    <span className="hint">
+                      {run.trigger === "manual" ? "手动" : "定时"} ·{" "}
+                      {isCast(run) ? "信息补全" : run.category_name}
+                    </span>
                   </TableCell>
                   <TableCell>
                     <Status run={run} />
                   </TableCell>
                   <TableCell className="text-right font-mono">
-                    {run.added}
+                    {isCast(run) ? run.updated_items : run.added}
                   </TableCell>
                   {[run.duplicates, run.failed, duration(run)].map((v, i) => (
                     <TableCell
@@ -270,6 +286,24 @@ export function Runs({ history }: { history?: History }) {
           </Table>
         )}
       </div>
+      <div className="flex items-center justify-end gap-3 py-3">
+        <span className="mr-auto hint">共 {history?.total || 0} 条</span>
+        <Button
+          variant="outline"
+          disabled={page <= 1}
+          onClick={() => change("page", String(page - 1))}
+        >
+          上一页
+        </Button>
+        {page} / {pages}
+        <Button
+          variant="outline"
+          disabled={page >= pages}
+          onClick={() => change("page", String(page + 1))}
+        >
+          下一页
+        </Button>
+      </div>
       <Sheet
         open={!!r}
         onOpenChange={(v) => {
@@ -282,13 +316,25 @@ export function Runs({ history }: { history?: History }) {
               <SheetTitle>采集记录 #{r.id}</SheetTitle>
               <div className="p-6 space-y-5 overflow-auto break-all">
                 <Status run={r} />
+                <h2>{r.task_name}</h2>
                 <p>
-                  {timestamp(r.started)} · {duration(r)}
+                  {catalog.sources.find((s) => s.key === r.source)?.name ||
+                    r.source}{" "}
+                  · {isCast(r) ? "信息补全" : r.category_name} ·{" "}
+                  {r.trigger === "manual" ? "手动" : "定时"}
+                  {r.max_pages && !isCast(r)
+                    ? " · 最多 " + r.max_pages + " 页"
+                    : ""}
+                </p>
+                <p>入队时间　{timestamp(r.queued_at)}</p>
+                {r.kind && !isCast(r) && (
+                  <p>入口类型　{r.kind === "detail" ? "单条详情" : "列表"}</p>
+                )}
+                <p>
+                  {timestamp(r.started || r.queued_at)} · {duration(r)}
                 </p>
                 <p className="font-mono">{r.entry}</p>
-                <p>
-                  新增 {r.added}　重复 {r.duplicates}　失败 {r.failed}
-                </p>
+                <Counts run={r} />
                 {r.errors.map((v, i) => (
                   <p key={i} className="text-destructive">
                     {v}

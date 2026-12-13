@@ -1,0 +1,60 @@
+package model
+
+import (
+	"strings"
+	"time"
+)
+
+// ActorRef is an observation from a detail page, not a local identity.
+type ActorRef struct {
+	Name       string `json:"name"`
+	ExternalID string `json:"external_id"`
+	URL        string `json:"url"`
+}
+
+type ActorSummary struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type ActorSource struct {
+	ActorRef
+	Source string `json:"source"`
+}
+
+type Actor struct {
+	ActorSummary
+	Aliases []string      `json:"aliases"`
+	Remark  string        `json:"remark"`
+	Created time.Time     `json:"created_at"`
+	Sources []ActorSource `json:"sources"`
+	Count   int           `json:"item_count"`
+	Latest  *time.Time    `json:"latest_item_at"`
+}
+
+type ActorCategory struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Count int    `json:"item_count"`
+}
+
+type RecentItem struct {
+	ID      int64     `json:"id"`
+	Number  string    `json:"number"`
+	Title   string    `json:"title"`
+	Created time.Time `json:"created"`
+}
+
+type ActorDetail struct {
+	Actor
+	Categories []ActorCategory `json:"categories"`
+	Recent     []RecentItem    `json:"recent"`
+}
+
+func (it Item) ActorNames() string {
+	names := make([]string, 0, len(it.Actors))
+	for _, a := range it.Actors {
+		names = append(names, a.Name)
+	}
+	return strings.Join(names, ", ")
+}

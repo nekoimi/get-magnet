@@ -2,97 +2,166 @@ package collect
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/PuerkitoBio/goquery"
 	"github.com/nekoimi/get-magnet/internal/browser"
+	"github.com/nekoimi/get-magnet/internal/model"
+	"github.com/nekoimi/get-magnet/internal/source"
 	"github.com/nekoimi/get-magnet/internal/store"
 )
 
 type Browser interface {
-	Open(context.Context, func(bool) error) (func(string, bool) (string, string, error), func(), error)
+	Open(context.Context, func(bool) error) (browser.Page, func(), error)
 }
 
 type Runner struct {
-	DB      store.Store
-	Browser Browser
-	Parent  context.Context
-	mu      sync.Mutex
-	id      int64
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	DB       store.Store
+	Sources  source.Registry
+	draining bool
+	Browser  Browser
+	Parent   context.Context
+	mu       sync.Mutex
+	id       int64
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
 }
 
 type Request struct {
-	URL   string `json:"url"`
-	Pages int    `json:"pages"`
+	Source     string `json:"source"`
+	CategoryID int64  `json:"category_id"`
+	URL        string `json:"url"`
+	Pages      int    `json:"pages"`
 }
 
-func (r *Runner) Start(req Request, trigger string) (int64, bool, error) {
-	if req.URL == "" {
-		req.URL = Default
+func (r *Runner) Validate(req Request) (source.Entry, int, error) {
+	src, e := r.Sources.Get(req.Source)
+	if e != nil {
+		return source.Entry{}, 0, e
 	}
-	entry, detail, err := Entry(req.URL)
-	if err != nil {
-		return 0, false, err
+	entry, e := src.Validate(req.URL)
+	if e != nil {
+		return entry, 0, e
+	}
+	if req.CategoryID <= 0 {
+		return entry, 0, errors.New("请选择分类")
 	}
 	if req.Pages == 0 {
 		req.Pages = 3
 	}
+	if entry.Kind == "detail" {
+		req.Pages = 1
+	}
 	if req.Pages < 1 || req.Pages > 20 {
-		return 0, false, errors.New("采集页数应为 1 到 20")
+		return entry, 0, errors.New("采集页数应为 1 到 20")
+	}
+	return entry, req.Pages, nil
+}
+
+func (r *Runner) Enqueue(ctx context.Context, t model.Task, trigger string) (int64, bool, error) {
+	entry, pages, e := r.Validate(Request{Source: t.Source, CategoryID: t.CategoryID, URL: t.URL, Pages: t.Pages})
+	if e != nil {
+		return 0, false, e
+	}
+	run := model.Run{
+		TaskID: t.ID, TaskName: t.Name, Source: t.Source, CategoryID: t.CategoryID,
+		Entry: entry.URL, Kind: entry.Kind, Pages: pages, Trigger: trigger,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.cancel != nil {
-		return r.id, false, nil
+	if r.Parent.Err() != nil {
+		return 0, false, r.Parent.Err()
 	}
-	ctx, cancel := context.WithCancel(r.Parent)
-	run := store.Run{Entry: entry, Status: "running", Trigger: trigger, Errors: []string{}}
-	if err = r.DB.BeginRun(ctx, &run); err != nil {
-		cancel()
-		log.Print(err)
-		return 0, false, errors.New("无法创建采集记录")
+	id, created, err := r.DB.Enqueue(ctx, run)
+	if err == nil {
+		r.startLocked()
 	}
-	r.id = run.ID
-	r.cancel = cancel
+	return id, created, err
+}
+
+func (r *Runner) Resume() error {
+	if _, e := r.DB.ExecContext(r.Parent, "UPDATE collection_runs SET status='interrupted',finished_at=now() WHERE status IN ('running','waiting_age')"); e != nil {
+		return e
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.startLocked()
+	return nil
+}
+
+func (r *Runner) startLocked() {
+	if r.draining {
+		return
+	}
+	r.draining = true
 	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
-		defer func() {
-			cancel()
-			r.mu.Lock()
-			r.cancel = nil
+	go r.drain()
+}
+
+// Claim and change the active id under the same lock used for enqueue and stop.
+func (r *Runner) drain() {
+	defer r.wg.Done()
+	for {
+		r.mu.Lock()
+		if r.Parent.Err() != nil {
+			r.draining = false
 			r.mu.Unlock()
-		}()
-		err := r.execute(ctx, &run, detail, req.Pages)
-		switch {
-		case ctx.Err() != nil:
-			run.Status = "stopped"
-		case errors.Is(err, browser.ErrManual), errors.Is(err, browser.ErrAgeTimeout), errors.Is(err, browser.ErrAgeRequired):
-			run.Status = "manual"
-		case err != nil:
-			run.Status = "failed"
-		case run.Failed > 0:
-			run.Status = "partial"
-		default:
-			run.Status = "completed"
+			return
 		}
-		if err != nil && ctx.Err() == nil {
-			run.Errors = append(run.Errors, err.Error())
+		run, err := r.DB.Claim(r.Parent)
+		if errors.Is(err, sql.ErrNoRows) {
+			r.draining = false
+			r.mu.Unlock()
+			return
 		}
-		end, finish := context.WithTimeout(context.Background(), 5*time.Second)
-		defer finish()
-		if err := r.DB.Progress(end, run); err != nil {
-			log.Printf("写入采集结果失败: %v", err)
+		if err != nil {
+			r.mu.Unlock()
+			log.Print(err)
+			select {
+			case <-time.After(3 * time.Second):
+			case <-r.Parent.Done():
+			}
+			continue
 		}
-	}()
-	return r.id, true, nil
+		ctx, cancel := context.WithCancel(r.Parent)
+		r.id, r.cancel = run.ID, cancel
+		r.mu.Unlock()
+		err = r.execute(ctx, &run)
+		r.mu.Lock()
+		r.finish(ctx, &run, err)
+		cancel()
+		r.id, r.cancel = 0, nil
+		r.mu.Unlock()
+	}
+}
+
+func (r *Runner) finish(ctx context.Context, run *model.Run, err error) {
+	switch {
+	case r.Parent.Err() != nil:
+		run.Status = "interrupted"
+	case ctx.Err() != nil:
+		run.Status = "stopped"
+	case errors.Is(err, browser.ErrManual), errors.Is(err, browser.ErrAgeTimeout), errors.Is(err, browser.ErrAgeRequired):
+		run.Status = "manual"
+	case err != nil:
+		run.Status = "failed"
+	case run.Failed > 0:
+		run.Status = "partial"
+	default:
+		run.Status = "completed"
+	}
+	if err != nil && ctx.Err() == nil {
+		run.Errors = append(run.Errors, err.Error())
+	}
+	end, finish := context.WithTimeout(context.Background(), 5*time.Second)
+	defer finish()
+	if err := r.DB.Progress(end, *run); err != nil {
+		log.Printf("写入采集结果失败: %v", err)
+	}
 }
 
 func (r *Runner) Wait() { r.wg.Wait() }
@@ -100,16 +169,36 @@ func (r *Runner) Wait() { r.wg.Wait() }
 func (r *Runner) Stop(id int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.id != id || r.cancel == nil {
-		return false
+	if id == r.id && r.cancel != nil {
+		r.cancel()
+		return true
 	}
-	r.cancel()
-	return true
+	ok, err := r.DB.CancelQueued(r.Parent, id)
+	if err != nil {
+		log.Print(err)
+	}
+	return ok
 }
 
-func (r *Runner) execute(ctx context.Context, run *store.Run, single bool, pages int) error {
+func (r *Runner) execute(ctx context.Context, run *model.Run) error {
+	src, err := r.Sources.Get(run.Source)
+	if err != nil {
+		return err
+	}
+	if run.Kind == "actor_backfill" {
+		return r.backfillActors(ctx, run, src)
+	}
+	entry, err := src.Validate(run.Entry)
+	if err != nil {
+		return err
+	}
+	single := entry.Kind == "detail"
 	known := func(raw string) (bool, error) {
-		found, err := r.DB.HasURL(ctx, "JavDB", raw)
+		path, err := src.Identity(raw)
+		if err != nil {
+			return false, err
+		}
+		found, err := r.DB.HasPath(ctx, src.Info().Name, path)
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Print(err)
@@ -127,54 +216,14 @@ func (r *Runner) execute(ctx context.Context, run *store.Run, single bool, pages
 			return err
 		}
 	}
-	errProgress := errors.New("无法更新采集进度")
-	progress := func() error {
-		if err := r.DB.Progress(ctx, *run); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			log.Print(err)
-			return errProgress
-		}
-		return nil
-	}
-	fetch, closeTab, err := r.Browser.Open(ctx, func(waiting bool) error {
-		run.Status = "running"
-		if waiting {
-			if run.Trigger == "schedule" {
-				return browser.ErrAgeRequired
-			}
-			run.Status = "waiting_age"
-		}
-		return progress()
-	})
+	load, closeTab, err := r.openPage(ctx, run)
 	if err != nil {
 		return err
 	}
 	defer closeTab()
-	terminal := func(err error) bool {
-		return errors.Is(err, browser.ErrManual) || errors.Is(err, browser.ErrDisconnected) ||
-			errors.Is(err, browser.ErrAgeTimeout) || errors.Is(err, browser.ErrAgeRequired) || errors.Is(err, errProgress)
-	}
-	load := func(raw string, detail bool) (*goquery.Document, error) {
-		html, final, err := fetch(raw, detail)
-		if err != nil && !terminal(err) && ctx.Err() == nil {
-			html, final, err = fetch(raw, detail)
-		}
-		if err != nil {
-			return nil, err
-		}
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-		if err != nil {
-			return nil, errors.New("无法解析网页")
-		}
-		if _, d, e := Entry(final); e != nil || detail != d {
-			return nil, errors.New("页面跳转到非预期地址，请检查登录状态")
-		}
-		return doc, nil
-	}
+	progress := func() error { return r.progress(ctx, run) }
 	seen := map[string]bool{}
-	for next := run.Entry; next != "" && run.Page < pages && !seen[next]; {
+	for next := run.Entry; next != "" && run.Page < run.Pages && !seen[next]; {
 		run.Page++
 		if err := progress(); err != nil {
 			return err
@@ -184,14 +233,11 @@ func (r *Runner) execute(ctx context.Context, run *store.Run, single bool, pages
 			next = ""
 		} else {
 			seen[next] = true
-			doc, err := load(next, false)
+			list, err := src.List(ctx, load, next)
 			if err != nil {
 				return err
 			}
-			links, next, err = parseList(doc, next)
-			if err != nil {
-				return err
-			}
+			links, next = list.Details, list.NextURL
 		}
 		for _, raw := range links {
 			if ctx.Err() != nil {
@@ -213,19 +259,22 @@ func (r *Runner) execute(ctx context.Context, run *store.Run, single bool, pages
 					continue
 				}
 			}
-			doc, err := load(raw, true)
+			it, err := src.Detail(ctx, load, raw)
 			if terminal(err) {
 				return err
 			}
-			var it store.Item
 			if err == nil {
-				it, err = parseDetail(doc, raw)
+				it.Origin = src.Info().Name
+				it.SourceKey = src.Info().Key
+				it.CategoryID = run.CategoryID
+				it.TaskID = run.TaskID
+				it.Path, err = src.Identity(it.URL)
 			}
 			if err == nil {
 				var added bool
 				added, err = r.DB.Save(ctx, it, run.ID)
 				switch {
-				case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInvalid):
+				case errors.Is(err, store.ErrConflict), errors.Is(err, model.ErrInvalid):
 				case err != nil:
 					log.Print(err)
 					return errors.New("保存资料失败")
@@ -247,4 +296,47 @@ func (r *Runner) execute(ctx context.Context, run *store.Run, single bool, pages
 		}
 	}
 	return nil
+}
+
+var errProgress = errors.New("无法更新采集进度")
+
+func (r *Runner) progress(ctx context.Context, run *model.Run) error {
+	if err := r.DB.Progress(ctx, *run); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		log.Print(err)
+		return errProgress
+	}
+	return nil
+}
+
+func terminal(err error) bool {
+	return errors.Is(err, browser.ErrManual) || errors.Is(err, browser.ErrDisconnected) ||
+		errors.Is(err, browser.ErrAgeTimeout) || errors.Is(err, browser.ErrAgeRequired) || errors.Is(err, errProgress)
+}
+
+func (r *Runner) openPage(ctx context.Context, run *model.Run) (browser.Page, func(), error) {
+	fetch, closeTab, err := r.Browser.Open(ctx, func(waiting bool) error {
+		run.Status = "running"
+		if waiting {
+			if run.Trigger == "schedule" {
+				return browser.ErrAgeRequired
+			}
+			run.Status = "waiting_age"
+		}
+		return r.progress(ctx, run)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	load := func(raw string, rules browser.Rules) (string, string, error) {
+		html, final, err := fetch(raw, rules)
+		if err != nil && !terminal(err) && ctx.Err() == nil {
+			return fetch(raw, rules)
+		}
+		return html, final, err
+	}
+	return load, closeTab, nil
 }

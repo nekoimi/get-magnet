@@ -1,0 +1,112 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/gorilla/mux"
+	"github.com/nekoimi/get-magnet/internal/collect"
+	"github.com/nekoimi/get-magnet/internal/model"
+	"github.com/nekoimi/get-magnet/internal/pkg/respond"
+	"github.com/nekoimi/get-magnet/internal/store"
+)
+
+func (h handler) actors(api *mux.Router) {
+	const path = "/actors/{id:[1-9][0-9]{0,17}}"
+	api.HandleFunc("/actors", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		f := store.ActorFilter{Query: q.Get("q"), Source: q.Get("source"), Sort: q.Get("sort"), Missing: q.Get("missing") == "1"}
+		f.Limit, f.Offset = pagination(r)
+		actors, total, err := h.db.Actors(r.Context(), f)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		respond.Ok(w, map[string]any{"actors": actors, "total": total})
+	}).Methods("GET")
+	api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		a, err := h.db.Actor(r.Context(), id(r))
+		result(w, a, err)
+	}).Methods("GET")
+	save := func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Name    string
+			Aliases []string
+			Remark  string
+		}
+		if !parse(w, r, &input) {
+			return
+		}
+		a := model.Actor{ActorSummary: model.ActorSummary{ID: id(r), Name: strings.TrimSpace(input.Name)}, Remark: strings.TrimSpace(input.Remark), Aliases: []string{}}
+		if a.Name == "" || len([]rune(a.Name)) > 120 || len([]rune(a.Remark)) > 1000 || len(input.Aliases) > 50 {
+			http.Error(w, "请填写演员名称，别名最多 50 个，备注不超过 1000 字", 400)
+			return
+		}
+		seen := map[string]bool{strings.ToLower(a.Name): true}
+		for _, raw := range input.Aliases {
+			alias := strings.TrimSpace(raw)
+			if len([]rune(alias)) > 120 {
+				http.Error(w, "每个别名不超过 120 字", 400)
+				return
+			}
+			key := strings.ToLower(alias)
+			if alias != "" && !seen[key] {
+				a.Aliases = append(a.Aliases, alias)
+				seen[key] = true
+			}
+		}
+		n, err := h.db.SaveActor(r.Context(), a)
+		result(w, n, err)
+	}
+	api.HandleFunc("/actors", save).Methods("POST")
+	api.HandleFunc(path, save).Methods("PUT")
+	api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { result(w, true, h.db.DeleteActor(r.Context(), id(r))) }).Methods("DELETE")
+	api.HandleFunc("/items/{id:[1-9][0-9]{0,17}}/actors", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			IDs []int64 `json:"actor_ids"`
+		}
+		if !parse(w, r, &body) {
+			return
+		}
+		if body.IDs == nil || len(body.IDs) > 200 {
+			http.Error(w, "请提交演员列表，最多 200 人", 400)
+			return
+		}
+		seen := map[int64]bool{}
+		for _, n := range body.IDs {
+			if n <= 0 || seen[n] {
+				http.Error(w, "演员编号无效或重复", 400)
+				return
+			}
+			seen[n] = true
+		}
+		result(w, true, h.db.SetActors(r.Context(), id(r), body.IDs))
+	}).Methods("PUT")
+	api.HandleFunc("/actors/backfill", func(w http.ResponseWriter, r *http.Request) {
+		counts := map[string]int{}
+		for _, src := range h.Runner.Sources {
+			if _, ok := src.(collect.ActorReader); !ok {
+				continue
+			}
+			var n int
+			if err := h.db.QueryRowContext(r.Context(), "SELECT count(*) FROM items WHERE origin=$1 AND actors_pending", src.Info().Name).Scan(&n); err != nil {
+				fail(w, err)
+				return
+			}
+			counts[src.Info().Key] = n
+		}
+		respond.Ok(w, counts)
+	}).Methods("GET")
+	api.HandleFunc("/actors/backfill", func(w http.ResponseWriter, r *http.Request) {
+		if !h.configured {
+			http.Error(w, "请先配置远程浏览器", 400)
+			return
+		}
+		var input struct{ Source string }
+		if !parse(w, r, &input) {
+			return
+		}
+		id, created, err := h.Runner.EnqueueActors(r.Context(), input.Source)
+		result(w, map[string]any{"id": id, "created": created}, err)
+	}).Methods("POST")
+}

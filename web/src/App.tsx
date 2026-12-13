@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import {
   RiStackFill,
+  RiGroupLine,
+  RiFolder3Line,
+  RiCalendarScheduleLine,
   RiMoonLine,
   RiSunLine,
   RiSidebarFoldLine,
@@ -18,9 +21,28 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { api, isActive, message, timestamp, type History } from "@/lib/api";
+import {
+  api,
+  isActive,
+  message,
+  timestamp,
+  type History,
+  type Catalog,
+} from "@/lib/api";
+import { Actors } from "./Actors";
 import { Library } from "./Library";
-import { Runs, Start } from "./Runs";
+import { Runs } from "./Runs";
+import { Categories, CategoryEditor } from "./Categories";
+import { Tasks } from "./Tasks";
+import { TaskEditor } from "./TaskEditor";
+const nav = [
+  ["资料库", "#library", RiDatabase2Line],
+  ["演员管理", "#actors", RiGroupLine],
+  ["分类管理", "#categories", RiFolder3Line],
+  ["采集任务", "#tasks", RiCalendarScheduleLine],
+  ["执行记录", "#runs", RiHistoryLine],
+] as const;
+
 import "./index.css";
 
 function Brand() {
@@ -96,15 +118,25 @@ function Console({ logout }: { logout: () => void }) {
     [error, setError] = useState(""),
     [history, setHistory] = useState<History>(),
     [revision, reload] = useState(0);
-  const runs = route === "#runs",
-    title = runs ? "采集记录" : "资料库",
-    last = history?.runs[0],
+  const [catalog, setCatalog] = useState<Catalog>({
+    categories: [],
+    sources: [],
+    tasks: [],
+  });
+  const section = route.split("?")[0];
+  const runs = section === "#runs",
+    tasks = section === "#tasks",
+    actors = section === "#actors",
+    categories = section === "#categories",
+    title = nav.find((i) => i[1] === section)?.[0] || "资料库",
+    last = history?.active?.find(isActive) || history?.runs[0],
     active = isActive(last),
     activeLabel = last?.status === "waiting_age" ? "等待年龄确认" : "采集中";
   const refresh = () => reload((i) => i + 1);
   useEffect(() => {
     const change = () => {
       setRoute(location.hash);
+      setModal("");
       setMobile(false);
       window.scrollTo(0, 0);
     };
@@ -126,14 +158,33 @@ function Console({ logout }: { logout: () => void }) {
   useEffect(() => {
     const ac = new AbortController();
     let timer: number;
+    let reloadCatalog = true;
     async function load() {
       try {
-        const h = await api<History>("/runs", undefined, ac.signal);
+        const h = await api<History>(
+          runs ? route.replace("#", "/") : "/runs",
+          undefined,
+          ac.signal,
+        );
+        if (ac.signal.aborted) return;
+        if (reloadCatalog || !h.active.length) {
+          const [sources, categories, tasks] = await Promise.all([
+            api<Catalog["sources"]>("/sources", undefined, ac.signal),
+            api<Catalog["categories"]>("/categories", undefined, ac.signal),
+            api<Catalog["tasks"]>("/tasks", undefined, ac.signal),
+          ]);
+          if (ac.signal.aborted) return;
+          setCatalog({ sources, categories, tasks });
+          reloadCatalog = false;
+        }
         setHistory(h);
         setError("");
-        if (isActive(h.runs[0])) timer = window.setTimeout(load, 2000);
+        timer = window.setTimeout(load, h.active.length ? 2000 : 30000);
       } catch (e) {
-        if (!ac.signal.aborted) setError(message(e));
+        if (!ac.signal.aborted) {
+          setError(message(e));
+          timer = window.setTimeout(load, 15000);
+        }
       }
     }
     load();
@@ -143,7 +194,7 @@ function Console({ logout }: { logout: () => void }) {
       clearTimeout(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [runs, revision]);
+  }, [route, revision]);
   const sidebar = (small: boolean) => (
     <div className="flex h-full flex-col">
       {small ? (
@@ -157,10 +208,7 @@ function Console({ logout }: { logout: () => void }) {
         <p className="mt-6 mx-6 text-xs text-muted-foreground">工作区</p>
       )}
       <nav className="grid gap-1 mt-3">
-        {[
-          ["资料库", "#library"],
-          ["采集记录", "#runs"],
-        ].map(([text, href], i) => (
+        {nav.map(([text, href, Icon]) => (
           <a
             key={href}
             href={href}
@@ -176,7 +224,7 @@ function Console({ logout }: { logout: () => void }) {
                 : "border-transparent hover:bg-muted")
             }
           >
-            {i ? <RiHistoryLine size={16} /> : <RiDatabase2Line size={16} />}
+            <Icon size={16} />
             {!small && text}
           </a>
         ))}
@@ -274,32 +322,57 @@ function Console({ logout }: { logout: () => void }) {
           </div>
         </header>
         <main className="max-w-[1600px] mx-auto px-4 py-6 sm:p-8 xl:px-10">
-          <div className="flex justify-between items-center mb-3">
+          <div className="flex flex-wrap gap-2 justify-between items-center mb-3">
             <h1>{title}</h1>
-            {active && last ? (
-              <Button
-                variant={runs ? "destructive" : "default"}
-                onClick={async () => {
-                  if (!runs) {
-                    location.hash = "runs";
-                    return;
-                  }
-                  try {
-                    await api("/runs/" + last.id + "/stop", {});
-                    refresh();
-                  } catch (e) {
-                    setError(message(e));
-                  }
-                }}
-              >
-                {runs ? "停止采集" : "查看当前采集"}
-              </Button>
-            ) : (
-              <Button onClick={() => setModal("new")}>
-                <RiAddLine />
-                发起采集
-              </Button>
-            )}
+            <div className="flex gap-2 flex-wrap">
+              {runs && active && last ? (
+                <Button
+                  variant="destructive"
+                  onClick={async () => {
+                    try {
+                      await api("/runs/" + last.id + "/stop", {});
+                      refresh();
+                    } catch (e) {
+                      setError(message(e));
+                    }
+                  }}
+                >
+                  停止采集
+                </Button>
+              ) : null}
+              {!categories && !actors && (
+                <Button
+                  variant={tasks || (runs && active) ? "outline" : "default"}
+                  disabled={!catalog.sources.length}
+                  onClick={() => setModal("new")}
+                >
+                  临时采集
+                </Button>
+              )}
+              {actors && (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={() => setModal("backfill")}
+                  >
+                    补全身份
+                  </Button>
+                  <Button onClick={() => setModal("actor")}>
+                    <RiAddLine />
+                    新建演员
+                  </Button>
+                </>
+              )}
+              {(tasks || categories) && (
+                <Button
+                  disabled={!history}
+                  onClick={() => setModal(tasks ? "task" : "category")}
+                >
+                  <RiAddLine />
+                  {tasks ? "新建任务" : "新建分类"}
+                </Button>
+              )}
+            </div>
           </div>
           {error && (
             <div role="alert" className="text-destructive my-3">
@@ -309,19 +382,49 @@ function Console({ logout }: { logout: () => void }) {
               </Button>
             </div>
           )}
-          {runs ? (
-            <Runs history={history} />
+          {actors ? (
+            <Actors
+              sources={catalog.sources}
+              modal={modal}
+              close={() => setModal("")}
+              configured={!!history?.configured}
+              refresh={refresh}
+              version={
+                revision + ":" + (last?.updated_items || 0) + ":" + last?.status
+              }
+            />
+          ) : categories ? (
+            <Categories categories={catalog.categories} refresh={refresh} />
+          ) : tasks ? (
+            <Tasks
+              key={route}
+              route={route}
+              catalog={catalog}
+              history={history}
+              refresh={refresh}
+            />
+          ) : runs ? (
+            <Runs
+              history={history}
+              route={route}
+              catalog={catalog}
+              refresh={refresh}
+            />
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2 text-muted-foreground mb-6">
                 {last ? (
                   <>
                     {active ? activeLabel : "最近采集"}{" "}
-                    <time className="font-mono">{timestamp(last.started)}</time>
+                    <time className="font-mono">
+                      {timestamp(last.started || last.queued_at)}
+                    </time>
                     <span className="h-3 border-l mx-1" />
-                    新增{" "}
+                    {last.kind === "actor_backfill" ? "补全演员" : "新增"}{" "}
                     <strong className="text-foreground font-mono">
-                      {last.added}
+                      {last.kind === "actor_backfill"
+                        ? last.updated_items
+                        : last.added}
                     </strong>{" "}
                     条{" "}
                     <a
@@ -338,49 +441,58 @@ function Console({ logout }: { logout: () => void }) {
               </div>
               <Library
                 route={route}
-                version={last?.id + ":" + last?.added + ":" + last?.status}
+                catalog={catalog}
+                refresh={refresh}
+                version={
+                  last?.id +
+                  ":" +
+                  last?.added +
+                  ":" +
+                  last?.updated_items +
+                  ":" +
+                  last?.status +
+                  ":" +
+                  revision
+                }
                 start={() => setModal("new")}
               />
             </>
           )}
         </main>
       </div>
+      {(modal === "new" || modal === "task") && (
+        <TaskEditor
+          temporary={modal === "new"}
+          catalog={catalog}
+          configured={!!history?.configured}
+          refresh={refresh}
+          close={() => setModal("")}
+        />
+      )}
+      {modal === "category" && (
+        <CategoryEditor saved={refresh} close={() => setModal("")} />
+      )}
       <Dialog
-        open={!!modal}
+        open={modal === "account"}
         onOpenChange={(v) => {
           if (!v) setModal("");
         }}
       >
         <DialogContent>
-          {modal === "new" ? (
-            <Start
-              configured={history?.configured}
-              presets={history?.presets}
-              close={() => setModal("")}
-              started={() => {
-                setModal("");
-                location.hash = "runs";
-                refresh();
+          <DialogTitle>账号</DialogTitle>
+          <div className="p-6 flex items-center justify-between">
+            {username}
+            <Button
+              variant="outline"
+              onClick={() => {
+                api("/auth/logout", {}).catch(() => {});
+                logout();
               }}
-            />
-          ) : (
-            <>
-              <DialogTitle>账号</DialogTitle>
-              <div className="p-6 flex items-center justify-between">
-                {username}
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    api("/auth/logout", {}).catch(() => {});
-                    logout();
-                  }}
-                >
-                  <RiLogoutBoxRLine />
-                  退出登录
-                </Button>
-              </div>
-            </>
-          )}
+            >
+              <RiLogoutBoxRLine />
+              退出登录
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </>

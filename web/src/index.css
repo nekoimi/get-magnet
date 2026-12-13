@@ -160,3 +160,42 @@
     animation: none !important;
   }
 }
+
+@layer components {
+  .page-intro {
+    @apply mb-6 text-muted-foreground;
+  }
+  .hint {
+    @apply text-xs text-muted-foreground leading-5;
+  }
+  .field {
+    @apply grid gap-2 min-w-0;
+  }
+  .form-footer {
+    @apply border-t p-5 flex gap-3 justify-end;
+  }
+  [role="menuitem"] {
+    @apply cursor-pointer px-4 py-2 outline-none;
+  }
+  [role="menuitem"][data-highlighted] {
+    @apply bg-muted;
+  }
+  [role="menuitem"][data-disabled] {
+    @apply opacity-40 cursor-default;
+  }
+  .toggle {
+    @apply w-10 h-6 bg-input p-1 rounded-full;
+  }
+  .toggle[aria-checked="true"] {
+    @apply bg-primary;
+  }
+  .toggle span {
+    @apply block size-4 bg-white rounded-full transition-transform;
+  }
+  .toggle[aria-checked="true"] span {
+    @apply translate-x-4;
+  }
+  select {
+    @apply max-w-full min-w-0;
+  }
+}

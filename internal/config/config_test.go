@@ -19,7 +19,7 @@ func TestConfig(t *testing.T) {
 	t.Setenv("COLLECT_AUTO_CONFIRM_AGE", "")
 	t.Setenv("PORT", "")
 	c, err := Load()
-	if err != nil || c.Port != 8093 || c.DSN != "override" || c.Profile != "sample" || c.Cron != "" || c.AutoConfirmAge {
+	if err != nil || c.Port != 8093 || c.DSN != "override" || c.Profile != "sample" || c.LegacyCron != "" || c.AutoConfirmAge {
 		t.Fatal("unexpected config", err)
 	}
 	t.Setenv("COLLECT_AUTO_CONFIRM_AGE", "true")

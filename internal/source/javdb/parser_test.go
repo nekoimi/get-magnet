@@ -1,4 +1,4 @@
-package collect
+package javdb
 
 import (
 	"fmt"
@@ -40,7 +40,7 @@ func TestLocalizedPages(t *testing.T) {
 				t.Fatal(err)
 			}
 			it, err := parseDetail(detail, links[0])
-			if err != nil || it.Number != "AB-01" || it.Actors != "甲" || len(it.Links) != 1 || it.Links[0] != hd {
+			if err != nil || it.Number != "AB-01" || len(it.ActorRefs) != 1 || it.ActorRefs[0].Name != "甲" || len(it.Links) != 1 || it.Links[0] != hd {
 				t.Fatal(it, err)
 			}
 		})
@@ -78,7 +78,7 @@ func TestDetail(t *testing.T) {
  <a href="magnet:?xt=urn:btih:2222222222222222222222222222222222222222"><span class="name">A-UC.mp4</span></a>
  <a href="magnet:?xt=urn:btih:2222222222222222222222222222222222222222&amp;dn=abc"><span class="name">A-C.mp4</span></a></div></div></div>`))
 	it, err := parseDetail(doc, "https://javdb.com/v/test")
-	if err != nil || it.Actors != "甲" || it.Number != "AB-01" || len(it.Links) != 2 || !strings.HasSuffix(it.Links[0], "2222") {
+	if err != nil || len(it.ActorRefs) != 1 || it.ActorRefs[0].Name != "甲" || it.Number != "AB-01" || len(it.Links) != 2 || !strings.HasSuffix(it.Links[0], "2222") {
 		t.Fatal(it, err)
 	}
 }
@@ -99,8 +99,8 @@ func TestActorLinkClass(t *testing.T) {
 		t.Fatal(err)
 	}
 	it, err := parseDetail(doc, "https://javdb.com/v/example")
-	if err != nil || it.Actors != "甲, 丙" {
-		t.Fatal(it.Actors, err)
+	if err != nil || len(it.ActorRefs) != 2 || it.ActorRefs[0].Name != "甲" || it.ActorRefs[1].Name != "丙" {
+		t.Fatal(it.ActorRefs, err)
 	}
 }
 
@@ -125,5 +125,19 @@ func TestDetailFallback(t *testing.T) {
 		if err != nil || len(it.Links) != 1 || it.Links[0] != tc.want {
 			t.Fatal(it.Links, err)
 		}
+	}
+}
+
+func TestActorIdentities(t *testing.T) {
+	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(`<div class="movie-panel-info"><div class="panel-block"><span class="value">
+ <a class="actor-female" href="/actors/Ab-1?locale=en">甲</a>
+ <a href="https://javdb.com/actors/Ab-1/">别名</a><i class="female"></i>
+ <a href="/actors/B_2">甲</a><i class="female"></i>
+ <a class="actor-female" href="https://example.com/actors/Ab-1">乙</a>
+ <a href="/actors/C">无标记</a>
+ </span></div></div>`))
+	a := parseActors(doc)
+	if len(a) != 3 || a[0].ExternalID != "Ab-1" || a[0].URL != "https://javdb.com/actors/Ab-1" || a[1].ExternalID != "B_2" || a[2].Name != "乙" || a[2].URL != "" {
+		t.Fatal(a)
 	}
 }

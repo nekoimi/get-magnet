@@ -16,7 +16,10 @@ import (
 	"github.com/nekoimi/get-magnet/internal/browser"
 	"github.com/nekoimi/get-magnet/internal/collect"
 	database "github.com/nekoimi/get-magnet/internal/db"
+	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/pkg/jwt"
+	"github.com/nekoimi/get-magnet/internal/source"
+	"github.com/nekoimi/get-magnet/internal/source/javdb"
 	"github.com/nekoimi/get-magnet/internal/store"
 )
 
@@ -27,8 +30,9 @@ type fakeBrowser struct {
 	confirmed chan struct{}
 }
 
-func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (func(string, bool) (string, string, error), func(), error) {
-	return func(raw string, detail bool) (string, string, error) {
+func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.Page, func(), error) {
+	return func(raw string, rules browser.Rules) (string, string, error) {
+		detail := strings.Contains(raw, "/v/")
 		if b.waiting != nil && !detail {
 			if err := onAge(true); err != nil {
 				return "", "", err
@@ -56,7 +60,7 @@ func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (func(str
 		if strings.HasSuffix(raw, "two") {
 			return "<div></div>", raw, nil
 		}
-		return `<div class="video-detail"><h2>=sample</h2></div><div class="movie-panel-info"><div class="first-block"><span class="value">abc-01</span></div></div><div id="magnets-content"><div class="item"><div><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">HD</a></div></div></div>`, raw, nil
+		return `<div class="video-detail"><h2>=sample</h2></div><div class="movie-panel-info"><div class="first-block"><span class="value">abc-01</span></div><div class="panel-block"><span class="value"><a class="actor-female" href="/actors/AB12">演员甲</a></span></div></div><div id="magnets-content"><div class="item"><div><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">HD</a></div></div></div>`, raw, nil
 	}, func() {}, nil
 }
 
@@ -88,11 +92,33 @@ func TestIntegration(t *testing.T) {
 	defer engine.Close()
 	conn := engine.DB().DB
 	db := store.Store{DB: conn}
-	if err = db.Init(); err != nil {
+	seed := model.Task{Name: "默认", Source: "javdb", URL: javdb.Default, CategoryID: 1, ID: 1, Pages: 3}
+	if err = db.Init(seed); err != nil {
 		t.Fatal(err)
 	}
-	runner := &collect.Runner{DB: db, Parent: ctx, Browser: fakeBrowser{}}
-	handler := Router(runner, true)
+	seed.Cron = "0 3 * * *"
+	if err = db.Init(seed); err != nil {
+		t.Fatal(err)
+	}
+	runner := &collect.Runner{DB: db, Sources: source.NewRegistry(javdb.Source{}, fixtureSource{}), Parent: ctx, Browser: fakeBrowser{}}
+	sched := collect.NewScheduler(runner)
+	if err = sched.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer sched.Stop()
+	if sched.Next(1) != nil {
+		t.Fatal("legacy configuration was applied twice")
+	}
+	handler := Router(sched, true)
+	const temporary = `{"source":"javdb","category_id":1,"url":"https://javdb.com/censored"}`
+	runs := func(ctx context.Context, id int64) ([]model.Run, error) {
+		if id != 0 {
+			v, e := db.Run(ctx, id)
+			return []model.Run{v}, e
+		}
+		list, _, e := db.History(ctx, store.RunFilter{Limit: 100})
+		return list, e
+	}
 	jwt.SetSecret("integration-only")
 	var token jwt.TokenResult
 	call := func(method, path, body string) string {
@@ -119,22 +145,22 @@ func TestIntegration(t *testing.T) {
 			t.Fatal("UI missing")
 		}
 	}
-	call("POST", "/api/runs", "{}")
+	call("POST", "/api/runs", temporary)
 	runner.Wait()
-	list, err := db.Runs(ctx, 0)
+	list, err := runs(ctx, 0)
 	if err != nil || len(list) != 1 || list[0].Status != "partial" || list[0].Added != 1 || list[0].Failed != 1 {
 		t.Fatal(list, err)
 	}
-	call("POST", "/api/runs", "{}")
+	call("POST", "/api/runs", temporary)
 	runner.Wait()
-	list, _ = db.Runs(ctx, 0)
+	list, _ = runs(ctx, 0)
 	if list[0].Duplicates != 1 {
 		t.Fatal(list)
 	}
 	var result struct {
 		Data struct {
 			Total int
-			Items []store.Item
+			Items []model.Item
 		}
 	}
 	raw := call("GET", "/api/items?q=ABC&run=1", "")
@@ -148,29 +174,29 @@ func TestIntegration(t *testing.T) {
 		t.Fatal("txt")
 	}
 	runner.Browser = fakeBrowser{block: true}
-	id, _, err := runner.Start(collect.Request{}, "manual")
+	id, _, err := sched.Run(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, started, _ := runner.Start(collect.Request{}, "manual")
+	again, started, _ := sched.Run(ctx, 1)
 	if again != id || started || !runner.Stop(id) {
 		t.Fatal(again, id)
 	}
 	runner.Wait()
-	list, _ = db.Runs(ctx, id)
+	list, _ = runs(ctx, id)
 	if list[0].Status != "stopped" {
 		t.Fatal(list)
 	}
 	runner.Browser = fakeBrowser{manual: true}
-	call("POST", "/api/runs", `{"url":"https://javdb.com/v/one/?locale=zh-CN&utm_source=test"}`)
+	call("POST", "/api/runs", `{"source":"javdb","category_id":1,"url":"https://javdb.com/v/one/?locale=zh-CN&utm_source=test"}`)
 	runner.Wait()
-	list, _ = db.Runs(ctx, 0)
+	list, _ = runs(ctx, 0)
 	if list[0].Status != "completed" || list[0].Duplicates != 1 {
 		t.Fatal("known detail should skip the browser", list)
 	}
-	call("POST", "/api/runs", "{}")
+	call("POST", "/api/runs", temporary)
 	runner.Wait()
-	list, _ = db.Runs(ctx, 0)
+	list, _ = runs(ctx, 0)
 	if list[0].Status != "manual" {
 		t.Fatal(list)
 	}
@@ -178,12 +204,12 @@ func TestIntegration(t *testing.T) {
 	blocked := fakeBrowser{waiting: make(chan struct{}), confirmed: make(chan struct{})}
 	close(blocked.confirmed)
 	runner.Browser = blocked
-	scheduled, started, err := runner.Start(collect.Request{Pages: 1}, "schedule")
+	scheduled, started, err := runner.Enqueue(ctx, seed, "schedule")
 	if err != nil || !started {
 		t.Fatal("schedule", started, err)
 	}
 	runner.Wait()
-	state, err := db.Runs(ctx, scheduled)
+	state, err := runs(ctx, scheduled)
 	if err != nil || len(state) != 1 || state[0].Status != "manual" || state[0].Finished == nil ||
 		len(state[0].Errors) != 1 || state[0].Errors[0] != browser.ErrAgeRequired.Error() {
 		t.Fatal(state, err)
@@ -191,7 +217,7 @@ func TestIntegration(t *testing.T) {
 	for _, stop := range []bool{false, true} {
 		b := fakeBrowser{waiting: make(chan struct{}), confirmed: make(chan struct{})}
 		runner.Browser = b
-		id, _, err := runner.Start(collect.Request{}, "manual")
+		id, _, err := sched.Run(ctx, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +227,7 @@ func TestIntegration(t *testing.T) {
 			runner.Stop(id)
 			t.Fatal("no waiting state")
 		}
-		state, err := db.Runs(ctx, id)
+		state, err := runs(ctx, id)
 		if err != nil || len(state) != 1 || state[0].Status != "waiting_age" || state[0].Finished != nil {
 			runner.Stop(id)
 			t.Fatal(state, err)
@@ -214,7 +240,7 @@ func TestIntegration(t *testing.T) {
 			close(b.confirmed)
 		}
 		runner.Wait()
-		state, err = db.Runs(ctx, id)
+		state, err = runs(ctx, id)
 		if err != nil || len(state) != 1 || state[0].Status != want || state[0].Finished == nil {
 			t.Fatal(state, err)
 		}
@@ -225,7 +251,7 @@ func TestIntegration(t *testing.T) {
 	}
 	for _, expected := range []string{"新增 1", "重复 1"} {
 		var b bytes.Buffer
-		if err = db.Import(ctx, &b); err != nil || !strings.Contains(b.String(), expected) {
+		if err = db.Import(ctx, &b, runner.Sources); err != nil || !strings.Contains(b.String(), expected) {
 			t.Fatal(err, b.String())
 		}
 	}
@@ -237,7 +263,176 @@ func TestIntegration(t *testing.T) {
 	if err = db.QueryRow("SELECT status FROM magnets WHERE id=7").Scan(&status); err != nil || status != 0 {
 		t.Fatal(err, status)
 	}
-	if _, err = db.Save(ctx, store.Item{Origin: "JavDB", URL: "https://javdb.com/v/sample", Number: "ABC-01", Title: "other", Links: result.Data.Items[0].Links}, 0); err != store.ErrConflict {
+	if _, err = db.Save(ctx, model.Item{Origin: "JavDB", URL: "https://javdb.com/v/sample", Number: "ABC-01", Title: "other", Links: result.Data.Items[0].Links}, 0); err != store.ErrConflict {
 		t.Fatal(err)
 	}
+
+	if !strings.Contains(call("GET", "/api/actors/1", ""), "https://javdb.com/actors/AB12") {
+		t.Fatal("missing actor source")
+	}
+	call("PUT", "/api/actors/1", `{"name":"新名称","aliases":["别名"," 别名 "],"remark":"示例"}`)
+	if !strings.Contains(call("GET", "/api/actors?q=别名&source=javdb", ""), `"total":1`) {
+		t.Fatal("alias")
+	}
+	if !strings.Contains(call("GET", "/api/items?q=别名&actor_id=1", ""), "新名称") {
+		t.Fatal("actor search")
+	}
+	if !strings.Contains(call("POST", "/api/items/export", `{"format":"csv","actor_id":1}`), "新名称") {
+		t.Fatal("actor CSV")
+	}
+	var actor struct{ Data int64 }
+	if err = json.Unmarshal([]byte(call("POST", "/api/actors", `{"name":"乙"}`)), &actor); err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", "/api/items/1/actors", fmt.Sprintf(`{"actor_ids":[%d,1]}`, actor.Data))
+	if !strings.Contains(call("GET", fmt.Sprint("/api/actors/", actor.Data), ""), `"item_count":1`) {
+		t.Fatal("relation")
+	}
+	call("PUT", "/api/items/1/actors", `{"actor_ids":[1]}`)
+	call("DELETE", fmt.Sprint("/api/actors/", actor.Data), "")
+	// Hold one run open, queue a second task, and edit its configuration.
+	runner.Browser = fakeBrowser{block: true}
+	call("POST", "/api/categories", `{"name":"测试分类","color":"#119977"}`)
+	task := `{"name":"补采","source":"javdb","category_id":4,"entry_url":"https://javdb.com/v/one","max_pages":4,"cron":"0 3 * * *","schedule_enabled":true}`
+	call("POST", "/api/tasks", task)
+	if sched.Next(2) == nil {
+		t.Fatal("schedule missing")
+	}
+	call("PATCH", "/api/tasks/2/schedule", `{"schedule_enabled":false}`)
+	if sched.Next(2) != nil {
+		t.Fatal("not paused")
+	}
+	if !strings.Contains(call("GET", "/api/tasks/2", ""), `"max_pages":1`) {
+		t.Fatal("detail page limit")
+	}
+	first, _, err := sched.Run(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, created, err := sched.Run(ctx, 2)
+	if err != nil || !created {
+		t.Fatal(err)
+	}
+	if !strings.Contains(call("POST", "/api/tasks/2/run", "{}"), `"created":false`) {
+		t.Fatal("duplicate")
+	}
+	call("PUT", "/api/tasks/2", strings.ReplaceAll(strings.ReplaceAll(task, "补采", "新名称"), `"category_id":4`, `"category_id":2`))
+	state2, err := db.Run(ctx, second)
+	if err != nil || state2.Status != "queued" || state2.TaskName != "补采" || state2.CategoryID != 4 {
+		t.Fatal(state2, err)
+	}
+	if err := db.DeleteCategory(ctx, 4, 3); err != store.ErrInUse {
+		t.Fatal("queued category must be protected", err)
+	}
+	extra, _, e := runner.Enqueue(ctx, model.Task{Source: "javdb", URL: javdb.Default, CategoryID: 1}, "manual")
+	if e != nil || !runner.Stop(extra) || !runner.Stop(first) {
+		t.Fatal("cancel", e)
+	}
+	runner.Wait()
+	state2, _ = db.Run(ctx, second)
+	if state2.Status != "completed" || state2.Duplicates != 1 {
+		t.Fatal(state2)
+	}
+	if !strings.Contains(call("GET", "/api/runs?task_id=2&status=completed&page=1&size=1", ""), `"total":1`) {
+		t.Fatal("history")
+	}
+	if !strings.Contains(call("GET", "/api/items?category_id=1&source=javdb", ""), `"total":1`) {
+		t.Fatal("category overwritten")
+	}
+	call("POST", "/api/items/move", `{"ids":[1],"category_id":4}`)
+	if !strings.Contains(call("POST", "/api/items/export", `{"format":"csv","category_id":4}`), "测试分类") {
+		t.Fatal("category csv")
+	}
+	call("DELETE", "/api/tasks/2", "")
+	if sched.Next(2) != nil {
+		t.Fatal("deleted schedule")
+	}
+	call("POST", "/api/categories/4/move", `{"category_id":2}`)
+	if !strings.Contains(call("GET", "/api/categories", ""), `"items":1`) {
+		t.Fatal("stats")
+	}
+	state2, _ = db.Run(ctx, second)
+	if state2.CategoryName != "测试分类" || state2.TaskName != "补采" || state2.TaskID != 0 {
+		t.Fatal(state2)
+	}
+	// Restart with a persisted queue.
+	queued, _, e := db.Enqueue(ctx, model.Run{Source: "javdb", CategoryID: 1, Entry: "https://javdb.com/v/one", Pages: 1, Kind: "detail", Trigger: "manual"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if err = runner.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	runner.Wait()
+	resumed, e := db.Run(ctx, queued)
+	if e != nil || resumed.Status != "completed" {
+		t.Fatal(resumed, e)
+	}
+
+	runner.Browser = fakeBrowser{}
+	if _, err = db.Exec(`UPDATE items SET actors_pending=true WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/actors/backfill", `{"source":"javdb"}`)
+	runner.Wait()
+	castRuns, err := runs(ctx, 0)
+	if err != nil || castRuns[0].Kind != "actor_backfill" || castRuns[0].Updated != 1 || castRuns[0].Added != 0 {
+		t.Fatal(castRuns[0], err)
+	}
+	// The same number and path from a different source must not collide.
+	runner.Browser = fakeBrowser{}
+	other := model.Task{Source: "fixture", Name: "第二站点", CategoryID: 2, URL: "https://sample.test/list", Pages: 2}
+	otherID, err := sched.Save(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRun, _, err := sched.Run(ctx, otherID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.Wait()
+	rr, err := db.Run(ctx, otherRun)
+	if err != nil || rr.Page != 2 || rr.Added != 2 || rr.Failed != 0 || rr.TaskID != otherID {
+		t.Fatal(rr, err)
+	}
+	page := call("GET", fmt.Sprintf("/api/items?source=fixture&task_id=%d&category_id=2", otherID), "")
+	if !strings.Contains(page, `"total":2`) || !strings.Contains(page, "ABC-01") {
+		t.Fatal(page)
+	}
+	if err = sched.Delete(ctx, otherID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(call("GET", "/api/items?source=fixture", ""), "第二站点") {
+		t.Fatal("deleted task lost provenance")
+	}
+}
+
+type fixtureSource struct{}
+
+func (fixtureSource) Info() source.Info { return source.Info{Key: "fixture", Name: "Sample"} }
+
+func (fixtureSource) Validate(raw string) (source.Entry, error) {
+	if raw != "https://sample.test/list" {
+		return source.Entry{}, fmt.Errorf("unexpected test url")
+	}
+	return source.Entry{URL: raw, Kind: "list"}, nil
+}
+
+func (fixtureSource) Identity(raw string) (string, error) {
+	return strings.TrimPrefix(raw, "https://sample.test"), nil
+}
+
+func (fixtureSource) List(_ context.Context, _ browser.Page, raw string) (source.ListResult, error) {
+	if strings.HasSuffix(raw, "/list") {
+		return source.ListResult{Details: []string{"https://sample.test/v/one"}, NextURL: raw + "/next"}, nil
+	}
+	return source.ListResult{Details: []string{"https://sample.test/v/other"}}, nil
+}
+
+func (fixtureSource) Detail(_ context.Context, _ browser.Page, raw string) (model.Item, error) {
+	n := "ABC-01"
+	if strings.HasSuffix(raw, "other") {
+		n = "ABC-02"
+	}
+	return model.Item{Number: n, Title: "示例", URL: raw, Links: []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"}}, nil
 }

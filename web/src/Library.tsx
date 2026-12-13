@@ -31,12 +31,29 @@ import {
   download,
   type Filter,
   type Item,
+  type Catalog,
 } from "@/lib/api";
+import { ActorDetail } from "./ActorDetail";
+import { ActorPicker } from "./ActorEditor";
+import type { ActorSummary } from "@/lib/api";
 type Result = { items: Item[]; total: number };
-const empty: Filter = { q: "", from: "", until: "", run: 0 };
+const empty: Filter = {
+  q: "",
+  from: "",
+  until: "",
+  run: 0,
+  category_id: 0,
+  actor_id: 0,
+  source: "",
+  task_id: 0,
+};
 function initial(route: string) {
   const p = new URLSearchParams(route.split("?")[1]);
   return {
+    actor_id: Number(p.get("actor_id")) || 0,
+    category_id: Number(p.get("category_id")) || 0,
+    task_id: Number(p.get("task_id")) || 0,
+    source: p.get("source") || "",
     q: p.get("q") || "",
     from: p.get("from") || "",
     until: p.get("until") || "",
@@ -49,7 +66,11 @@ export function Library({
   route,
   version,
   start,
+  catalog,
+  refresh,
 }: {
+  catalog: Catalog;
+  refresh: () => void;
   route: string;
   version: string;
   start: () => void;
@@ -65,8 +86,46 @@ export function Library({
     [busy, pending] = useState(false);
   const [notice, say] = useState(""),
     [fallback, manual] = useState("");
+  const [moving, move] = useState<number[]>([]);
   const search = useRef<HTMLInputElement>(null);
   const { page, size, ...filter } = query;
+  const [actorId, viewActor] = useState<number>(),
+    [picking, pick] = useState(false),
+    [editing, edit] = useState(false),
+    [actorName, showActor] = useState("");
+  const currentActor = filter.actor_id;
+  useEffect(() => {
+    showActor("");
+    if (!currentActor) return;
+    const ac = new AbortController();
+    api<ActorSummary>("/actors/" + currentActor, undefined, ac.signal)
+      .then((a) => {
+        if (!ac.signal.aborted) showActor(a.name);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [currentActor, tick]);
+  function actorLinks(cast: ActorSummary[]) {
+    if (!cast.length) return "—";
+    return (
+      <span className="inline-flex gap-2 max-w-full items-center">
+        {cast.slice(0, 2).map((a) => (
+          <button
+            className="text-link hover:underline truncate"
+            key={a.id}
+            title={a.name}
+            onClick={() => {
+              details(undefined);
+              viewActor(a.id);
+            }}
+          >
+            {a.name}
+          </button>
+        ))}
+      </span>
+    );
+  }
+
   const rows = result?.items || [],
     total = result?.total || 0,
     max = Math.max(1, Math.ceil(total / size));
@@ -84,7 +143,7 @@ export function Library({
     for (const [k, v] of Object.entries(query)) {
       if (v) params.set(k, String(v));
     }
-    if (location.hash !== "#runs") {
+    if (!location.hash || location.hash.startsWith("#library")) {
       history.replaceState(null, "", "#library?" + params);
     }
     const a = new AbortController();
@@ -157,7 +216,16 @@ export function Library({
       {notice}
     </div>
   );
-  const filtered = !!(filter.q || filter.from || filter.until || filter.run);
+  const filtered = !!(
+    filter.q ||
+    filter.from ||
+    filter.until ||
+    filter.run ||
+    filter.source ||
+    filter.actor_id ||
+    filter.category_id ||
+    filter.task_id
+  );
   function open(name: string) {
     warn("");
     show(name);
@@ -193,6 +261,64 @@ export function Library({
             </kbd>
           )}
         </div>
+        <div className="flex items-center">
+          <Button
+            variant="outline"
+            className={currentActor ? "text-link border-primary max-w-56" : " "}
+            onClick={() => pick(true)}
+          >
+            <span className="truncate">
+              {currentActor ? actorName || "演员 #" + currentActor : "全部演员"}
+            </span>
+            <RiArrowDownSLine />
+          </Button>
+          {currentActor > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="清除演员筛选"
+              onClick={() => change({ actor_id: 0 })}
+            >
+              <RiCloseLine />
+            </Button>
+          )}
+        </div>
+        <select
+          aria-label="资料分类"
+          value={filter.category_id}
+          onChange={(e) => change({ category_id: +e.target.value })}
+        >
+          <option value={0}>全部分类</option>
+          {catalog.categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="资料来源"
+          value={filter.source}
+          onChange={(e) => change({ source: e.target.value })}
+        >
+          <option value="">全部来源</option>
+          {catalog.sources.map((s) => (
+            <option key={s.key} value={s.key}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="首次采集任务"
+          value={filter.task_id}
+          onChange={(e) => change({ task_id: +e.target.value })}
+        >
+          <option value={0}>全部任务</option>
+          {catalog.tasks.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
         <Button
           variant="outline"
           onClick={() => open("dates")}
@@ -215,6 +341,15 @@ export function Library({
                 onClick={() => select([])}
               >
                 已选 {chosen.length} 条<RiCloseLine />
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  move(chosen.map((i) => i.id));
+                  open("move");
+                }}
+              >
+                移动分类
               </Button>
               <Button
                 variant="outline"
@@ -257,7 +392,7 @@ export function Library({
               variant="outline"
               onClick={() => (filtered ? change(empty) : start())}
             >
-              {filtered ? "清空筛选" : "发起采集"}
+              {filtered ? "清空筛选" : "临时采集"}
             </Button>
           </div>
         ) : (
@@ -283,6 +418,9 @@ export function Library({
                   <TableHead>标题</TableHead>
                   <TableHead className="hidden xl:table-cell w-[13%]">
                     演员
+                  </TableHead>
+                  <TableHead className="hidden md:table-cell w-32">
+                    分类 / 来源
                   </TableHead>
                   <TableHead className="hidden md:table-cell w-22 text-right">
                     链接数
@@ -328,16 +466,30 @@ export function Library({
                         onClick={() => details(it)}
                       >
                         <span className="block md:hidden font-mono text-link text-xs">
-                          {it.number}
+                          {it.number} · {it.category_name} · {it.origin}
                         </span>
                         {it.title}
                       </button>
                     </TableCell>
                     <TableCell
                       className="hidden xl:table-cell truncate"
-                      title={it.actors}
+                      title={it.actors.map((a) => a.name).join("、")}
                     >
-                      {it.actors || "—"}
+                      <div className="flex gap-1 items-center">
+                        {actorLinks(it.actors)}
+                        {it.actors.length > 2 && (
+                          <button
+                            className="text-link"
+                            onClick={() => details(it)}
+                          >
+                            +{it.actors.length - 2}
+                          </button>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell truncate">
+                      {it.category_name}
+                      <div className="hint">{it.origin}</div>
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-right font-mono">
                       {it.links.length}
@@ -413,7 +565,45 @@ export function Library({
               <div className="flex-1 overflow-auto p-6 space-y-4 break-words">
                 <span className="font-mono text-link">{item.number}</span>
                 <h2>{item.title}</h2>
-                <p>演员　　　{item.actors || "—"}</p>
+                <p>
+                  分类　　　{item.category_name}{" "}
+                  <Button
+                    variant="link"
+                    onClick={() => {
+                      move([item.id]);
+                      details(undefined);
+                      open("move");
+                    }}
+                  >
+                    修改分类
+                  </Button>
+                </p>
+                <p>
+                  首次采集　{item.task_name || "历史导入"}{" "}
+                  {item.run_id > 0 && " · #" + item.run_id}
+                </p>
+                <div className="flex items-start gap-3">
+                  <span className="shrink-0">演员</span>
+                  <div className="flex flex-1 min-w-0 flex-wrap gap-2">
+                    {item.actors.length
+                      ? item.actors.map((a) => (
+                          <button
+                            className="text-link hover:underline break-all"
+                            key={a.id}
+                            onClick={() => {
+                              details(undefined);
+                              viewActor(a.id);
+                            }}
+                          >
+                            {a.name}
+                          </button>
+                        ))
+                      : "—"}
+                  </div>
+                  <Button size="sm" variant="link" onClick={() => edit(true)}>
+                    调整演员
+                  </Button>
+                </div>
                 <p>
                   来源　　　
                   <a
@@ -464,6 +654,33 @@ export function Library({
         </SheetContent>
       </Sheet>
       {!item && toast}
+      {actorId && (
+        <ActorDetail
+          id={actorId}
+          sources={catalog.sources}
+          close={() => viewActor(undefined)}
+          changed={() => retry((v) => v + 1)}
+        />
+      )}
+      {picking && (
+        <ActorPicker
+          close={() => pick(false)}
+          pick={(a) => {
+            change({ actor_id: a.id });
+            pick(false);
+          }}
+        />
+      )}
+      {editing && item && (
+        <ActorPicker
+          item={item}
+          close={() => edit(false)}
+          saved={(cast) => {
+            details({ ...item, actors: cast });
+            retry((v) => v + 1);
+          }}
+        />
+      )}
       <Dialog
         open={!!modal}
         onOpenChange={(v) => {
@@ -473,9 +690,12 @@ export function Library({
         <DialogContent>
           <DialogTitle>
             {
-              { dates: "采集日期", export: "导出资料", manual: "手动复制" }[
-                modal
-              ]
+              {
+                move: "移动分类",
+                dates: "采集日期",
+                export: "导出资料",
+                manual: "手动复制",
+              }[modal]
             }
           </DialogTitle>
           <form
@@ -490,6 +710,24 @@ export function Library({
                   return;
                 }
                 change({ from, until });
+              }
+              if (modal === "move") {
+                pending(true);
+                try {
+                  const n = await api<number>("/items/move", {
+                    category_id: Number(form.get("category_id")),
+                    ids: moving,
+                  });
+                  say("已移动 " + n + " 条资料");
+                  select([]);
+                  refresh();
+                  retry(tick + 1);
+                } catch (e) {
+                  warn(message(e));
+                  return;
+                } finally {
+                  pending(false);
+                }
               }
               if (modal === "export") {
                 pending(true);
@@ -510,7 +748,21 @@ export function Library({
             }}
           >
             <div className="p-6 grid gap-4">
-              {modal === "dates" ? (
+              {modal === "move" ? (
+                <label className="field">
+                  将 {moving.length} 条资料移至
+                  <select name="category_id" required defaultValue="">
+                    <option value="" disabled>
+                      请选择分类
+                    </option>
+                    {catalog.categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : modal === "dates" ? (
                 <>
                   <label>
                     开始日期
@@ -589,13 +841,15 @@ export function Library({
                 </Button>
               )}
               <Button type="submit" disabled={busy}>
-                {modal === "dates"
-                  ? "应用"
-                  : modal === "export"
-                    ? busy
-                      ? "正在导出…"
-                      : "确认导出"
-                    : "完成"}
+                {modal === "move"
+                  ? "确认移动"
+                  : modal === "dates"
+                    ? "应用"
+                    : modal === "export"
+                      ? busy
+                        ? "正在导出…"
+                        : "确认导出"
+                      : "完成"}
               </Button>
             </div>
           </form>

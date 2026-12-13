@@ -9,9 +9,9 @@ import (
 )
 
 type Config struct {
-	Port                                       int
-	DSN, Secret, Manager, Profile, Token, Cron string
-	AutoConfirmAge                             bool
+	Port                                             int
+	DSN, Secret, Manager, Profile, Token, LegacyCron string
+	AutoConfirmAge                                   bool
 }
 
 func Load() (Config, error) {
@@ -42,7 +42,7 @@ func Load() (Config, error) {
 		Manager:        strings.TrimRight(v.GetString("cloak.manager_url"), "/"),
 		Profile:        v.GetString("cloak.profile_id"),
 		Token:          v.GetString("cloak.auth_token"),
-		Cron:           v.GetString("collect.cron"),
+		LegacyCron:     v.GetString("collect.cron"),
 		AutoConfirmAge: v.GetBool("collect.auto_confirm_age"),
 	}
 	if c.DSN == "" || c.Secret == "" {

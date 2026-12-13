@@ -4,12 +4,14 @@ Scrapio 是一个 Go 1.26 采集服务，模块路径沿用 `github.com/nekoimi/
 
 ## 目录与运行方式
 
-- `cmd/main.go` 显式初始化配置、数据库、采集器、定时任务和 HTTP 服务。手动和定时采集共用一个 Runner。
+- `cmd/main.go` 显式初始化配置、数据库、采集器、定时任务和 HTTP 服务。手动和定时采集共用 PostgreSQL 队列和单个 Runner。
 - `internal/config` 使用 Viper 读取环境变量与 YAML。示例在 `config/dev.yaml.example`。默认端口为 8093。
 - `internal/api` 与 `internal/server` 包含管理员认证、JWT 中间件、gorilla/mux 路由及导出。
 - `internal/browser` 用 chromedp 打开单批任务的独立标签页。远程 Profile 由管理器维护。
-- `internal/collect` 集中处理入口校验、翻页、goquery 解析、候选优选、取消和进度。
-- `internal/db` 保留 xorm 管理员表。资料与采集记录使用同一 PostgreSQL 连接池，建表 SQL 见 `internal/store/schema.sql`。
+- `internal/collect` 负责动态 Cron、入队、串行执行、取消和进度。
+- `internal/source` 定义采集源接口，站点校验、浏览器页面规则、解析和身份路径放在独立子包。`internal/model` 存放共享类型。
+- `internal/db` 保留 xorm 管理员表。资料与采集记录使用同一 PostgreSQL 连接池，建表 SQL 见 `internal/store/migrations/`。
+- `internal/store/actors.go` 管理演员档案，`item_actors.go` 负责资料关联和历史补全。资料检索和 CSV 导出共用关联表，`items.actors` 仅保存原始文本。
 - `internal/store/import.go` 为按需执行的旧表导入。详见 [旧数据导入与回滚](README.md#旧数据导入与回滚)。
 - `web/` 是仓库内的 React、TypeScript、Vite 项目，使用 shadcn/ui、Tailwind CSS v4 和 Remix Icon。生产资源由 Go 嵌入。
 

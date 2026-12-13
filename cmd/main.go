@@ -17,10 +17,12 @@ import (
 	"github.com/nekoimi/get-magnet/internal/collect"
 	"github.com/nekoimi/get-magnet/internal/config"
 	"github.com/nekoimi/get-magnet/internal/db"
+	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/pkg/jwt"
 	"github.com/nekoimi/get-magnet/internal/server"
+	"github.com/nekoimi/get-magnet/internal/source"
+	"github.com/nekoimi/get-magnet/internal/source/javdb"
 	"github.com/nekoimi/get-magnet/internal/store"
-	"github.com/robfig/cron/v3"
 )
 
 func main() {
@@ -48,14 +50,10 @@ func run() error {
 	}
 	defer engine.Close()
 	data := store.Store{DB: engine.DB().DB}
-	if err = data.Init(); err != nil {
-		return err
-	}
+	sources := source.NewRegistry(javdb.Source{})
+	seed := model.Task{Name: "JavDB · 中文字幕", Source: "javdb", URL: javdb.Default, Pages: 3, Cron: cfg.LegacyCron}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if *legacy {
-		return data.Import(ctx, os.Stdout)
-	}
 	// Only the active instance may mark abandoned runs and launch new ones.
 	conn, err := data.Conn(ctx)
 	if err != nil {
@@ -69,23 +67,23 @@ func run() error {
 	if !locked {
 		return errors.New("已有 Scrapio 实例正在运行")
 	}
-	if _, err = data.Exec("UPDATE collection_runs SET status='interrupted',finished_at=now() WHERE status IN ('running','waiting_age')"); err != nil {
+	if err = data.Init(seed); err != nil {
 		return err
 	}
-	runner := &collect.Runner{DB: data, Parent: ctx, Browser: browser.Client{Config: cfg}}
-	scheduler := cron.New(cron.WithLocation(loc))
-	if cfg.Cron != "" {
-		_, err = scheduler.AddFunc(cfg.Cron, func() {
-			if _, _, err := runner.Start(collect.Request{}, "schedule"); err != nil {
-				log.Print(err)
-			}
-		})
-		if err != nil {
-			return err
-		}
-		scheduler.Start()
+	if *legacy {
+		return data.Import(ctx, os.Stdout, sources)
 	}
-	srv := http.Server{Addr: ":" + strconv.Itoa(cfg.Port), Handler: server.Router(runner, cfg.Manager != "" && cfg.Profile != ""), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
+	runner := &collect.Runner{DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}}
+	scheduler := collect.NewScheduler(runner)
+	if err = runner.Resume(); err != nil {
+		return err
+	}
+	if err = scheduler.Start(); err != nil {
+		cancel()
+		runner.Wait()
+		return err
+	}
+	srv := http.Server{Addr: ":" + strconv.Itoa(cfg.Port), Handler: server.Router(scheduler, cfg.Manager != "" && cfg.Profile != ""), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	log.Printf("Scrapio 正在监听 %s", srv.Addr)
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
@@ -94,7 +92,7 @@ func run() error {
 		cancel()
 	case <-ctx.Done():
 	}
-	<-scheduler.Stop().Done()
+	scheduler.Stop()
 	end, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
 	shutdownErr := srv.Shutdown(end)

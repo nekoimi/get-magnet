@@ -1,9 +1,57 @@
+export type Category = {
+  id: number;
+  name: string;
+  color: string;
+  description: string;
+  sort_order: number;
+  is_system: boolean;
+  tasks: number;
+  items: number;
+  updated_at: string;
+};
+export type Source = { key: string; name: string; description: string };
+export type Task = {
+  id: number;
+  name: string;
+  source: string;
+  category_id: number;
+  entry_url: string;
+  max_pages: number;
+  cron: string;
+  schedule_enabled: boolean;
+  remark: string;
+  next_run?: string;
+  last_run?: string;
+};
+export type Catalog = {
+  tasks: Task[];
+  categories: Category[];
+  sources: Source[];
+};
+export type ActorSummary = { id: number; name: string };
+export type Actor = ActorSummary & {
+  aliases: string[];
+  remark: string;
+  item_count: number;
+  latest_item_at: string | null;
+  created_at: string;
+  sources: { source: string; name: string; url: string; external_id: string }[];
+};
+export type ActorDetailData = Actor & {
+  categories: { id: number; name: string; item_count: number }[];
+  recent: Pick<Item, "id" | "number" | "title" | "created">[];
+};
 export type Item = {
+  category_id: number;
+  category_name: string;
+  task_id: number;
+  task_name: string;
+  run_id: number;
   id: number;
   number: string;
   title: string;
   origin: string;
-  actors: string;
+  actors: ActorSummary[];
   url: string;
   created: string;
   links: string[];
@@ -11,20 +59,43 @@ export type Item = {
 export type Run = {
   id: number;
   entry: string;
-  started: string;
+  started: string | null;
+  queued_at: string;
+  task_id: number;
+  task_name: string;
+  source: string;
+  category_id: number;
+  category_name: string;
+  max_pages: number;
+  kind: string;
   finished: string | null;
   trigger: string;
   page: number;
   added: number;
+  updated_items: number;
   duplicates: number;
   failed: number;
   errors: string[];
   status: string;
 };
-export type History = { runs: Run[]; configured: boolean; presets: string[] };
+export type History = {
+  runs: Run[];
+  configured: boolean;
+  active: Run[];
+  total: number;
+};
 export const isActive = (run?: Run) =>
   run?.status === "running" || run?.status === "waiting_age";
-export type Filter = { q: string; from: string; until: string; run: number };
+export type Filter = {
+  actor_id: number;
+  q: string;
+  from: string;
+  until: string;
+  run: number;
+  task_id: number;
+  category_id: number;
+  source: string;
+};
 export const timestamp = (s: string) =>
   new Date(s)
     .toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" })
@@ -35,9 +106,10 @@ export async function request(
   path: string,
   body?: object,
   signal?: AbortSignal,
+  method = body ? "POST" : "GET",
 ) {
   const r = await fetch("/api" + path, {
-    method: body ? "POST" : "GET",
+    method,
     headers: {
       Authorization: sessionStorage.getItem("token") || "",
       "Content-Type": "application/json",
@@ -58,8 +130,9 @@ export async function api<T>(
   path: string,
   body?: object,
   signal?: AbortSignal,
+  method = body ? "POST" : "GET",
 ): Promise<T> {
-  return (await (await request(path, body, signal)).json()).data;
+  return (await (await request(path, body, signal, method)).json()).data;
 }
 export async function download(filter: Filter, ids: number[], format: string) {
   const r = await request("/items/export", { ...filter, ids, format });

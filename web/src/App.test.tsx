@@ -7,7 +7,7 @@ const item = {
   id: 5,
   number: "ABC-01",
   title: "沿海公路",
-  actors: "林夏",
+  actors: [{ id: 1, name: "林夏" }],
   origin: "JavDB",
   url: "https://example.test",
   links: ["test-link"],
@@ -17,6 +17,77 @@ function setup(runs: object[] = []) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
+    const actor = {
+      id: 1,
+      name: "林夏",
+      aliases: ["Lynn"],
+      remark: "",
+      item_count: 1,
+      latest_item_at: item.created,
+      created_at: item.created,
+      sources: [
+        {
+          source: "sample",
+          external_id: "A1",
+          url: "https://example.test/actors/A1",
+          name: "林夏",
+        },
+      ],
+    };
+    if (path.startsWith("/api/actors?"))
+      return Response.json({
+        data: {
+          actors: [
+            actor,
+            { ...actor, id: 2, name: "陈雨", aliases: [], sources: [] },
+          ],
+          total: 2,
+        },
+      });
+    if (path === "/api/actors/1")
+      return Response.json({
+        data:
+          init.method === "GET"
+            ? {
+                ...actor,
+                categories: [{ id: 1, name: "示例分类", item_count: 1 }],
+                recent: [item],
+              }
+            : 1,
+      });
+    if (path === "/api/actors/backfill")
+      return Response.json({
+        data: init.method === "GET" ? { sample: 3 } : { id: 19, created: true },
+      });
+    if (path === "/api/sources")
+      return Response.json({
+        data: [{ key: "sample", name: "示例来源", description: "采集示例" }],
+      });
+    if (path === "/api/sources/sample/validate")
+      return Response.json({
+        data: {
+          kind: String(init.body).includes("/detail") ? "detail" : "list",
+        },
+      });
+    if (path === "/api/categories")
+      return Response.json({
+        data:
+          init.method === "POST"
+            ? 9
+            : [
+                {
+                  id: 1,
+                  name: "示例分类",
+                  items: 1,
+                  tasks: 0,
+                  updated_at: item.created,
+                },
+              ],
+      });
+    if (path === "/api/tasks/cron-preview")
+      return Response.json({ data: [item.created] });
+    if (path === "/api/tasks")
+      return Response.json({ data: init.method === "POST" ? 10 : [] });
     const data =
       path === "/api/auth/login"
         ? { token: "sample" }
@@ -26,10 +97,8 @@ function setup(runs: object[] = []) {
             ? {
                 runs,
                 configured: true,
-                presets: [
-                  "https://javdb.com/censored?vst=2",
-                  "https://javdb.com/censored?vst=1",
-                ],
+                active: runs,
+                total: runs.length,
               }
             : path.startsWith("/api/items?")
               ? { items: [item], total: 1 }
@@ -133,18 +202,13 @@ test("只导出本页勾选结果", async () => {
 test("单条详情不显示页数，提交后进入采集记录", async () => {
   sessionStorage.setItem("token", "sample");
   const { user, fetcher } = setup();
-  await user.click(await screen.findByText("发起采集"));
-  await user.click(await screen.findByText("备用列表"));
-  const address = screen.getByLabelText("JavDB 地址") as HTMLInputElement;
-  expect(address.value).toBe("https://javdb.com/censored?vst=1");
-  await user.clear(address);
+  await user.click(await screen.findByText("临时采集"));
   await user.type(
-    await screen.findByPlaceholderText("留空使用默认列表"),
-    "https://javdb.com/v/demo",
+    await screen.findByLabelText("采集地址"),
+    "https://example.test/detail",
   );
-  expect(
-    (screen.getByPlaceholderText("留空使用默认列表") as HTMLInputElement).value,
-  ).toEqual("https://javdb.com/v/demo");
+  await user.selectOptions(screen.getByLabelText("归属分类"), "1");
+  await screen.findByText("已识别为单条详情");
   expect(screen.queryByText("最多采集页数")).toBeNull();
   await user.click(screen.getByText("开始采集"));
   await screen.findByText("历史记录");
@@ -156,4 +220,131 @@ test("单条详情不显示页数，提交后进入采集记录", async () => {
         JSON.parse(String(i.body)).pages === 1,
     ),
   ).toBe(true);
+});
+
+test("保存带分类和每日定时的任务", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#tasks");
+  const { user, fetcher } = setup();
+  await screen.findByText("还没有采集任务");
+  await waitFor(() =>
+    expect(
+      (screen.getByText("新建任务").closest("button") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false),
+  );
+  await user.click(screen.getByText("新建任务"));
+  await user.type(await screen.findByLabelText("任务名称"), "每日更新");
+  await user.type(
+    screen.getByLabelText("采集地址"),
+    "https://example.test/list",
+  );
+  await user.selectOptions(screen.getByLabelText("归属分类"), "1");
+  await user.click(screen.getByRole("switch"));
+  await screen.findByText("已识别为列表页");
+  await screen.findByText("2026-12-13 04:00");
+  await user.click(screen.getByText("保存任务"));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([url, req]) =>
+          url === "/api/tasks" &&
+          req.method === "POST" &&
+          JSON.parse(String(req.body)).cron === "0 3 * * *" &&
+          JSON.parse(String(req.body)).category_id === 1,
+      ),
+    ).toBe(true),
+  );
+});
+test("按分类查询并移动勾选的资料", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user, fetcher } = setup();
+  await screen.findByText("沿海公路");
+  await user.selectOptions(screen.getByLabelText("资料分类"), "1");
+  await user.click(await screen.findByLabelText("全选本页"));
+  await user.click(screen.getByText("移动分类"));
+  await user.selectOptions(
+    await screen.findByLabelText(/将 1 条资料移至/),
+    "1",
+  );
+  await user.click(screen.getByText("确认移动"));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([url, req]) =>
+          url === "/api/items/move" &&
+          JSON.parse(String(req.body)).ids[0] === 5,
+      ),
+    ).toBe(true),
+  );
+  expect(
+    fetcher.mock.calls.some(([url]) => url.includes("category_id=1")),
+  ).toBe(true);
+});
+
+test("演员详情可同时按演员和分类筛选资料", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("林夏"));
+  await screen.findByText("演员详情");
+  await user.click(await screen.findByText("示例分类"));
+  await screen.findByText("沿海公路");
+  expect(
+    fetcher.mock.calls.some(
+      ([p]) =>
+        p.includes("/items?") &&
+        p.includes("actor_id=1") &&
+        p.includes("category_id=1"),
+    ),
+  ).toBe(true);
+});
+test("演员管理可编辑别名并手动补全身份", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByLabelText("编辑 林夏"));
+  await user.type(await screen.findByDisplayValue("Lynn"), "，小夏");
+  await user.click(screen.getByText("保存演员"));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([p, r]) =>
+          p === "/api/actors/1" &&
+          r.method === "PUT" &&
+          JSON.parse(String(r.body)).aliases[1] === "小夏",
+      ),
+    ).toBe(true),
+  );
+  await user.click(screen.getByText("补全身份"));
+  await screen.findByText("待补全 3 条资料");
+  await user.click(screen.getByText("加入队列"));
+  await screen.findByText("历史记录");
+  expect(
+    fetcher.mock.calls.some(
+      ([p, r]) =>
+        p === "/api/actors/backfill" &&
+        r.method === "POST" &&
+        JSON.parse(String(r.body)).source === "sample",
+    ),
+  ).toBe(true);
+});
+test("资料详情可以增减和排序演员", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("沿海公路"));
+  await user.click(await screen.findByText("调整演员"));
+  await user.click(await screen.findByText("陈雨"));
+  await user.click(screen.getByLabelText("前移 陈雨"));
+  await user.click(screen.getByText("保存关联"));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([p, r]) =>
+          p === "/api/items/5/actors" &&
+          r.method === "PUT" &&
+          JSON.parse(String(r.body)).actor_ids.join(",") === "2,1",
+      ),
+    ).toBe(true),
+  );
 });

@@ -8,10 +8,13 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/nekoimi/get-magnet/internal/model"
+	"github.com/nekoimi/get-magnet/internal/source"
 )
 
 // Import reads legacy records without updating their download state.
-func (s Store) Import(ctx context.Context, out io.Writer) error {
+func (s Store) Import(ctx context.Context, out io.Writer, sources source.Registry) error {
 	// The legacy container stored local Shanghai time in timestamp columns.
 	// Preserve the original instant if a deployment already uses timestamptz.
 	rows, err := s.QueryContext(ctx, `
@@ -29,10 +32,10 @@ func (s Store) Import(ctx context.Context, out io.Writer) error {
 	var total, added, dups, rejected int
 	for rows.Next() {
 		var id int64
-		var it Item
-		var host, path, optimal, links string
+		var it model.Item
+		var host, path, optimal, links, names string
 		var stamp *time.Time
-		if err = rows.Scan(&id, &it.Origin, &it.Number, &it.Title, &it.Actors, &host, &path, &optimal, &links, &stamp); err != nil {
+		if err = rows.Scan(&id, &it.Origin, &it.Number, &it.Title, &names, &host, &path, &optimal, &links, &stamp); err != nil {
 			return err
 		}
 		total++
@@ -41,15 +44,24 @@ func (s Store) Import(ctx context.Context, out io.Writer) error {
 			rejected++
 			continue
 		}
+		for _, raw := range strings.Split(names, ",") {
+			if name := strings.TrimSpace(raw); name != "" {
+				it.ActorRefs = append(it.ActorRefs, model.ActorRef{Name: name})
+			}
+		}
 		it.Created = *stamp
 		it.Links = append([]string{optimal}, it.Links...)
 		it.URL = strings.TrimRight(host, "/") + "/" + strings.TrimLeft(path, "/")
-		if strings.EqualFold(it.Origin, "javdb") {
-			it.Origin = "JavDB"
+		for _, src := range sources {
+			if strings.EqualFold(it.Origin, src.Info().Name) {
+				it.Origin = src.Info().Name
+				it.Path, _ = src.Identity(it.URL)
+				break
+			}
 		}
 		ok, err := s.Save(ctx, it, 0)
 		switch {
-		case errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid):
+		case errors.Is(err, ErrConflict) || errors.Is(err, model.ErrInvalid):
 			fmt.Fprintf(out, "id=%d %s\n", id, err)
 			rejected++
 		case err != nil:
