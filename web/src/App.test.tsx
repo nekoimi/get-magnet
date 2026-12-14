@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 import { vi, expect, test, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  cleanup,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App";
 const item = {
   id: 5,
   number: "ABC-01",
   title: "沿海公路",
-  actors: [{ id: 1, name: "林夏" }],
+  actors: [{ id: 1, name: "林夏", favorite: false }],
   origin: "JavDB",
   url: "https://example.test",
   links: ["test-link"],
@@ -31,13 +37,14 @@ const item = {
   ],
   created: "2026-12-12T20:00:00Z",
 };
-function setup(runs: object[] = [], javdb = false) {
+function setup(runs: object[] = [], javdb = false, cast = item.actors) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     const actor = {
       id: 1,
       name: "林夏",
+      favorite: cast.find((a) => a.id === 1)?.favorite,
       aliases: ["Lynn"],
       unread: 1,
       last_unread_id: 5,
@@ -54,6 +61,32 @@ function setup(runs: object[] = [], javdb = false) {
         },
       ],
     };
+    const favorite = path.match(/^\/api\/actors\/(\d+)\/favorite$/);
+    if (favorite && init.method === "PATCH") {
+      cast = cast.map((a) =>
+        a.id === Number(favorite[1])
+          ? { ...a, favorite: JSON.parse(String(init.body)).favorite }
+          : a,
+      );
+      return Response.json({ data: true });
+    }
+    if (path === "/api/items/5")
+      return Response.json({ data: { ...item, actors: cast } });
+    if (path.startsWith("/api/items?")) {
+      const liked = cast.some((a) => a.favorite);
+      const items =
+        path.includes("favorite_actor=true") && !liked
+          ? []
+          : [{ ...item, actors: cast }];
+      return Response.json({
+        data: {
+          items,
+          total: items.length,
+          favorite_total: liked ? 1 : 0,
+          has_favorites: liked,
+        },
+      });
+    }
     if (path.startsWith("/api/actors/matches?")) {
       const pair = {
         lo: 1,
@@ -172,9 +205,7 @@ function setup(runs: object[] = [], javdb = false) {
                 active: runs,
                 total: runs.length,
               }
-            : path.startsWith("/api/items?")
-              ? { items: [item], total: 1 }
-              : null;
+            : null;
     if (path === "/api/items/export" && init.body)
       return new Response("sample");
     return Response.json({ data });
@@ -252,6 +283,92 @@ test("行内复制优选链接，剪贴板不可用时支持手动复制", async
   await user.click(copy);
   expect(await screen.findByText("手动复制")).toBeTruthy();
   expect(screen.getByDisplayValue("test-link")).toBeTruthy();
+});
+test("收藏演员优先显示，展开后保留出演顺序，详情与列表同步", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user, fetcher } = setup([], false, [
+    { id: 2, name: "周远", favorite: false },
+    { id: 3, name: "陈雨", favorite: false },
+    { id: 1, name: "林夏", favorite: true },
+    { id: 4, name: "沈青", favorite: true },
+  ]);
+  const more = await screen.findByLabelText("另有 2 位演员，查看资料详情");
+  const cell = within(more.closest("td")!);
+  expect(cell.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    "林夏",
+    "沈青",
+    "+2",
+  ]);
+  expect(
+    screen.getByLabelText("另有 1 位收藏演员，查看资料详情").textContent,
+  ).toBe("+1");
+  await user.click(more);
+  const actors = within(await screen.findByLabelText("出演演员"));
+  expect(
+    actors
+      .getAllByRole("button", { name: /^(取消)?收藏 / })
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual(["收藏 周远", "收藏 陈雨", "取消收藏 林夏", "取消收藏 沈青"]);
+  expect(actors.getByText("已收藏 2 位")).toBeTruthy();
+  await user.click(actors.getByLabelText("收藏 周远"));
+  expect(await actors.findByText("已收藏 3 位")).toBeTruthy();
+  expect(
+    fetcher.mock.calls.some(
+      ([path, init]) =>
+        path === "/api/actors/2/favorite" &&
+        init.method === "PATCH" &&
+        JSON.parse(String(init.body)).favorite,
+    ),
+  ).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(await screen.findAllByLabelText("周远，已收藏演员")).toHaveLength(2);
+});
+test("收藏筛选可恢复并随分类导出，取消最后一位收藏后仍可在详情恢复", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#library?category_id=1&favorite_actor=1");
+  const { user, fetcher } = setup([], false, [
+    { id: 1, name: "林夏", favorite: true },
+  ]);
+  URL.createObjectURL = vi.fn(() => "blob:test");
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const toggle = await screen.findByRole("button", {
+    name: /含收藏演员.*1/,
+    pressed: true,
+  });
+  expect(location.hash).toContain("favorite_actor=true");
+  await user.click(screen.getByText("导出"));
+  await user.click(await screen.findByText("确认导出"));
+  const req = fetcher.mock.calls.find(([path]) => path === "/api/items/export");
+  expect(JSON.parse(String(req?.[1].body))).toMatchObject({
+    favorite_actor: true,
+    category_id: 1,
+    ids: [],
+  });
+  await user.click(screen.getByText("沿海公路"));
+  await user.click(await screen.findByLabelText("取消收藏 林夏"));
+  await screen.findByText("还没有收藏演员");
+  expect(screen.getByText("管理收藏演员").getAttribute("href")).toBe("#actors");
+  await user.click(screen.getByLabelText("收藏 林夏"));
+  await screen.findByText("已收藏 1 位");
+  await user.keyboard("{Escape}");
+  await screen.findByText("沿海公路");
+  await user.click(toggle);
+  await screen.findByText("沿海公路");
+  expect(location.hash).not.toContain("favorite_actor");
+  expect(location.hash).toContain("category_id=1");
+});
+test("从资料详情进入演员档案，修改收藏后返回原影片", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user } = setup();
+  await user.click(await screen.findByText("沿海公路"));
+  await user.click(
+    within(await screen.findByLabelText("出演演员")).getByText("林夏"),
+  );
+  await user.click(await screen.findByLabelText("收藏 林夏"));
+  await screen.findByLabelText("取消收藏 林夏");
+  await user.click(screen.getByLabelText("返回资料详情"));
+  await screen.findByText("已收藏 1 位");
 });
 test("只导出本页勾选结果", async () => {
   sessionStorage.setItem("token", "sample");

@@ -124,17 +124,24 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 	return saved, nil
 }
 
+// Match the visible actor after a merge. IN counts each film once even
+// when several favorites are credited, independently of unread state.
+const hasFavoriteActor = `items.id IN (
+ SELECT v.item_id FROM visible_credits v JOIN actors a ON a.id=v.actor_id WHERE a.favorite
+)`
+
 type Filter struct {
-	Unread     bool    `json:"unread"`
-	ActorID    int64   `json:"actor_id"`
-	CategoryID int64   `json:"category_id"`
-	TaskID     int64   `json:"task_id"`
-	Source     string  `json:"source"`
-	Q          string  `json:"q"`
-	From       string  `json:"from"`
-	Until      string  `json:"until"`
-	Run        int64   `json:"run"`
-	IDs        []int64 `json:"ids"`
+	FavoriteActor bool    `json:"favorite_actor"`
+	Unread        bool    `json:"unread"`
+	ActorID       int64   `json:"actor_id"`
+	CategoryID    int64   `json:"category_id"`
+	TaskID        int64   `json:"task_id"`
+	Source        string  `json:"source"`
+	Q             string  `json:"q"`
+	From          string  `json:"from"`
+	Until         string  `json:"until"`
+	Run           int64   `json:"run"`
+	IDs           []int64 `json:"ids"`
 }
 
 func (f Filter) Where() (string, []any, error) {
@@ -167,6 +174,9 @@ func (f Filter) Where() (string, []any, error) {
 			add("created_at < $%d", d.AddDate(0, 0, 1))
 		}
 	}
+	if f.FavoriteActor {
+		w += " AND " + hasFavoriteActor
+	}
 	if f.ActorID > 0 {
 		condition := "EXISTS(SELECT 1 FROM visible_credits ia WHERE ia.item_id=items.id AND ia.actor_id=$%d"
 		if f.Unread {
@@ -194,13 +204,24 @@ func (f Filter) Where() (string, []any, error) {
 
 // A zero limit streams all matching rows to the export writer.
 func (s Store) Items(ctx context.Context, f Filter, limit, offset int, visit func(model.Item) error) (int, error) {
+	counts, err := s.ItemsWithCounts(ctx, f, limit, offset, visit)
+	return counts.Total, err
+}
+
+type ItemCounts struct {
+	Total         int
+	FavoriteTotal int
+	HasFavorites  bool
+}
+
+func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int, visit func(model.Item) error) (ItemCounts, error) {
+	var counts ItemCounts
 	w, args, err := f.Where()
 	if err != nil {
-		return 0, err
+		return counts, err
 	}
-	var total int
 	query := `SELECT id,origin,number,title,
- COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name) ORDER BY ia.position,a.id)
+ COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name,'favorite',a.favorite) ORDER BY ia.position,a.id)
  FROM visible_credits ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id),'[]'),source_url,
  ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.magnet_rank,l.id),
  (SELECT json_agg(json_build_object('origin',s.origin,'name',l.name,'size',l.size_label,'hd',l.magnet_rank<40 AND l.hd,'subtitle',l.magnet_rank<40 AND l.subtitle) ORDER BY l.magnet_rank,l.id)
@@ -213,34 +234,41 @@ func (s Store) Items(ctx context.Context, f Filter, limit, offset int, visit fun
  (SELECT name FROM categories WHERE id=items.category_id),coalesce(task_id,0),
  coalesce((SELECT task_name FROM collection_runs WHERE id=items.run_id),''),coalesce(run_id,0) FROM items` + w + " ORDER BY created_at DESC,id DESC"
 	if limit > 0 {
-		if err = s.QueryRowContext(ctx, "SELECT count(*) FROM items"+w, args...).Scan(&total); err != nil {
-			return 0, err
+		// The toggle shows the number of matching films across all pages,
+		// respecting the other filters. Don't repeat the predicate when active.
+		favoriteCount := "count(*)"
+		if !f.FavoriteActor {
+			favoriteCount += " FILTER (WHERE " + hasFavoriteActor + ")"
+		}
+		countQuery := "SELECT count(*)," + favoriteCount + ",EXISTS (SELECT 1 FROM actors WHERE favorite AND merged_into IS NULL) FROM items" + w
+		if err = s.QueryRowContext(ctx, countQuery, args...).Scan(&counts.Total, &counts.FavoriteTotal, &counts.HasFavorites); err != nil {
+			return counts, err
 		}
 		query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
 	}
 	rows, err := s.QueryContext(ctx, query, args...)
 	if err != nil {
-		return 0, err
+		return counts, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var it model.Item
 		var cast, links, sources []byte
 		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.Created, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
-			return 0, err
+			return counts, err
 		}
 		if err = json.Unmarshal(cast, &it.Actors); err != nil {
-			return 0, err
+			return counts, err
 		}
 		if e := json.Unmarshal(links, &it.LinkInfo); e != nil {
-			return 0, e
+			return counts, e
 		}
 		if e := json.Unmarshal(sources, &it.Sources); e != nil {
-			return 0, e
+			return counts, e
 		}
 		if err = visit(it); err != nil {
-			return 0, err
+			return counts, err
 		}
 	}
-	return total, rows.Err()
+	return counts, rows.Err()
 }

@@ -3,7 +3,14 @@ import { RiStarFill, RiStarLine, RiArrowRightLine } from "@remixicon/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, request, message, type Actor, type Catalog } from "@/lib/api";
+import {
+  api,
+  request,
+  message,
+  type Actor,
+  type ActorSummary,
+  type Catalog,
+} from "@/lib/api";
 import { useActors } from "./ActorEditor";
 
 export function Avatar({
@@ -53,10 +60,12 @@ export function Avatar({
 
 export function Favorite({
   actor,
+  showLabel = false,
   changed,
   warn,
 }: {
-  actor: Actor;
+  actor: ActorSummary;
+  showLabel?: boolean;
   changed: () => void;
   warn: (e: string) => void;
 }) {
@@ -65,7 +74,7 @@ export function Favorite({
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size={showLabel ? "sm" : "icon-sm"}
       title={actor.favorite ? "取消收藏并清除未读提醒" : "收藏并接收新增提醒"}
       aria-label={label + " " + actor.name}
       aria-pressed={!!actor.favorite}
@@ -93,6 +102,7 @@ export function Favorite({
       ) : (
         <RiStarLine className="text-muted-foreground" />
       )}
+      {showLabel && (actor.favorite ? "已收藏" : "收藏")}
     </Button>
   );
 }

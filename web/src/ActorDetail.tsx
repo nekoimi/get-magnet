@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   RiExternalLinkLine,
+  RiArrowLeftLine,
   RiArrowRightLine,
   RiEditLine,
 } from "@remixicon/react";
@@ -21,6 +22,7 @@ import { ActorEditor } from "./ActorEditor";
 export function ActorDetail({
   id,
   close,
+  back,
   catalog,
   configured,
   merged,
@@ -29,6 +31,7 @@ export function ActorDetail({
 }: {
   id: number;
   close: () => void;
+  back?: () => void;
   catalog: Catalog;
   configured: boolean;
   merged: (id: number) => void;
@@ -85,7 +88,19 @@ export function ActorDetail({
       }}
     >
       <SheetContent>
-        <SheetTitle>演员详情</SheetTitle>
+        <SheetTitle className="flex gap-2 items-center">
+          {back && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="返回资料详情"
+              onClick={back}
+            >
+              <RiArrowLeftLine />
+            </Button>
+          )}
+          演员详情
+        </SheetTitle>
         {error ? (
           <p className="p-6 text-destructive" role="alert">
             {error}

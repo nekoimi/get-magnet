@@ -10,6 +10,8 @@ import {
   RiDownload2Line,
   RiFileCopyLine,
   RiSearchLine,
+  RiStarFill,
+  RiStarLine,
   RiExternalLinkLine,
   RiCloseLine,
 } from "@remixicon/react";
@@ -34,17 +36,93 @@ import {
   type Filter,
   type Item,
   type Catalog,
+  type ActorSummary,
 } from "@/lib/api";
+import { Favorite } from "./ActorActions";
 import { ActorDetail } from "./ActorDetail";
 import { ActorPicker } from "./ActorEditor";
-import type { ActorSummary } from "@/lib/api";
+
 function origins(it: Item) {
   const others = new Set(it.sources?.map((s) => s.origin));
   others.delete(it.origin);
   return it.origin + (others.size ? " +" + others.size : "");
 }
-type Result = { items: Item[]; total: number };
+type Result = {
+  items: Item[];
+  total: number;
+  favorite_total: number;
+  has_favorites: boolean;
+};
+
+function CastPreview({
+  item,
+  compact = false,
+  viewActor,
+  showItem,
+}: {
+  item: Item;
+  compact?: boolean;
+  viewActor: (id: number) => void;
+  showItem: () => void;
+}) {
+  const favorites = item.actors.filter((a) => a.favorite);
+  if (compact && !favorites.length) return null;
+  if (!item.actors.length) return <span className="hint">待补全</span>;
+  const cast = compact
+    ? favorites
+    : [...favorites, ...item.actors.filter((a) => !a.favorite)];
+  const visible = cast.slice(0, compact ? 1 : 2);
+  const remaining = cast.length - visible.length;
+  return (
+    <div
+      className={
+        compact
+          ? "flex xl:hidden items-center gap-2 text-xs mt-0.5"
+          : "flex items-center gap-2 min-w-0"
+      }
+    >
+      {visible.map((a) => (
+        <button
+          key={a.id}
+          className="inline-flex items-center gap-1 min-w-0 text-link hover:underline"
+          title={a.favorite ? a.name + " · 已收藏演员" : a.name}
+          aria-label={a.favorite ? a.name + "，已收藏演员" : a.name}
+          onClick={() => viewActor(a.id)}
+        >
+          {a.favorite && (
+            <RiStarFill
+              size={15}
+              className="shrink-0 text-amber-500"
+              aria-hidden
+            />
+          )}
+          <span className="truncate">{a.name}</span>
+        </button>
+      ))}
+      {remaining > 0 && (
+        <button
+          className="shrink-0 text-link hover:underline text-xs py-1"
+          title={
+            favorites.length
+              ? "已收藏演员 · " + favorites.map((a) => a.name).join("、")
+              : cast.map((a) => a.name).join("、")
+          }
+          aria-label={
+            compact
+              ? "另有 " + remaining + " 位收藏演员，查看资料详情"
+              : "另有 " + remaining + " 位演员，查看资料详情"
+          }
+          onClick={showItem}
+        >
+          +{remaining}
+        </button>
+      )}
+    </div>
+  );
+}
+
 const empty: Filter = {
+  favorite_actor: false,
   q: "",
   from: "",
   until: "",
@@ -58,6 +136,7 @@ const empty: Filter = {
 function initial(route: string) {
   const p = new URLSearchParams(route.split("?")[1]);
   return {
+    favorite_actor: ["true", "1"].includes(p.get("favorite_actor") || ""),
     unread:
       !!Number(p.get("actor_id")) &&
       ["1", "true"].includes(p.get("unread") || ""),
@@ -125,25 +204,33 @@ export function Library({
       .catch(() => {});
     return () => ac.abort();
   }, [currentActor, tick]);
-  function actorLinks(cast: ActorSummary[]) {
-    if (!cast.length) return "—";
-    return (
-      <span className="inline-flex gap-2 max-w-full items-center">
-        {cast.slice(0, 2).map((a) => (
-          <button
-            className="text-link hover:underline truncate"
-            key={a.id}
-            title={a.name}
-            onClick={() => {
-              details(undefined);
-              viewActor(a.id);
-            }}
-          >
-            {a.name}
-          </button>
-        ))}
-      </span>
-    );
+  const [favoriteError, reportFavorite] = useState("");
+  const favoriteCount = item?.actors.filter((a) => a.favorite).length ?? 0;
+  function favoriteChanged(actor: ActorSummary) {
+    // Keep an open detail usable even if the last match leaves the filtered page.
+    const update = (it: Item) => ({
+      ...it,
+      actors: it.actors.map((a) =>
+        a.id === actor.id ? { ...a, favorite: !actor.favorite } : a,
+      ),
+    });
+    details((prev) => prev && update(prev));
+    setResult((prev) => prev && { ...prev, items: prev.items.map(update) });
+    retry((v) => v + 1);
+    refresh();
+  }
+  useEffect(() => {
+    reportFavorite("");
+  }, [item?.id]);
+
+  function returnToItem() {
+    if (!item) return;
+    viewActor(undefined);
+    api<Item>("/items/" + item.id)
+      .then((updated) =>
+        details((prev) => (prev?.id === updated.id ? updated : prev)),
+      )
+      .catch((e) => reportFavorite(message(e)));
   }
 
   const rows = result?.items || [],
@@ -243,6 +330,7 @@ export function Library({
     filter.run ||
     filter.source ||
     filter.actor_id ||
+    filter.favorite_actor ||
     filter.category_id ||
     filter.task_id
   );
@@ -322,6 +410,27 @@ export function Library({
             </Button>
           )}
         </div>
+        <Button
+          variant="outline"
+          aria-pressed={filter.favorite_actor}
+          title="只看至少有一位已收藏演员出演的影片"
+          className={
+            filter.favorite_actor
+              ? "bg-selection border-primary text-link hover:bg-selection"
+              : ""
+          }
+          onClick={() => change({ favorite_actor: !filter.favorite_actor })}
+        >
+          {filter.favorite_actor ? (
+            <RiStarFill className="text-amber-500" aria-hidden />
+          ) : (
+            <RiStarLine className="text-muted-foreground" aria-hidden />
+          )}
+          含收藏演员
+          <span className="font-mono tabular-nums text-xs">
+            · {result?.favorite_total ?? "—"}
+          </span>
+        </Button>
         <select
           aria-label="资料分类"
           value={filter.category_id}
@@ -434,9 +543,21 @@ export function Library({
             {error ? "读取失败" : "正在读取…"}
           </p>
         ) : !total ? (
-          <div className="grid justify-items-center gap-4 py-20">
+          <div className="grid justify-items-center text-center gap-4 px-3 py-20">
             <RiSearchLine size={28} className="text-muted-foreground" />
-            <h3>{filtered ? "没有匹配的资料" : "资料库为空"}</h3>
+            {filter.favorite_actor && !result.has_favorites ? (
+              <>
+                <h3>还没有收藏演员</h3>
+                <p className="hint">
+                  在演员管理中点亮星标，相关影片就会出现在这里。
+                </p>
+                <a href="#actors" className="text-link hover:underline">
+                  管理收藏演员
+                </a>
+              </>
+            ) : (
+              <h3>{filtered ? "没有匹配的资料" : "资料库为空"}</h3>
+            )}
             <Button
               variant="outline"
               onClick={() => (filtered ? change(empty) : start())}
@@ -465,7 +586,7 @@ export function Library({
                     编号
                   </TableHead>
                   <TableHead>标题</TableHead>
-                  <TableHead className="hidden xl:table-cell w-[13%]">
+                  <TableHead className="hidden xl:table-cell w-[19%]">
                     演员
                   </TableHead>
                   <TableHead className="hidden md:table-cell w-32">
@@ -519,22 +640,22 @@ export function Library({
                         </span>
                         {it.title}
                       </button>
+                      <CastPreview
+                        item={it}
+                        compact
+                        viewActor={viewActor}
+                        showItem={() => details(it)}
+                      />
                     </TableCell>
                     <TableCell
                       className="hidden xl:table-cell truncate"
                       title={it.actors.map((a) => a.name).join("、")}
                     >
-                      <div className="flex gap-1 items-center">
-                        {actorLinks(it.actors)}
-                        {it.actors.length > 2 && (
-                          <button
-                            className="text-link"
-                            onClick={() => details(it)}
-                          >
-                            +{it.actors.length - 2}
-                          </button>
-                        )}
-                      </div>
+                      <CastPreview
+                        item={it}
+                        viewActor={viewActor}
+                        showItem={() => details(it)}
+                      />
                     </TableCell>
                     <TableCell className="hidden md:table-cell truncate">
                       {it.category_name}
@@ -572,6 +693,16 @@ export function Library({
             </Table>
             <div className="border-t flex items-center flex-wrap gap-2 px-3 py-2 text-muted-foreground">
               <span>共 {total} 条</span>
+              {result.favorite_total > 0 && (
+                <span className="hidden lg:inline-flex items-center gap-1 text-xs ml-3">
+                  <RiStarFill
+                    className="text-amber-500"
+                    size={15}
+                    aria-hidden
+                  />
+                  星标代表已收藏的演员，点击姓名查看档案。
+                </span>
+              )}
               <select
                 aria-label="每页条数"
                 value={size}
@@ -610,7 +741,7 @@ export function Library({
         )}
       </div>
       <Sheet
-        open={!!item}
+        open={!!item && !actorId}
         onOpenChange={(v) => {
           if (!v) details(undefined);
         }}
@@ -645,28 +776,60 @@ export function Library({
                   首次采集　{item.task_name || "历史导入"}{" "}
                   {item.run_id > 0 && " · #" + item.run_id}
                 </p>
-                <div className="flex items-start gap-3">
-                  <span className="shrink-0">演员</span>
-                  <div className="flex flex-1 min-w-0 flex-wrap gap-2">
-                    {item.actors.length
-                      ? item.actors.map((a) => (
-                          <button
-                            className="text-link hover:underline break-all"
-                            key={a.id}
-                            onClick={() => {
-                              details(undefined);
-                              viewActor(a.id);
-                            }}
-                          >
-                            {a.name}
-                          </button>
-                        ))
-                      : "—"}
+                <section aria-label="出演演员" className="border-y py-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
+                    <strong>演员 · {item.actors.length} 人</strong>
+                    {favoriteCount > 0 && (
+                      <span className="inline-flex items-center gap-1 text-warning text-xs">
+                        <RiStarFill size={15} aria-hidden />
+                        已收藏 {favoriteCount} 位
+                      </span>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="link"
+                      className="ml-auto px-0"
+                      onClick={() => edit(true)}
+                    >
+                      调整演员
+                    </Button>
                   </div>
-                  <Button size="sm" variant="link" onClick={() => edit(true)}>
-                    调整演员
-                  </Button>
-                </div>
+                  <div className="divide-y">
+                    {item.actors.map((a) => (
+                      <div
+                        key={a.id}
+                        className="flex items-center gap-3 min-h-12 py-1.5"
+                      >
+                        <button
+                          className="flex items-center gap-3 text-left text-link min-w-0 flex-1 hover:underline"
+                          onClick={() => viewActor(a.id)}
+                        >
+                          <span
+                            aria-hidden
+                            className="size-8 shrink-0 bg-selection grid place-items-center font-semibold"
+                          >
+                            {Array.from(a.name)[0]}
+                          </span>
+                          <span className="break-all">{a.name}</span>
+                        </button>
+                        <Favorite
+                          actor={a}
+                          showLabel
+                          changed={() => favoriteChanged(a)}
+                          warn={reportFavorite}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  {!item.actors.length && (
+                    <p className="hint">尚未补全演员资料</p>
+                  )}
+                  {favoriteError && (
+                    <p role="alert" className="text-destructive mt-2">
+                      {favoriteError}
+                    </p>
+                  )}
+                </section>
                 <section className="grid gap-3">
                   <strong>站点来源 · {item.sources?.length || 1}</strong>
                   {(
@@ -800,7 +963,11 @@ export function Library({
             if (currentActor === actorId) change({ actor_id: id });
             viewActor(id);
           }}
-          close={() => viewActor(undefined)}
+          back={item ? returnToItem : undefined}
+          close={() => {
+            viewActor(undefined);
+            details(undefined);
+          }}
           changed={() => {
             retry((v) => v + 1);
             refresh();

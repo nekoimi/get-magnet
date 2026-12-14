@@ -14,8 +14,9 @@ type ActorRef struct {
 }
 
 type ActorSummary struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	Favorite bool   `json:"favorite"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
 }
 
 type ActorSource struct {
@@ -33,7 +34,6 @@ type ActorProfile struct {
 
 type Actor struct {
 	NameLocked    bool   `json:"name_locked"`
-	Favorite      bool   `json:"favorite"`
 	Unread        int    `json:"unread"`
 	LastUnreadID  int64  `json:"last_unread_id"`
 	Biography     string `json:"biography"`

@@ -424,7 +424,46 @@ func TestIntegration(t *testing.T) {
 	if !strings.Contains(call("GET", "/api/items?source=fixture", ""), "第二站点") {
 		t.Fatal("deleted task lost provenance")
 	}
+	checkFavorites := func(query string, total, liked int, has bool) {
+		t.Helper()
+		var page struct {
+			Data struct {
+				Total int          `json:"total"`
+				Liked int          `json:"favorite_total"`
+				Has   bool         `json:"has_favorites"`
+				Items []model.Item `json:"items"`
+			}
+		}
+		raw := call("GET", "/api/items?"+query, "")
+		if e := json.Unmarshal([]byte(raw), &page); e != nil || page.Data.Total != total || page.Data.Liked != liked || page.Data.Has != has {
+			t.Fatal(query, raw, e)
+		}
+		if strings.Contains(query, "favorite_actor=") {
+			for _, it := range page.Data.Items {
+				found := false
+				for _, a := range it.Actors {
+					found = found || a.Favorite
+				}
+				if !found {
+					t.Fatal("missing favorite", it)
+				}
+			}
+		}
+	}
+	checkFavorites("favorite_actor=true", 0, 0, false)
 	call("PATCH", "/api/actors/1/favorite", `{"favorite":true}`)
+	checkFavorites("q=ABC&size=1", 2, 1, true)
+	checkFavorites("favorite_actor=1&category_id=2&source=fixture", 1, 1, true)
+	checkFavorites("favorite_actor=true&actor_id=1&unread=1", 0, 0, true)
+	if raw := call("GET", "/api/items/1", ""); !strings.Contains(raw, `"favorite":true`) {
+		t.Fatal(raw)
+	}
+	if csv := call("POST", "/api/items/export", `{"format":"csv","favorite_actor":true}`); !strings.Contains(csv, "ABC-01") || strings.Contains(csv, "ABC-02") {
+		t.Fatal(csv)
+	}
+	if txt := call("POST", "/api/items/export", `{"format":"txt","favorite_actor":true}`); strings.Count(txt, "magnet:") != 1 {
+		t.Fatal(txt)
+	}
 	call("POST", "/api/actors/1/profile", `{"source":"javdb"}`)
 	runner.Wait()
 	if v := call("GET", "/api/actors/1", ""); !strings.Contains(v, "Profile Alias") || !strings.Contains(v, "新名称") || !strings.Contains(v, `"item_count":1`) {
@@ -462,9 +501,15 @@ func TestIntegration(t *testing.T) {
 	if v := call("GET", "/api/actors?favorite=1&unread=1", ""); !strings.Contains(v, `"total":1`) {
 		t.Fatal(v)
 	}
+	checkFavorites("favorite_actor=true&size=1", 2, 2, true)
 	if e = db.SetActors(ctx, 1, []int64{1, target}); e != nil {
 		t.Fatal(e)
 	}
+	call("PATCH", fmt.Sprintf("/api/actors/%d/favorite", target), `{"favorite":true}`)
+	checkFavorites("q=ABC&size=1", 3, 3, true)
+	checkFavorites("favorite_actor=true&q=ABC-01", 1, 1, true)
+	call("PATCH", fmt.Sprintf("/api/actors/%d/favorite", target), `{"favorite":false}`)
+	checkFavorites("favorite_actor=true", 2, 2, true)
 	if _, e = db.Exec(`INSERT INTO actor_sources(actor_id,source,external_id,name,url) VALUES($1,'javdb','other','Other','https://javdb.com/actors/other')`, target); e != nil {
 		t.Fatal(e)
 	}
@@ -489,7 +534,9 @@ func TestIntegration(t *testing.T) {
 	if v := call("GET", "/api/actors/matches?tab=history", ""); !strings.Contains(v, `"method":"manual"`) && !strings.Contains(v, `"method": "manual"`) {
 		t.Fatal(v)
 	}
+	checkFavorites("favorite_actor=true", 3, 3, true)
 	call("POST", "/api/actors/merges/1/undo", "{}")
+	checkFavorites("favorite_actor=true", 2, 2, true)
 	if v := call("GET", "/api/actors/matches?tab=excluded", ""); !strings.Contains(v, `"total":1`) {
 		t.Fatal(v)
 	}

@@ -35,10 +35,9 @@ export type Catalog = {
   categories: Category[];
   sources: Source[];
 };
-export type ActorSummary = { id: number; name: string };
+export type ActorSummary = { id: number; name: string; favorite: boolean };
 export type Actor = ActorSummary & {
   aliases: string[];
-  favorite: boolean;
   name_locked: boolean;
   unread: number;
   last_unread_id: number;
@@ -138,6 +137,7 @@ export type History = {
 export const isActive = (run?: Run) =>
   run?.status === "running" || run?.status === "waiting_age";
 export type Filter = {
+  favorite_actor: boolean;
   actor_id: number;
   unread: boolean;
   q: string;

@@ -92,7 +92,7 @@ export function ActorEditor({
                 undefined,
                 actor ? "PUT" : "POST",
               );
-              saved({ id, name });
+              saved({ id, name, favorite: actor?.favorite ?? false });
               close();
             } catch (e) {
               warn(message(e));
@@ -199,7 +199,7 @@ export function ActorPicker({
     }),
   );
   const add = (a: ActorSummary) =>
-    set((prev) => [...prev, { id: a.id, name: a.name }]);
+    set((prev) => [...prev, { id: a.id, name: a.name, favorite: a.favorite }]);
   return (
     <Dialog
       open

@@ -65,19 +65,31 @@ func (h handler) items(api *mux.Router) {
 	api.HandleFunc("/items", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		size, offset := pagination(r)
-		f := store.Filter{Unread: q.Get("unread") == "1" || q.Get("unread") == "true", ActorID: number(q.Get("actor_id")), Q: q.Get("q"), From: q.Get("from"), Until: q.Get("until"), Run: number(q.Get("run")), TaskID: number(q.Get("task_id")), CategoryID: number(q.Get("category_id")), Source: q.Get("source")}
+		f := store.Filter{
+			FavoriteActor: q.Get("favorite_actor") == "1" || q.Get("favorite_actor") == "true",
+			Unread:        q.Get("unread") == "1" || q.Get("unread") == "true",
+			ActorID:       number(q.Get("actor_id")),
+			Q:             q.Get("q"),
+			From:          q.Get("from"),
+			Until:         q.Get("until"),
+			Run:           number(q.Get("run")),
+			TaskID:        number(q.Get("task_id")),
+			CategoryID:    number(q.Get("category_id")),
+			Source:        q.Get("source"),
+		}
 		h.normalize(&f)
 		if _, _, err := f.Where(); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		items := []model.Item{}
-		total, err := db.Items(r.Context(), f, size, offset, func(it model.Item) error { items = append(items, it); return nil })
+		counts, err := db.ItemsWithCounts(r.Context(), f, size, offset, func(it model.Item) error { items = append(items, it); return nil })
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		respond.Ok(w, map[string]any{"items": items, "total": total})
+		respond.Ok(w, map[string]any{"items": items, "total": counts.Total,
+			"favorite_total": counts.FavoriteTotal, "has_favorites": counts.HasFavorites})
 	}).Methods("GET")
 	api.HandleFunc("/items/{id:[1-9][0-9]*}", func(w http.ResponseWriter, r *http.Request) {
 		var result model.Item
