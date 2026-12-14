@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   RiArrowDownLine,
+  RiBookmarkLine,
+  RiBookmarkFill,
   RiArrowDownSLine,
   RiArrowLeftSLine,
   RiArrowRightSLine,
@@ -38,6 +40,7 @@ import {
   type Catalog,
   type ActorSummary,
 } from "@/lib/api";
+import { FilmViews, useBookmarks } from "./Bookmarks";
 import { Favorite } from "./ActorActions";
 import { ActorDetail } from "./ActorDetail";
 import { ActorPicker } from "./ActorEditor";
@@ -48,6 +51,9 @@ function origins(it: Item) {
   return it.origin + (others.size ? " +" + others.size : "");
 }
 type Result = {
+  all_total: number;
+  bookmarked_total: number;
+  has_bookmarks: boolean;
   items: Item[];
   total: number;
   favorite_total: number;
@@ -121,7 +127,7 @@ function CastPreview({
   );
 }
 
-const empty: Filter = {
+const empty: Omit<Filter, "bookmarked"> = {
   favorite_actor: false,
   q: "",
   from: "",
@@ -136,6 +142,7 @@ const empty: Filter = {
 function initial(route: string) {
   const p = new URLSearchParams(route.split("?")[1]);
   return {
+    bookmarked: ["true", "1"].includes(p.get("bookmarked") || ""),
     favorite_actor: ["true", "1"].includes(p.get("favorite_actor") || ""),
     unread:
       !!Number(p.get("actor_id")) &&
@@ -192,6 +199,11 @@ export function Library({
     [picking, pick] = useState(false),
     [editing, edit] = useState(false),
     [actorName, showActor] = useState("");
+  const bookmarks = useBookmarks(({ id, bookmarked_at }) => {
+    const update = (it: Item) => (it.id === id ? { ...it, bookmarked_at } : it);
+    details((prev) => prev && update(prev));
+    setResult((prev) => prev && { ...prev, items: prev.items.map(update) });
+  });
   const currentActor = filter.actor_id;
   useEffect(() => {
     showActor("");
@@ -259,7 +271,8 @@ export function Library({
       api<Result>("/items?" + params, undefined, a.signal)
         .then((r) => {
           if (a.signal.aborted) return;
-          if (page > 1 && !r.items.length) change({ page: 1 });
+          const lastPage = Math.max(1, Math.ceil(r.total / size));
+          if (page > lastPage) change({ page: lastPage });
           else {
             setResult(r);
             select((prev) =>
@@ -275,7 +288,7 @@ export function Library({
       a.abort();
       clearTimeout(timer);
     };
-  }, [query, version, tick]);
+  }, [query, version, tick, bookmarks.revision]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -323,6 +336,7 @@ export function Library({
       {notice}
     </div>
   );
+  const noBookmarks = filter.bookmarked && result?.has_bookmarks === false;
   const filtered = !!(
     filter.q ||
     filter.from ||
@@ -340,6 +354,12 @@ export function Library({
   }
   return (
     <>
+      <FilmViews
+        saved={filter.bookmarked}
+        allCount={result?.all_total}
+        savedCount={result?.bookmarked_total}
+        change={(bookmarked) => change({ bookmarked })}
+      />
       {filter.unread && (
         <div className="mb-4 text-sm flex gap-3 items-center">
           仅显示收藏后未读的资料
@@ -544,26 +564,44 @@ export function Library({
           </p>
         ) : !total ? (
           <div className="grid justify-items-center text-center gap-4 px-3 py-20">
-            <RiSearchLine size={28} className="text-muted-foreground" />
-            {filter.favorite_actor && !result.has_favorites ? (
+            {noBookmarks ? (
               <>
-                <h3>还没有收藏演员</h3>
+                <RiBookmarkLine size={28} className="text-muted-foreground" />
+                <h3>还没有收藏影片</h3>
                 <p className="hint">
-                  在演员管理中点亮星标，相关影片就会出现在这里。
+                  点击影片旁的书签，喜欢的影片就会出现在这里。
                 </p>
-                <a href="#actors" className="text-link hover:underline">
-                  管理收藏演员
-                </a>
+                <Button
+                  variant="outline"
+                  onClick={() => change({ ...empty, bookmarked: false })}
+                >
+                  浏览全部影片
+                </Button>
               </>
             ) : (
-              <h3>{filtered ? "没有匹配的资料" : "资料库为空"}</h3>
+              <>
+                <RiSearchLine size={28} className="text-muted-foreground" />
+                {filter.favorite_actor && !result.has_favorites ? (
+                  <>
+                    <h3>还没有收藏演员</h3>
+                    <p className="hint">
+                      在演员管理中点亮星标，相关影片就会出现在这里。
+                    </p>
+                    <a href="#actors" className="text-link hover:underline">
+                      管理收藏演员
+                    </a>
+                  </>
+                ) : (
+                  <h3>{filtered ? "没有匹配的资料" : "资料库为空"}</h3>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={() => (filtered ? change(empty) : start())}
+                >
+                  {filtered ? "清空筛选" : "临时采集"}
+                </Button>
+              </>
             )}
-            <Button
-              variant="outline"
-              onClick={() => (filtered ? change(empty) : start())}
-            >
-              {filtered ? "清空筛选" : "临时采集"}
-            </Button>
           </div>
         ) : (
           <>
@@ -582,7 +620,8 @@ export function Library({
                       }
                     />
                   </TableHead>
-                  <TableHead className="hidden md:table-cell w-[15%]">
+                  <TableHead className="w-10" aria-label="影片收藏" />
+                  <TableHead className="hidden md:table-cell w-[13%]">
                     编号
                   </TableHead>
                   <TableHead>标题</TableHead>
@@ -596,7 +635,8 @@ export function Library({
                     磁力
                   </TableHead>
                   <TableHead className="hidden min-[1100px]:table-cell w-48">
-                    采集时间 <RiArrowDownLine size={15} className="inline" />
+                    {filter.bookmarked ? "收藏时间" : "采集时间"}{" "}
+                    <RiArrowDownLine size={15} className="inline" />
                   </TableHead>
                   <TableHead className="w-20 sm:w-26">操作</TableHead>
                 </TableRow>
@@ -619,6 +659,9 @@ export function Library({
                           )
                         }
                       />
+                    </TableCell>
+                    <TableCell className="px-0!">
+                      {bookmarks.button(it)}
                     </TableCell>
                     <TableCell className="hidden md:table-cell">
                       <button
@@ -673,7 +716,11 @@ export function Library({
                       </div>
                     </TableCell>
                     <TableCell className="hidden min-[1100px]:table-cell text-[13px] font-mono">
-                      {timestamp(it.created)}
+                      {timestamp(
+                        filter.bookmarked && it.bookmarked_at
+                          ? it.bookmarked_at
+                          : it.created,
+                      )}
                     </TableCell>
                     <TableCell>
                       <Button
@@ -693,6 +740,10 @@ export function Library({
             </Table>
             <div className="border-t flex items-center flex-wrap gap-2 px-3 py-2 text-muted-foreground">
               <span>共 {total} 条</span>
+              <span className="hidden xl:inline-flex items-center gap-1 text-xs ml-3">
+                <RiBookmarkFill size={15} aria-hidden className="text-link" />
+                收藏影片
+              </span>
               {result.favorite_total > 0 && (
                 <span className="hidden lg:inline-flex items-center gap-1 text-xs ml-3">
                   <RiStarFill
@@ -700,7 +751,7 @@ export function Library({
                     size={15}
                     aria-hidden
                   />
-                  星标代表已收藏的演员，点击姓名查看档案。
+                  收藏演员
                 </span>
               )}
               <select
@@ -751,7 +802,12 @@ export function Library({
             <>
               <SheetTitle>资料详情</SheetTitle>
               <div className="flex-1 overflow-auto p-6 space-y-4 break-words">
-                <span className="font-mono text-link">{item.number}</span>
+                <div className="flex gap-3 justify-between items-center">
+                  <span className="font-mono text-link break-all">
+                    {item.number}
+                  </span>
+                  {bookmarks.button(item, true)}
+                </div>
                 <h2>{item.title}</h2>
                 <p>
                   分类　　　{item.category_name}{" "}
@@ -776,6 +832,20 @@ export function Library({
                   首次采集　{item.task_name || "历史导入"}{" "}
                   {item.run_id > 0 && " · #" + item.run_id}
                 </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 hint">
+                  <span>
+                    采集时间　
+                    <time className="font-mono">{timestamp(item.created)}</time>
+                  </span>
+                  {item.bookmarked_at && (
+                    <span>
+                      收藏时间　
+                      <time className="font-mono">
+                        {timestamp(item.bookmarked_at)}
+                      </time>
+                    </span>
+                  )}
+                </div>
                 <section aria-label="出演演员" className="border-y py-3">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
                     <strong>演员 · {item.actors.length} 人</strong>
@@ -877,10 +947,6 @@ export function Library({
                     </div>
                   ))}
                 </section>
-                <p>
-                  采集时间　
-                  <time className="font-mono">{timestamp(item.created)}</time>
-                </p>
                 {magnetSource &&
                   item.sources?.some((s) => s.origin === magnetSource.name) && (
                     <div className="flex flex-wrap gap-2 justify-between items-center">
@@ -948,13 +1014,16 @@ export function Library({
                 <Button onClick={() => copy([item.links[0]])}>复制优选</Button>
               </div>
               {toast}
+              {!actorId && bookmarks.toast}
             </>
           )}
         </SheetContent>
       </Sheet>
       {!item && toast}
+      {!item && !actorId && bookmarks.toast}
       {actorId && (
         <ActorDetail
+          bookmarks={bookmarks}
           id={actorId}
           catalog={catalog}
           configured={configured}

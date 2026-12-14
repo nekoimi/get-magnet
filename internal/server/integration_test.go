@@ -395,6 +395,43 @@ func TestIntegration(t *testing.T) {
 	if err != nil || castRuns[0].Kind != "actor_backfill" || castRuns[0].Updated != 1 || castRuns[0].Added != 0 {
 		t.Fatal(castRuns[0], err)
 	}
+	const bookmarkURL = "/api/items/1/bookmark"
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{bookmarkURL, `{}`, 400},
+		{bookmarkURL, `{"bookmarked":false,"restore_at":"2025-03-02T01:02:03Z"}`, 400},
+		{"/api/items/99999/bookmark", `{"bookmarked":true}`, 404},
+	} {
+		req := httptest.NewRequest("PATCH", tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", token.Token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Fatal(tc, w.Code, w.Body.String())
+		}
+	}
+	bookmark := func(id int64, body string) *time.Time {
+		t.Helper()
+		var v struct {
+			Data struct {
+				At *time.Time `json:"bookmarked_at"`
+			}
+		}
+		raw := call("PATCH", fmt.Sprintf("/api/items/%d/bookmark", id), body)
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			t.Fatal(raw, err)
+		}
+		return v.Data.At
+	}
+	const saveFilm = `{"bookmarked":true}`
+	const removeFilm = `{"bookmarked":false}`
+	at := bookmark(1, saveFilm)
+	if again := bookmark(1, saveFilm); at == nil || again == nil || !again.Equal(*at) {
+		t.Fatal(at, again)
+	}
 	// The second source supplements ABC-01 and adds ABC-02.
 	runner.Browser = fakeBrowser{}
 	other := model.Task{Source: "fixture", Name: "第二站点", CategoryID: 2, URL: "https://sample.test/list", Pages: 2}
@@ -453,6 +490,66 @@ func TestIntegration(t *testing.T) {
 	checkFavorites("favorite_actor=true", 0, 0, false)
 	call("PATCH", "/api/actors/1/favorite", `{"favorite":true}`)
 	checkFavorites("q=ABC&size=1", 2, 1, true)
+	type filmPage struct {
+		Total int
+		All   int  `json:"all_total"`
+		Saved int  `json:"bookmarked_total"`
+		Liked int  `json:"favorite_total"`
+		Has   bool `json:"has_bookmarks"`
+		Items []model.Item
+	}
+	films := func(query string) filmPage {
+		t.Helper()
+		var v struct{ Data filmPage }
+		raw := call("GET", "/api/items?"+query, "")
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			t.Fatal(err, raw)
+		}
+		return v.Data
+	}
+	saved := films("bookmarked=true&source=fixture&size=1")
+	if saved.Total != 1 || saved.All != 2 || saved.Saved != 1 || saved.Liked != 1 || !saved.Has || len(saved.Items) != 1 || saved.Items[0].BookmarkedAt == nil || !saved.Items[0].BookmarkedAt.Equal(*at) {
+		t.Fatal(saved)
+	}
+	for _, path := range []string{"/api/items/1", "/api/actors/1"} {
+		if raw := call("GET", path, ""); !strings.Contains(raw, at.Format(time.RFC3339Nano)) {
+			t.Fatal(path, raw)
+		}
+	}
+	if csv := call("POST", "/api/items/export", `{"bookmarked":true,"format":"csv"}`); !strings.Contains(csv, "ABC-01") || strings.Contains(csv, "ABC-02") {
+		t.Fatal(csv)
+	}
+	if txt := call("POST", "/api/items/export", `{"bookmarked":true,"format":"txt"}`); strings.Count(txt, "magnet:") != 1 {
+		t.Fatal(txt)
+	}
+	otherFilms := films("q=ABC-02")
+	if len(otherFilms.Items) != 1 || otherFilms.Saved != 0 || !otherFilms.Has {
+		t.Fatal(otherFilms)
+	}
+	otherFilmID := otherFilms.Items[0].ID
+	if bookmark(1, removeFilm) != nil || films("bookmarked=1").Has {
+		t.Fatal("remove failed")
+	}
+	if bookmark(otherFilmID, saveFilm) == nil {
+		t.Fatal("otherFilmID film")
+	}
+	if restored := bookmark(1, fmt.Sprintf(`{"bookmarked":true,"restore_at":%q}`, at.Format(time.RFC3339Nano))); restored == nil || !restored.Equal(*at) {
+		t.Fatal(restored)
+	}
+	firstPage := films("bookmarked=true&size=1")
+	if firstPage.Total != 2 || len(firstPage.Items) != 1 || firstPage.Items[0].ID != otherFilmID {
+		t.Fatal(firstPage)
+	}
+	if v := films("bookmarked=1&favorite_actor=1&category_id=2"); v.Total != 1 || v.Saved != 1 || v.All != 1 || v.Items[0].ID != 1 {
+		t.Fatal(v)
+	}
+	if csv := call("POST", "/api/items/export", `{"bookmarked":true,"format":"csv"}`); strings.Index(csv, "ABC-02") >= strings.Index(csv, "ABC-01") || !strings.Contains(csv, "ABC-02") {
+		t.Fatal(csv)
+	}
+	bookmark(otherFilmID, removeFilm)
+	if v := films("bookmarked=1&size=1&page=2"); v.Total != 1 || len(v.Items) != 0 {
+		t.Fatal(v)
+	}
 	checkFavorites("favorite_actor=1&category_id=2&source=fixture", 1, 1, true)
 	checkFavorites("favorite_actor=true&actor_id=1&unread=1", 0, 0, true)
 	if raw := call("GET", "/api/items/1", ""); !strings.Contains(raw, `"favorite":true`) {

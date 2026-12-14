@@ -49,6 +49,7 @@ type LinkInfo struct {
 	Size       string `json:"size"`
 }
 type Item struct {
+	BookmarkedAt    *time.Time          `json:"bookmarked_at"`
 	RefreshSourceID int64               `json:"-"`
 	MagnetsChecked  bool                `json:"-"`
 	Censored        bool                `json:"-"`

@@ -66,6 +66,7 @@ func (h handler) items(api *mux.Router) {
 		q := r.URL.Query()
 		size, offset := pagination(r)
 		f := store.Filter{
+			Bookmarked:    q.Get("bookmarked") == "1" || q.Get("bookmarked") == "true",
 			FavoriteActor: q.Get("favorite_actor") == "1" || q.Get("favorite_actor") == "true",
 			Unread:        q.Get("unread") == "1" || q.Get("unread") == "true",
 			ActorID:       number(q.Get("actor_id")),
@@ -88,9 +89,27 @@ func (h handler) items(api *mux.Router) {
 			fail(w, err)
 			return
 		}
-		respond.Ok(w, map[string]any{"items": items, "total": counts.Total,
-			"favorite_total": counts.FavoriteTotal, "has_favorites": counts.HasFavorites})
+		respond.Ok(w, map[string]any{
+			"items": items, "total": counts.Total, "all_total": counts.AllTotal,
+			"bookmarked_total": counts.BookmarkedTotal, "has_bookmarks": counts.HasBookmarks,
+			"favorite_total": counts.FavoriteTotal, "has_favorites": counts.HasFavorites,
+		})
 	}).Methods("GET")
+	api.HandleFunc("/items/{id:[1-9][0-9]*}/bookmark", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Bookmarked *bool      `json:"bookmarked"`
+			RestoreAt  *time.Time `json:"restore_at"`
+		}
+		if !parse(w, r, &req) {
+			return
+		}
+		if req.Bookmarked == nil || (req.RestoreAt != nil && (!*req.Bookmarked || req.RestoreAt.IsZero() || req.RestoreAt.After(time.Now()))) {
+			http.Error(w, "影片收藏参数无效", http.StatusBadRequest)
+			return
+		}
+		at, err := db.SetBookmark(r.Context(), id(r), *req.Bookmarked, req.RestoreAt)
+		result(w, map[string]any{"bookmarked_at": at}, err)
+	}).Methods("PATCH")
 	api.HandleFunc("/items/{id:[1-9][0-9]*}", func(w http.ResponseWriter, r *http.Request) {
 		var result model.Item
 		_, err := db.Items(r.Context(), store.Filter{IDs: []int64{id(r)}}, 0, 0, func(it model.Item) error { result = it; return nil })

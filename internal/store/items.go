@@ -124,6 +124,15 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 	return saved, nil
 }
 
+// SetBookmark keeps the original time on retries and when undoing a removal.
+func (s Store) SetBookmark(ctx context.Context, id int64, on bool, restore *time.Time) (*time.Time, error) {
+	var at *time.Time
+	err := s.QueryRowContext(ctx, `UPDATE items SET bookmarked_at =
+ CASE WHEN $2 THEN coalesce(bookmarked_at, $3::timestamptz, now()) END
+ WHERE id=$1 RETURNING bookmarked_at`, id, on, restore).Scan(&at)
+	return at, err
+}
+
 // Match the visible actor after a merge. IN counts each film once even
 // when several favorites are credited, independently of unread state.
 const hasFavoriteActor = `items.id IN (
@@ -131,6 +140,7 @@ const hasFavoriteActor = `items.id IN (
 )`
 
 type Filter struct {
+	Bookmarked    bool    `json:"bookmarked"`
 	FavoriteActor bool    `json:"favorite_actor"`
 	Unread        bool    `json:"unread"`
 	ActorID       int64   `json:"actor_id"`
@@ -145,6 +155,21 @@ type Filter struct {
 }
 
 func (f Filter) Where() (string, []any, error) {
+	where, args, err := f.baseWhere()
+	if err != nil {
+		return "", nil, err
+	}
+	return f.viewWhere(where), args, nil
+}
+
+func (f Filter) viewWhere(base string) string {
+	if f.Bookmarked {
+		return base + " AND bookmarked_at IS NOT NULL"
+	}
+	return base
+}
+
+func (f Filter) baseWhere() (string, []any, error) {
 	w := " WHERE true"
 	var args []any
 	add := func(clause string, arg any) { args = append(args, arg); w += " AND " + fmt.Sprintf(clause, len(args)) }
@@ -209,14 +234,17 @@ func (s Store) Items(ctx context.Context, f Filter, limit, offset int, visit fun
 }
 
 type ItemCounts struct {
-	Total         int
-	FavoriteTotal int
-	HasFavorites  bool
+	AllTotal        int
+	BookmarkedTotal int
+	HasBookmarks    bool
+	Total           int
+	FavoriteTotal   int
+	HasFavorites    bool
 }
 
 func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int, visit func(model.Item) error) (ItemCounts, error) {
 	var counts ItemCounts
-	w, args, err := f.Where()
+	base, args, err := f.baseWhere()
 	if err != nil {
 		return counts, err
 	}
@@ -230,19 +258,35 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
  'task',coalesce(r.task_name,''),'run_id',coalesce(s.run_id,0),
  'cast',coalesce((SELECT array_agg(c.name ORDER BY c.position) FROM item_source_actors c WHERE c.source_id=s.id),string_to_array(s.original_cast,', '))) ORDER BY s.collected_at,s.id)
  FROM item_sources s LEFT JOIN collection_runs r ON r.id=s.run_id WHERE s.item_id=items.id),
- created_at,category_locked,(SELECT max(last_checked_at) FROM item_sources WHERE item_id=items.id),category_id,
+ created_at,bookmarked_at,category_locked,(SELECT max(last_checked_at) FROM item_sources WHERE item_id=items.id),category_id,
  (SELECT name FROM categories WHERE id=items.category_id),coalesce(task_id,0),
- coalesce((SELECT task_name FROM collection_runs WHERE id=items.run_id),''),coalesce(run_id,0) FROM items` + w + " ORDER BY created_at DESC,id DESC"
+ coalesce((SELECT task_name FROM collection_runs WHERE id=items.run_id),''),coalesce(run_id,0) FROM items` + f.viewWhere(base)
+	if f.Bookmarked {
+		query += " ORDER BY bookmarked_at DESC,id DESC"
+	} else {
+		query += " ORDER BY created_at DESC,id DESC"
+	}
 	if limit > 0 {
-		// The toggle shows the number of matching films across all pages,
-		// respecting the other filters. Don't repeat the predicate when active.
+		// Both tabs include every other filter. The actor toggle counts films in the active tab.
 		favoriteCount := "count(*)"
+		if f.Bookmarked {
+			favoriteCount = "count(bookmarked_at)"
+		}
 		if !f.FavoriteActor {
 			favoriteCount += " FILTER (WHERE " + hasFavoriteActor + ")"
 		}
-		countQuery := "SELECT count(*)," + favoriteCount + ",EXISTS (SELECT 1 FROM actors WHERE favorite AND merged_into IS NULL) FROM items" + w
-		if err = s.QueryRowContext(ctx, countQuery, args...).Scan(&counts.Total, &counts.FavoriteTotal, &counts.HasFavorites); err != nil {
+		countQuery := `SELECT count(*),count(bookmarked_at),` + favoriteCount + `,
+ EXISTS (SELECT 1 FROM actors WHERE favorite AND merged_into IS NULL),
+ EXISTS (SELECT 1 FROM items WHERE bookmarked_at IS NOT NULL)
+ FROM items` + base
+		if err = s.QueryRowContext(ctx, countQuery, args...).Scan(
+			&counts.AllTotal, &counts.BookmarkedTotal, &counts.FavoriteTotal, &counts.HasFavorites, &counts.HasBookmarks,
+		); err != nil {
 			return counts, err
+		}
+		counts.Total = counts.AllTotal
+		if f.Bookmarked {
+			counts.Total = counts.BookmarkedTotal
 		}
 		query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
 	}
@@ -254,7 +298,7 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	for rows.Next() {
 		var it model.Item
 		var cast, links, sources []byte
-		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.Created, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
+		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
 			return counts, err
 		}
 		if err = json.Unmarshal(cast, &it.Actors); err != nil {

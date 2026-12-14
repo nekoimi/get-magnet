@@ -15,11 +15,13 @@ import {
   type Catalog,
   type Task,
 } from "@/lib/api";
+import type { useBookmarks } from "./Bookmarks";
 import { Favorite, Avatar, MergeActor } from "./ActorActions";
 import { TaskEditor } from "./TaskEditor";
 import { ActorEditor } from "./ActorEditor";
 
 export function ActorDetail({
+  bookmarks,
   id,
   close,
   back,
@@ -29,6 +31,7 @@ export function ActorDetail({
   version: revision,
   changed,
 }: {
+  bookmarks: ReturnType<typeof useBookmarks>;
   id: number;
   close: () => void;
   back?: () => void;
@@ -59,7 +62,7 @@ export function ActorDetail({
         if (!ac.signal.aborted) warn(message(e));
       });
     return () => ac.abort();
-  }, [id, version, revision]);
+  }, [id, version, revision, bookmarks.revision]);
   function refresh() {
     reload((i) => i + 1);
     changed();
@@ -306,25 +309,28 @@ export function ActorDetail({
               <section className="py-5 grid gap-3">
                 <strong>最近新增</strong>
                 {actor.recent.map((it) => (
-                  <a
-                    key={it.id}
-                    href={target + "&q=" + encodeURIComponent(it.number)}
-                    onClick={close}
-                    className="flex gap-3 items-center hover:text-link min-w-0"
-                  >
-                    <div className="truncate flex-1">
-                      <span className="font-mono text-link">{it.number}</span>
-                      <div className="hint truncate">{it.title}</div>
-                    </div>
-                    <time className="hint">
-                      {timestamp(it.created).slice(0, 10)}
-                    </time>
-                  </a>
+                  <div key={it.id} className="flex items-center gap-2 min-w-0">
+                    {bookmarks.button(it)}
+                    <a
+                      href={target + "&q=" + encodeURIComponent(it.number)}
+                      onClick={close}
+                      className="flex flex-1 gap-3 items-center hover:text-link min-w-0"
+                    >
+                      <div className="truncate flex-1">
+                        <span className="font-mono text-link">{it.number}</span>
+                        <div className="hint truncate">{it.title}</div>
+                      </div>
+                      <time className="hint">
+                        {timestamp(it.created).slice(0, 10)}
+                      </time>
+                    </a>
+                  </div>
                 ))}
               </section>
             )}
           </div>
         )}
+        {bookmarks.toast}
         {merging && actor && (
           <MergeActor
             actor={actor}

@@ -29,6 +29,7 @@ import {
 import { ActorEditor, useActors } from "./ActorEditor";
 import { Avatar, Favorite, FavoriteTasks } from "./ActorActions";
 import { ActorReview } from "./ActorReview";
+import { useBookmarks } from "./Bookmarks";
 import { ActorDetail } from "./ActorDetail";
 
 function Backfill({
@@ -149,6 +150,7 @@ export function Actors({
   configured: boolean;
 }) {
   const { sources } = catalog;
+  const bookmarks = useBookmarks();
   const [scope, select] = useState(""),
     [cards, view] = useState(localStorage.actorView === "cards");
   const [query, search] = useState(""),
@@ -479,8 +481,10 @@ export function Actors({
           </div>
         </>
       )}
+      {!current && bookmarks.toast}
       {current && (
         <ActorDetail
+          bookmarks={bookmarks}
           id={current}
           catalog={catalog}
           configured={configured}

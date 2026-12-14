@@ -6,6 +6,8 @@ import {
   cleanup,
   waitFor,
   within,
+  act,
+  fireEvent,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App";
@@ -37,7 +39,12 @@ const item = {
   ],
   created: "2026-12-12T20:00:00Z",
 };
-function setup(runs: object[] = [], javdb = false, cast = item.actors) {
+function setup(
+  runs: object[] = [],
+  javdb = false,
+  cast = item.actors,
+  bookmarked_at: string | null = null,
+) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
@@ -70,19 +77,30 @@ function setup(runs: object[] = [], javdb = false, cast = item.actors) {
       );
       return Response.json({ data: true });
     }
-    if (path === "/api/items/5")
-      return Response.json({ data: { ...item, actors: cast } });
+    const film = { ...item, actors: cast, bookmarked_at };
+    if (path === "/api/items/5/bookmark" && init.method === "PATCH") {
+      const req = JSON.parse(String(init.body));
+      bookmarked_at = req.bookmarked
+        ? (bookmarked_at ?? req.restore_at ?? "2026-12-14T07:30:00Z")
+        : null;
+      return Response.json({ data: { bookmarked_at } });
+    }
+    if (path === "/api/items/5") return Response.json({ data: film });
     if (path.startsWith("/api/items?")) {
       const liked = cast.some((a) => a.favorite);
+      const match = !path.includes("favorite_actor=true") || liked;
       const items =
-        path.includes("favorite_actor=true") && !liked
-          ? []
-          : [{ ...item, actors: cast }];
+        match && (!path.includes("bookmarked=true") || bookmarked_at)
+          ? [film]
+          : [];
       return Response.json({
         data: {
           items,
           total: items.length,
-          favorite_total: liked ? 1 : 0,
+          all_total: match ? 1 : 0,
+          bookmarked_total: match && bookmarked_at ? 1 : 0,
+          has_bookmarks: !!bookmarked_at,
+          favorite_total: liked ? items.length : 0,
           has_favorites: liked,
         },
       });
@@ -137,7 +155,7 @@ function setup(runs: object[] = [], javdb = false, cast = item.actors) {
             ? {
                 ...actor,
                 categories: [{ id: 1, name: "示例分类", item_count: 1 }],
-                recent: [item],
+                recent: [film],
               }
             : 1,
       });
@@ -283,6 +301,158 @@ test("行内复制优选链接，剪贴板不可用时支持手动复制", async
   await user.click(copy);
   expect(await screen.findByText("手动复制")).toBeTruthy();
   expect(screen.getByDisplayValue("test-link")).toBeTruthy();
+});
+test("影片书签切换视图保留筛选、清空勾选并按收藏条件导出", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#library?category_id=1&favorite_actor=true");
+  const { user, fetcher } = setup([], false, [
+    { id: 1, name: "林夏", favorite: true },
+  ]);
+  await user.click(await screen.findByLabelText("全选本页"));
+  await user.click(screen.getByLabelText("收藏影片 ABC-01"));
+  expect(await screen.findByLabelText("取消收藏影片 ABC-01")).toBeTruthy();
+  await user.click(
+    await screen.findByRole("button", {
+      name: /^收藏影片.*1$/,
+      pressed: false,
+    }),
+  );
+  await screen.findByText("收藏时间");
+  expect(screen.getByText("2026-12-14 15:30")).toBeTruthy();
+  expect(location.hash).toContain("bookmarked=true");
+  expect(location.hash).toContain("favorite_actor=true");
+  expect(screen.queryByText("导出所选")).toBeNull();
+  URL.createObjectURL = vi.fn(() => "blob:test");
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await user.click(screen.getByText("导出"));
+  await user.click(await screen.findByText("确认导出"));
+  const req = fetcher.mock.calls.find(([path]) => path === "/api/items/export");
+  expect(JSON.parse(String(req?.[1].body))).toMatchObject({
+    bookmarked: true,
+    favorite_actor: true,
+    category_id: 1,
+    ids: [],
+  });
+  await user.click(screen.getByRole("button", { name: /全部影片/ }));
+  await screen.findByText("采集时间");
+  expect(location.hash).not.toContain("bookmarked");
+  expect(location.hash).toContain("category_id=1");
+});
+test("收藏影片详情移除最后一部仍能撤销，原时间和列表同步恢复", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#library?bookmarked=1");
+  const { user, fetcher } = setup([], false, item.actors, item.created);
+  await user.click(await screen.findByText("沿海公路"));
+  const panel = within(await screen.findByRole("dialog"));
+  await user.click(panel.getByLabelText("取消收藏影片 ABC-01"));
+  await screen.findByText("还没有收藏影片");
+  expect(panel.getByLabelText("收藏影片 ABC-01")).toBeTruthy();
+  await user.click(panel.getByText("撤销"));
+  expect(await panel.findByLabelText("取消收藏影片 ABC-01")).toBeTruthy();
+  const changes = fetcher.mock.calls.filter(
+    ([path]) => path === "/api/items/5/bookmark",
+  );
+  expect(changes.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+    { bookmarked: false },
+    { bookmarked: true, restore_at: item.created },
+  ]);
+  await user.keyboard("{Escape}");
+  await screen.findByText("沿海公路");
+  expect(screen.queryByText("撤销")).toBeNull();
+});
+test("取消收藏的撤销入口保留五秒，过期后不会自动恢复", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { fetcher } = setup([], false, item.actors, item.created);
+  const button = await screen.findByLabelText("取消收藏影片 ABC-01");
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(4999));
+    expect(screen.getByText("撤销")).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.queryByText("撤销")).toBeNull();
+    expect(screen.getByLabelText("收藏影片 ABC-01")).toBeTruthy();
+    expect(
+      fetcher.mock.calls.filter(([path]) => path === "/api/items/5/bookmark"),
+    ).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+test("收藏视图移除末页最后一部后返回上一页", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#library?bookmarked=true&page=3");
+  const { user, fetcher } = setup([], false, item.actors, item.created);
+  const original = fetcher.getMockImplementation()!;
+  let total = 21;
+  fetcher.mockImplementation(async (path, init) => {
+    if (path === "/api/items/5/bookmark") total = 20;
+    if (!path.startsWith("/api/items?")) return original(path, init);
+    const page = Number(
+      new URL(path, location.origin).searchParams.get("page"),
+    );
+    const items =
+      page === 3 && total === 20
+        ? []
+        : [
+            {
+              ...item,
+              bookmarked_at: item.created,
+              number: page === 3 ? "LAST-01" : "PREV-01",
+            },
+          ];
+    return Response.json({
+      data: {
+        items,
+        total,
+        all_total: 24,
+        bookmarked_total: total,
+        has_bookmarks: true,
+        favorite_total: 0,
+        has_favorites: false,
+      },
+    });
+  });
+  await user.click(await screen.findByLabelText("取消收藏影片 LAST-01"));
+  await screen.findByText("PREV-01");
+  expect(location.hash).toContain("page=2");
+  expect(location.hash).toContain("bookmarked=true");
+});
+test("从演员最近新增收藏影片，不改变演员收藏状态", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user } = setup();
+  await user.click(await screen.findByText("林夏"));
+  await user.click(await screen.findByLabelText("收藏影片 ABC-01"));
+  await screen.findByLabelText("取消收藏影片 ABC-01");
+  expect(
+    within(screen.getByRole("dialog")).getByLabelText("收藏 林夏"),
+  ).toBeTruthy();
+});
+test("书签保存失败保留原状态，收藏视图区分无收藏和无匹配", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user, fetcher } = setup();
+  const save = await screen.findByLabelText("收藏影片 ABC-01");
+  fetcher.mockResolvedValueOnce(new Response("收藏保存失败", { status: 500 }));
+  await user.click(save);
+  await screen.findByText("收藏保存失败");
+  expect(save.getAttribute("aria-pressed")).toBe("false");
+  await user.click(save);
+  await screen.findByLabelText("取消收藏影片 ABC-01");
+  await user.click(
+    screen.getByRole("button", { name: /^收藏影片/, pressed: false }),
+  );
+  await screen.findByText("沿海公路");
+  await user.click(screen.getByText("含收藏演员"));
+  await screen.findByText("还没有收藏演员");
+  await user.click(screen.getByText("清空筛选"));
+  await user.click(await screen.findByLabelText("取消收藏影片 ABC-01"));
+  await user.click(await screen.findByText("浏览全部影片"));
+  await screen.findByText("沿海公路");
+  expect(location.hash).not.toContain("bookmarked");
 });
 test("收藏演员优先显示，展开后保留出演顺序，详情与列表同步", async () => {
   sessionStorage.setItem("token", "sample");
