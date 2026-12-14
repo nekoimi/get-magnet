@@ -943,9 +943,13 @@ func testMaintenance(t *testing.T, runner *collect.Runner, call func(string, str
 		fmt.Fprint(w, `{"choices":[{"message":{"content":"示例译文"}}]}`)
 	}))
 	defer provider.Close()
-	runner.Translator, err = translation.New(translation.Config{Enabled: true, BaseURL: provider.URL, APIKey: "provider-secret", Model: "mock-model"})
+	runner.Translation, err = translation.Open(t.Context(), runner.DB, "test-only", translation.Config{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	setup, _ := json.Marshal(translation.Update{Config: translation.Config{Revision: 1, Enabled: true, BaseURL: provider.URL, Model: "mock-model", Timeout: 60}, Key: "provider-secret"})
+	if v := call("PUT", "/api/translation", string(setup)); strings.Contains(v, "provider-secret") || !strings.Contains(v, `"has_key":true`) {
+		t.Fatal(v)
 	}
 	if v := call("GET", "/api/translation", ""); strings.Contains(v, "provider-secret") || !strings.Contains(v, "mock-model") {
 		t.Fatal(v)

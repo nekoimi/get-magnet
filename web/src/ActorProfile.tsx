@@ -385,7 +385,7 @@ export function ProfileOverview({
             ) : (
               <>
                 可手动填写或启用
-                <a href="#translation" className="text-link">
+                <a href="#settings" className="text-link">
                   翻译服务
                 </a>
                 。

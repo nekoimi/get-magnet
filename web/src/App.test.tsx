@@ -266,12 +266,27 @@ function setup(
           total: 2,
         },
       });
+    if (path === "/api/translation" && init.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      return Response.json({
+        data: {
+          enabled: body.enabled,
+          base_url: body.base_url,
+          model: body.model,
+          timeout_seconds: body.timeout_seconds,
+          revision: 3,
+          has_key: true,
+        },
+      });
+    }
     if (path === "/api/translation")
       return Response.json({
         data: {
           enabled: true,
           base_url: "https://example.test/v1",
           model: "test-model",
+          has_key: true,
+          revision: 2,
           timeout_seconds: 60,
         },
       });
@@ -1514,12 +1529,26 @@ test("中文简介允许无原文手填并自动上锁", async () => {
 
 test("平台连接测试与演员自动翻译独立配置", async () => {
   sessionStorage.setItem("token", "sample");
-  history.replaceState(null, "", "/#translation");
+  history.replaceState(null, "", "/#settings");
   const { user, fetcher } = setup();
-  await screen.findByText("test-model");
+  await screen.findByDisplayValue("test-model");
+  expect(screen.queryByText("演员中文简介")).toBeNull();
+  expect(screen.queryByText("服务端配置")).toBeNull();
+  expect(screen.queryByRole("link", { name: "翻译服务" })).toBeNull();
+  await user.clear(screen.getByLabelText("模型名称"));
+  await user.type(screen.getByLabelText("模型名称"), "new-model");
   await user.click(screen.getByText("测试连接"));
   await screen.findByText(/你好，世界/);
-  await user.click(screen.getByText("演员中文简介"));
+  const draft = fetcher.mock.calls.find(([p]) => p === "/api/translation/test");
+  expect(JSON.parse(String(draft?.[1].body)).draft.model).toBe("new-model");
+  await user.click(screen.getByText("保存设置"));
+  await screen.findByText("翻译设置已保存，立即生效");
+  const update = fetcher.mock.calls.find(
+    ([path, r]) => path === "/api/translation" && r.method === "PUT",
+  );
+  expect(JSON.parse(String(update?.[1].body))).not.toHaveProperty("api_key");
+  await user.click(screen.getByRole("link", { name: "演员管理" }));
+  await user.click(await screen.findByRole("button", { name: "自动维护" }));
   await user.click(await screen.findByLabelText("启用演员档案维护"));
   await user.click(screen.getByLabelText("自动翻译中文简介"));
   await user.selectOptions(screen.getByLabelText("维护范围"), "favorites");

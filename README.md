@@ -174,11 +174,6 @@ AVBase 的作品编号仅在本地比对，证据限于主页首批作品及本�
 | `CLOAK_MANAGER_URL`、`CLOAK_PROFILE_ID` | 采集用的 Manager 基地址和专用 Profile |
 | `CLOAK_AUTH_TOKEN` | 可选的 Manager API 令牌 |
 | `COLLECT_AUTO_CONFIRM_AGE` | 对应 YAML 的 `collect.auto_confirm_age`，默认 `false`。仅用于已授权的专用 Profile |
-| `TRANSLATION_ENABLED` | 启用平台翻译服务，默认 `false` |
-| `TRANSLATION_BASE_URL` | OpenAI 兼容接口根地址，例如 `https://api.openai.com/v1` |
-| `TRANSLATION_MODEL` | 服务商提供的模型名称 |
-| `TRANSLATION_API_KEY` | 仅服务端使用的密钥，推荐通过环境变量注入 |
-| `TRANSLATION_TIMEOUT_SECONDS` | 请求超时，默认 60 秒，范围 1 至 300 秒 |
 
 [Compose 示例](docker-compose.example.yaml) 通过环境变量配置，使用根目录的 [Dockerfile](Dockerfile) 构建。镜像只运行 Scrapio，数据库与远程浏览器由外部提供。
 
@@ -190,7 +185,12 @@ docker compose -f docker-compose.example.yaml up -d --build
 
 ### 平台翻译服务
 
-在环境变量或 YAML 的 `translation` 节点配置，重启服务后打开「翻译服务」查看模型与连接状态。「测试连接」会向所配置的模型发送固定短句 `Hello, world!`，可能产生调用费用。请选用可信的服务和 HTTPS 地址。接口地址不含密钥、查询参数或 `/chat/completions` 后缀。
+在「系统设置 → 翻译服务」填写 OpenAI 兼容接口根地址（例如 `https://api.openai.com/v1`）、模型名称、API 密钥和超时（默认 60 秒，范围 1 至 300 秒）。系统会追加 `/chat/completions`。请使用可信的 HTTPS 服务，并通过 HTTPS 或本机连接管理后台。
+
+- 「测试连接」使用表单当前值翻译固定短句 `Hello, world!`，可能产生调用费用。测试不会保存或启用服务。
+- 勾选「启用翻译服务」并保存后，新请求立即生效，运行中的请求沿用原配置。密钥留空时保留原值，更换接口地址需重新输入。关闭服务后可勾选「移除已保存的密钥」并保存。
+- 配置存入 PostgreSQL。密钥使用从现有 `JWT_SECRET` 派生的独立密钥加密，后台不会返回明文。更换 `JWT_SECRET` 后需重新填写 API 密钥并启用翻译。
+- 升级后首次启动会执行迁移 016，并一次性导入旧版环境变量或 YAML 中有效的翻译配置。以后以系统设置为准，可移除旧配置，新安装无需设置翻译环境变量。
 
 `internal/translation` 统一调用 OpenAI 兼容的 Chat Completions 接口，支持 DeepSeek 等兼容服务。平台当前统一翻译为简体中文，单次原文不超过 16000 字，串行调用。业务模块通过 `translation.Translator` 传递原文，自行控制是否自动执行、原文指纹、译文持久化和人工锁。演员模块只发送简介正文，不附带照片、个人资料字段或备注。平台启用后不会自动开启任何业务翻译。
 

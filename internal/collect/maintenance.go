@@ -14,10 +14,10 @@ import (
 )
 
 func (r *Runner) TranslationStatus() translation.Config {
-	if r.Translator == nil {
+	if r.Translation == nil {
 		return translation.Config{}
 	}
-	return r.Translator.Status()
+	return r.Translation.Current().Status()
 }
 
 func (s *Scheduler) SaveMaintenance(ctx context.Context, c model.Maintenance) error {
@@ -171,12 +171,13 @@ func (r *Runner) translate(ctx context.Context, id int64, run *model.Run) error 
 	if e != nil {
 		return e
 	}
-	value, e := r.Translator.Translate(ctx, src)
+	client := r.Translation.Current()
+	value, e := client.Translate(ctx, src)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if e == nil && len([]rune(value)) > 4000 {
 		e = errors.New("中文简介超过 4000 字，已保留原内容")
 	}
-	return r.DB.FinishTranslation(ctx, id, src, value, r.TranslationStatus().Model, e)
+	return r.DB.FinishTranslation(ctx, id, src, value, client.Status().Model, e)
 }

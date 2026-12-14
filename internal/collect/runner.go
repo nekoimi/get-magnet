@@ -21,17 +21,17 @@ type Browser interface {
 }
 
 type Runner struct {
-	Translator translation.Translator
-	Profiles   ProfileReader
-	DB         store.Store
-	Sources    source.Registry
-	draining   bool
-	Browser    Browser
-	Parent     context.Context
-	mu         sync.Mutex
-	id         int64
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
+	Translation *translation.Settings
+	Profiles    ProfileReader
+	DB          store.Store
+	Sources     source.Registry
+	draining    bool
+	Browser     Browser
+	Parent      context.Context
+	mu          sync.Mutex
+	id          int64
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
 }
 
 type Request struct {

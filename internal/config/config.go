@@ -10,7 +10,7 @@ import (
 )
 
 type Config struct {
-	Translation                                      translation.Config
+	LegacyTranslation                                translation.Config
 	Port                                             int
 	DSN, Secret, Manager, Profile, Token, LegacyCron string
 	AutoConfirmAge                                   bool
@@ -39,7 +39,7 @@ func Load() (Config, error) {
 		}
 	}
 	c := Config{
-		Translation: translation.Config{
+		LegacyTranslation: translation.Config{
 			Enabled: v.GetBool("translation.enabled"),
 			BaseURL: v.GetString("translation.base_url"),
 			APIKey:  v.GetString("translation.api_key"),

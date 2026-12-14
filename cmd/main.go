@@ -85,11 +85,11 @@ func run() error {
 	if *legacy {
 		return data.Import(ctx, os.Stdout, sources)
 	}
-	translator, err := translation.New(cfg.Translation)
+	translator, err := translation.Open(ctx, data, cfg.Secret, cfg.LegacyTranslation)
 	if err != nil {
 		return err
 	}
-	runner := &collect.Runner{Translator: translator, DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.Client{}}
+	runner := &collect.Runner{Translation: translator, DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.Client{}}
 	scheduler := collect.NewScheduler(runner)
 	if err = runner.Resume(); err != nil {
 		return err

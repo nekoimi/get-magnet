@@ -212,11 +212,11 @@ export function Maintenance({
                   {check("translate", "自动翻译中文简介")}
                   <p className="hint">
                     仅将缺少译文或原文已变化的简介发送至
-                    <a href="#translation" className="text-link">
+                    <a href="#settings" className="text-link">
                       平台翻译服务
                     </a>
                     。手填内容默认锁定。
-                    {!data.translation_enabled && "请先在服务端启用翻译。"}
+                    {!data.translation_enabled && "请先在系统设置中启用翻译。"}
                   </p>
                 </div>
               </fieldset>

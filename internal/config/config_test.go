@@ -28,7 +28,7 @@ func TestConfig(t *testing.T) {
 		t.Fatal("missing age confirmation setting", err)
 	}
 }
-func TestTranslationConfig(t *testing.T) {
+func TestLegacyTranslationConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cfg.yaml")
 	if e := os.WriteFile(path, []byte("translation:\n  model: test-model\n  timeout_seconds: 45\n"), 0600); e != nil {
 		t.Fatal(e)
@@ -42,7 +42,7 @@ func TestTranslationConfig(t *testing.T) {
 	t.Setenv("TRANSLATION_TIMEOUT_SECONDS", "")
 	t.Setenv("TRANSLATION_API_KEY", "sample-key")
 	c, e := Load()
-	if e != nil || !c.Translation.Enabled || c.Translation.BaseURL != "https://example.test/v1" || c.Translation.Model != "test-model" || c.Translation.Timeout != 45 || c.Translation.APIKey != "sample-key" {
+	if e != nil || !c.LegacyTranslation.Enabled || c.LegacyTranslation.BaseURL != "https://example.test/v1" || c.LegacyTranslation.Model != "test-model" || c.LegacyTranslation.Timeout != 45 || c.LegacyTranslation.APIKey != "sample-key" {
 		t.Fatal("translation settings missing", e)
 	}
 }

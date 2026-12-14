@@ -9,14 +9,36 @@ import (
 
 func (h handler) translation(api *mux.Router) {
 	api.HandleFunc("/translation", func(w http.ResponseWriter, r *http.Request) {
-		result(w, h.Runner.TranslationStatus(), nil)
-	}).Methods("GET")
-	api.HandleFunc("/translation/test", func(w http.ResponseWriter, r *http.Request) {
-		if !h.Runner.TranslationStatus().Enabled {
+		settings := h.Runner.Translation
+		if settings == nil {
 			result(w, nil, translation.ErrDisabled)
 			return
 		}
-		text, e := h.Runner.Translator.Translate(r.Context(), "Hello, world!")
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method == http.MethodGet {
+			result(w, settings.Status(), nil)
+			return
+		}
+		var u translation.Update
+		if !parse(w, r, &u) {
+			return
+		}
+		status, e := settings.Save(r.Context(), u)
+		result(w, status, e)
+	}).Methods("GET", "PUT")
+	api.HandleFunc("/translation/test", func(w http.ResponseWriter, r *http.Request) {
+		settings := h.Runner.Translation
+		if settings == nil {
+			result(w, nil, translation.ErrDisabled)
+			return
+		}
+		var input struct {
+			Draft *translation.Update `json:"draft"`
+		}
+		if !parse(w, r, &input) {
+			return
+		}
+		text, e := settings.Test(r.Context(), input.Draft)
 		result(w, text, e)
 	}).Methods("POST")
 }

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
   RiStackFill,
-  RiTranslate2,
+  RiSettings3Line,
   RiStackLine,
   RiGroupLine,
   RiFolder3Line,
@@ -32,7 +32,7 @@ import {
   type History,
   type Catalog,
 } from "@/lib/api";
-const Translation = lazy(() => import("./Translation"));
+const Settings = lazy(() => import("./Settings"));
 const ActorDetail = lazy(() =>
   import("./ActorDetail").then((m) => ({ default: m.ActorDetail })),
 );
@@ -62,7 +62,7 @@ const nav = [
   ["分类管理", "#categories", RiFolder3Line],
   ["采集任务", "#tasks", RiCalendarScheduleLine],
   ["执行记录", "#runs", RiHistoryLine],
-  ["翻译服务", "#translation", RiTranslate2],
+  ["系统设置", "#settings", RiSettings3Line],
 ] as const;
 
 import "./index.css";
@@ -147,8 +147,12 @@ function Console({ logout }: { logout: () => void }) {
   });
   const path = route.split("?")[0];
   const actorId = Number(/^#actors\/([1-9]\d{0,17})$/.exec(path)?.[1]) || 0;
-  const section = actorId ? "#actors" : path;
-  const translation = section === "#translation",
+  const section = actorId
+    ? "#actors"
+    : path === "#translation"
+      ? "#settings"
+      : path;
+  const settings = section === "#settings",
     runs = section === "#runs",
     tasks = section === "#tasks",
     series = section === "#series",
@@ -396,7 +400,7 @@ function Console({ logout }: { logout: () => void }) {
                     {profileActive ? "停止任务" : "停止采集"}
                   </Button>
                 ) : null}
-                {!translation && !categories && !actors && !series && (
+                {!settings && !categories && !actors && !series && (
                   <Button
                     variant={tasks || (runs && active) ? "outline" : "default"}
                     disabled={!catalog.sources.length}
@@ -479,8 +483,8 @@ function Console({ logout }: { logout: () => void }) {
             </div>
           )}
           <Suspense fallback={<p className="hint">正在加载…</p>}>
-            {translation ? (
-              <Translation />
+            {settings ? (
+              <Settings />
             ) : actorId ? (
               <ActorDetail
                 key={actorId}

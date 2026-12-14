@@ -17,11 +17,12 @@ import (
 )
 
 type Config struct {
-	Enabled bool   `json:"enabled"`
-	BaseURL string `json:"base_url"`
-	Model   string `json:"model"`
-	Timeout int    `json:"timeout_seconds"`
-	APIKey  string `json:"-"`
+	Revision int64  `json:"revision"`
+	Enabled  bool   `json:"enabled"`
+	BaseURL  string `json:"base_url"`
+	Model    string `json:"model"`
+	Timeout  int    `json:"timeout_seconds"`
+	APIKey   string `json:"-"`
 }
 
 type Translator interface {
@@ -30,9 +31,10 @@ type Translator interface {
 }
 
 type Service struct {
-	cfg    Config
-	client http.Client
-	slot   chan struct{}
+	keyUnavailable bool
+	cfg            Config
+	client         http.Client
+	slot           chan struct{}
 }
 
 var ErrDisabled = errors.New("平台翻译服务未启用")
@@ -44,14 +46,23 @@ func New(c Config) (*Service, error) {
 	if c.Timeout == 0 {
 		c.Timeout = 60
 	}
-	if c.Enabled {
+	if c.Timeout < 1 || c.Timeout > 300 {
+		return nil, errors.New("翻译超时须为 1 到 300 秒")
+	}
+	if len(c.BaseURL) > 2048 || len(c.Model) > 256 || len(c.APIKey) > 4096 || strings.ContainsAny(c.Model+c.APIKey, "\x00\r\n") {
+		return nil, errors.New("请检查接口地址、模型名称和密钥的长度及格式")
+	}
+	if c.BaseURL != "" {
 		u, e := url.Parse(c.BaseURL)
-		if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") || c.Model == "" || c.APIKey == "" {
-			return nil, errors.New("启用翻译需配置有效的 TRANSLATION_BASE_URL、TRANSLATION_MODEL 和 TRANSLATION_API_KEY")
+		if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") || strings.Contains(c.BaseURL, "#") || strings.HasSuffix(u.Path, "/chat/completions") {
+			return nil, errors.New("请填写 HTTP 或 HTTPS 接口根地址，不含凭据、参数或 /chat/completions 后缀")
 		}
-		if c.Timeout < 1 || c.Timeout > 300 {
-			return nil, errors.New("翻译超时须为 1 到 300 秒")
-		}
+	}
+	if c.BaseURL == "" && c.APIKey != "" {
+		return nil, errors.New("请先填写密钥对应的接口地址")
+	}
+	if c.Enabled && (c.BaseURL == "" || c.Model == "" || c.APIKey == "") {
+		return nil, errors.New("请填写接口地址、模型名称和 API 密钥")
 	}
 	return &Service{
 		cfg:  c,
@@ -66,9 +77,6 @@ func New(c Config) (*Service, error) {
 func (s *Service) Status() Config {
 	c := s.cfg
 	c.APIKey = ""
-	if !c.Enabled {
-		c.BaseURL = ""
-	}
 	return c
 }
 
@@ -124,7 +132,7 @@ func (s *Service) Translate(ctx context.Context, source string) (string, error) 
 	}
 	choice := response.Choices[0]
 	value := strings.TrimSpace(choice.Message.Content)
-	if choice.Finish != "" && choice.Finish != "stop" || choice.Message.Refusal != "" || value == "" || strings.ContainsRune(value, 0) || strings.Contains(value, "<think>") {
+	if choice.Finish != "" && choice.Finish != "stop" || choice.Message.Refusal != "" || value == "" || strings.ContainsRune(value, 0) || strings.Contains(value, "<think>") || strings.Contains(value, s.cfg.APIKey) {
 		return "", errors.New("翻译服务未返回完整译文")
 	}
 	return value, nil
