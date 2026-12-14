@@ -131,3 +131,7 @@ pnpm --dir web build
 指定独立测试数据库 URL 到 `SCRAPIO_TEST_DSN` 会启用 PostgreSQL 集成测试。测试创建临时 schema，结束后移除。构建 web 后可另设 `CHECK_UI=1` 核对嵌入首页。测试使用离线页面样例，不连接第三方站点。
 
 设置 `SCRAPIO_TEST_MANAGER` 和 `SCRAPIO_TEST_PROFILE` 后，运行 `go test -count=1 ./internal/source/javdb -run TestRenderedPrompts` 可以在专用的 Manager 测试 Profile 中验证提示框识别和 WebSocket 心跳。测试仅打开内联样例页面，结束后关闭测试标签页。
+
+## 设计备忘
+
+- [影片简介补全方案](docs/film-synopsis.md)（暂缓实施）记录了片商官网抽样结果、按编号匹配的规则和资料库交互设计。
