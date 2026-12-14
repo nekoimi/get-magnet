@@ -66,7 +66,17 @@ export type ActorDetailData = Actor & {
   categories: { id: number; name: string; item_count: number }[];
   recent: Pick<Item, "id" | "number" | "title" | "created" | "bookmarked_at">[];
 };
+export type SeriesSummary = { id: number; name: string };
+export type Series = SeriesSummary & {
+  studio: string;
+  aliases: string[];
+  item_count: number;
+  bookmarked_count: number;
+  sources: { source: string; name: string; url: string; external_id: string }[];
+};
 export type Item = {
+  series: SeriesSummary[];
+  series_locked: boolean;
   bookmarked_at: string | null;
   category_locked: boolean;
   last_checked_at: string | null;
@@ -138,6 +148,7 @@ export type History = {
 export const isActive = (run?: Run) =>
   run?.status === "running" || run?.status === "waiting_age";
 export type Filter = {
+  series_id: number;
   bookmarked: boolean;
   favorite_actor: boolean;
   actor_id: number;

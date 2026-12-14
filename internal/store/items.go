@@ -93,7 +93,7 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 		if existing != it.ID {
 			return result, ErrConflict
 		}
-		if !it.MagnetsChecked {
+		if !it.MagnetsChecked && it.SeriesRefs == nil {
 			return result, nil
 		}
 	} else if e != nil {
@@ -105,8 +105,17 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 	var saved SaveResult
 	saved.Added = added
 	saved.Updated = !added && newSource
-	if e = saveMagnets(ctx, tx, it, sourceID, &saved); e != nil {
+	seriesChanged, e := saveSeries(ctx, tx, sourceID, it.SourceKey, it.SeriesRefs)
+	if e != nil {
 		return result, e
+	}
+	if seriesChanged && !added {
+		saved.Updated = true
+	}
+	if newSource || it.MagnetsChecked {
+		if e = saveMagnets(ctx, tx, it, sourceID, &saved); e != nil {
+			return result, e
+		}
 	}
 	if newSource {
 		if e = saveCast(ctx, tx, it, nil, added && runID > 0, sourceID, locked); e != nil {
@@ -140,6 +149,7 @@ const hasFavoriteActor = `items.id IN (
 )`
 
 type Filter struct {
+	SeriesID      int64   `json:"series_id"`
 	Bookmarked    bool    `json:"bookmarked"`
 	FavoriteActor bool    `json:"favorite_actor"`
 	Unread        bool    `json:"unread"`
@@ -180,6 +190,7 @@ func (f Filter) baseWhere() (string, []any, error) {
 		w += fmt.Sprintf(` AND (strpos(lower(normalized_number),lower($%[1]d))>0
  OR strpos(lower(number||' '||title),lower($%[2]d))>0
  OR EXISTS(SELECT 1 FROM item_sources s WHERE s.item_id=items.id AND strpos(lower(s.title||' '||s.number),lower($%[2]d))>0)
+ OR EXISTS(SELECT 1 FROM visible_series vs JOIN series g ON g.id=vs.series_id WHERE vs.item_id=items.id AND `+strings.ReplaceAll(seriesMatches, "$1", "$%[2]d")+`)
  OR EXISTS(SELECT 1 FROM visible_credits ia JOIN visible_names n ON n.actor_id=ia.actor_id WHERE ia.item_id=items.id AND strpos(n.normalized_name,actor_key($%[2]d))>0))`, key, len(args))
 	}
 	if f.From != "" && f.Until != "" && f.From > f.Until {
@@ -201,6 +212,9 @@ func (f Filter) baseWhere() (string, []any, error) {
 	}
 	if f.FavoriteActor {
 		w += " AND " + hasFavoriteActor
+	}
+	if f.SeriesID > 0 {
+		add("EXISTS(SELECT 1 FROM visible_series vs WHERE vs.item_id=items.id AND vs.series_id=$%d)", f.SeriesID)
 	}
 	if f.ActorID > 0 {
 		condition := "EXISTS(SELECT 1 FROM visible_credits ia WHERE ia.item_id=items.id AND ia.actor_id=$%d"
@@ -258,6 +272,8 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
  'task',coalesce(r.task_name,''),'run_id',coalesce(s.run_id,0),
  'cast',coalesce((SELECT array_agg(c.name ORDER BY c.position) FROM item_source_actors c WHERE c.source_id=s.id),string_to_array(s.original_cast,', '))) ORDER BY s.collected_at,s.id)
  FROM item_sources s LEFT JOIN collection_runs r ON r.id=s.run_id WHERE s.item_id=items.id),
+ series_locked,COALESCE((SELECT json_agg(json_build_object('id',g.id,'name',g.name) ORDER BY g.id)
+ FROM visible_series vs JOIN series g ON g.id=vs.series_id WHERE vs.item_id=items.id),'[]'),
  created_at,bookmarked_at,category_locked,(SELECT max(last_checked_at) FROM item_sources WHERE item_id=items.id),category_id,
  (SELECT name FROM categories WHERE id=items.category_id),coalesce(task_id,0),
  coalesce((SELECT task_name FROM collection_runs WHERE id=items.run_id),''),coalesce(run_id,0) FROM items` + f.viewWhere(base)
@@ -297,8 +313,11 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	defer rows.Close()
 	for rows.Next() {
 		var it model.Item
-		var cast, links, sources []byte
-		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
+		var cast, links, sources, groups []byte
+		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.SeriesLocked, &groups, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
+			return counts, err
+		}
+		if err = json.Unmarshal(groups, &it.Series); err != nil {
 			return counts, err
 		}
 		if err = json.Unmarshal(cast, &it.Actors); err != nil {

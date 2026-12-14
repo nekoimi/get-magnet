@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  RiStackLine,
   RiArrowDownLine,
   RiBookmarkLine,
   RiBookmarkFill,
@@ -40,6 +41,7 @@ import {
   type Catalog,
   type ActorSummary,
 } from "@/lib/api";
+import { SeriesDetail, SeriesFilter, MembershipEditor } from "./Series";
 import { FilmViews, useBookmarks } from "./Bookmarks";
 import { Favorite } from "./ActorActions";
 import { ActorDetail } from "./ActorDetail";
@@ -134,6 +136,7 @@ const empty: Omit<Filter, "bookmarked"> = {
   until: "",
   run: 0,
   category_id: 0,
+  series_id: 0,
   actor_id: 0,
   unread: false,
   source: "",
@@ -147,6 +150,7 @@ function initial(route: string) {
     unread:
       !!Number(p.get("actor_id")) &&
       ["1", "true"].includes(p.get("unread") || ""),
+    series_id: Number(p.get("series_id")) || 0,
     actor_id: Number(p.get("actor_id")) || 0,
     category_id: Number(p.get("category_id")) || 0,
     task_id: Number(p.get("task_id")) || 0,
@@ -195,6 +199,8 @@ export function Library({
   }
   const search = useRef<HTMLInputElement>(null);
   const { page, size, ...filter } = query;
+  const [seriesId, viewSeries] = useState<number>(),
+    [editSeries, setEditSeries] = useState(false);
   const [actorId, viewActor] = useState<number>(),
     [picking, pick] = useState(false),
     [editing, edit] = useState(false),
@@ -237,6 +243,7 @@ export function Library({
 
   function returnToItem() {
     if (!item) return;
+    viewSeries(undefined);
     viewActor(undefined);
     api<Item>("/items/" + item.id)
       .then((updated) =>
@@ -343,6 +350,7 @@ export function Library({
     filter.until ||
     filter.run ||
     filter.source ||
+    filter.series_id ||
     filter.actor_id ||
     filter.favorite_actor ||
     filter.category_id ||
@@ -397,7 +405,7 @@ export function Library({
             ref={search}
             className="pl-10"
             type="search"
-            placeholder="搜索编号、标题或演员"
+            placeholder="搜索编号、标题、演员或系列"
             aria-label="搜索资料"
             value={filter.q}
             onChange={(e) => change({ q: e.target.value })}
@@ -463,6 +471,11 @@ export function Library({
             </option>
           ))}
         </select>
+        <SeriesFilter
+          id={filter.series_id}
+          version={version}
+          change={(series_id) => change({ series_id })}
+        />
         <select
           aria-label="资料来源"
           value={filter.source}
@@ -683,6 +696,29 @@ export function Library({
                         </span>
                         {it.title}
                       </button>
+                      {!!it.series?.length && (
+                        <div className="flex gap-2 items-center text-xs mt-0.5 text-muted-foreground">
+                          <button
+                            className="min-w-0 flex items-center gap-1 hover:text-link"
+                            title={"查看同系列影片 · " + it.series[0].name}
+                            onClick={() => viewSeries(it.series[0].id)}
+                          >
+                            <RiStackLine size={14} className="shrink-0" />
+                            <span className="truncate">
+                              {it.series[0].name}
+                            </span>
+                          </button>
+                          {it.series.length > 1 && (
+                            <button
+                              className="hover:text-link"
+                              aria-label="查看全部所属系列"
+                              onClick={() => details(it)}
+                            >
+                              +{it.series.length - 1}
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <CastPreview
                         item={it}
                         compact
@@ -792,7 +828,7 @@ export function Library({
         )}
       </div>
       <Sheet
-        open={!!item && !actorId}
+        open={!!item && !actorId && !seriesId}
         onOpenChange={(v) => {
           if (!v) details(undefined);
         }}
@@ -846,6 +882,43 @@ export function Library({
                     </span>
                   )}
                 </div>
+                <section aria-label="所属系列" className="border-t pt-3">
+                  <div className="flex items-center gap-3">
+                    <strong>所属系列</strong>
+                    {item.series_locked && (
+                      <span className="hint inline-flex gap-1 items-center">
+                        <RiLockLine size={14} />
+                        已锁定
+                      </span>
+                    )}
+                    <Button
+                      className="ml-auto"
+                      variant="link"
+                      size="sm"
+                      onClick={() => setEditSeries(true)}
+                    >
+                      修改系列
+                    </Button>
+                  </div>
+                  {item.series?.length ? (
+                    item.series.map((g) => (
+                      <button
+                        key={g.id}
+                        className="flex gap-2 items-center text-link text-left py-1 hover:underline"
+                        onClick={() => viewSeries(g.id)}
+                      >
+                        <RiStackLine size={16} className="shrink-0" />
+                        {g.name}
+                      </button>
+                    ))
+                  ) : (
+                    <p className="hint">
+                      {item.series_locked
+                        ? "已手动设为无系列"
+                        : "暂未识别到系列"}
+                    </p>
+                  )}
+                </section>
                 <section aria-label="出演演员" className="border-y py-3">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
                     <strong>演员 · {item.actors.length} 人</strong>
@@ -1014,13 +1087,41 @@ export function Library({
                 <Button onClick={() => copy([item.links[0]])}>复制优选</Button>
               </div>
               {toast}
-              {!actorId && bookmarks.toast}
+              {!actorId && !seriesId && bookmarks.toast}
             </>
           )}
         </SheetContent>
       </Sheet>
       {!item && toast}
-      {!item && !actorId && bookmarks.toast}
+      {!item && !actorId && !seriesId && bookmarks.toast}
+      {seriesId && (
+        <SeriesDetail
+          key={seriesId}
+          id={seriesId}
+          bookmarks={bookmarks}
+          version={version}
+          changed={refresh}
+          close={() => {
+            viewSeries(undefined);
+            details(undefined);
+          }}
+          back={item ? returnToItem : undefined}
+          openItem={(it) => {
+            viewSeries(undefined);
+            details(it);
+          }}
+        />
+      )}
+      {editSeries && item && (
+        <MembershipEditor
+          item={item}
+          close={() => setEditSeries(false)}
+          saved={() => {
+            retry((v) => v + 1);
+            returnToItem();
+          }}
+        />
+      )}
       {actorId && (
         <ActorDetail
           bookmarks={bookmarks}

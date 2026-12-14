@@ -52,6 +52,7 @@ function Status({ run: r }: { run: Run }) {
   );
 }
 const isMaintenance = (r: Run) =>
+  r.kind === "series_backfill" ||
   r.kind === "magnet_refresh" ||
   r.kind === "actor_backfill" ||
   r.kind === "actor_profile" ||
@@ -63,7 +64,7 @@ function Counts({ run: r }: { run: Run }) {
         ? "自动合并 " + r.updated_items + " 组"
         : r.kind === "actor_profile"
           ? "刷新 " + r.updated_items + " 份档案"
-          : r.kind === "actor_backfill"
+          : r.kind === "actor_backfill" || r.kind === "series_backfill"
             ? "补全 " + r.updated_items + " 条资料"
             : "新增 " +
               r.added +
@@ -74,7 +75,11 @@ function Counts({ run: r }: { run: Run }) {
               "　重复 " +
               r.duplicates}
       　失败 {r.failed}
-      {r.skipped > 0 && <>　无磁力 {r.skipped}</>}
+      {r.skipped > 0 && (
+        <>
+          　{r.kind === "series_backfill" ? "无新增关联" : "无磁力"} {r.skipped}
+        </>
+      )}
       {r.category_mode === "auto" && (
         <span className="hint block mt-1">
           {r.kind !== "magnet_refresh" && (

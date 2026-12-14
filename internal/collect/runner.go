@@ -145,7 +145,7 @@ func (r *Runner) drain() {
 		r.id, r.cancel = run.ID, cancel
 		r.mu.Unlock()
 		err = r.execute(ctx, &run)
-		if err == nil && run.Kind != "actor_match" && run.Kind != "magnet_refresh" {
+		if err == nil && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" {
 			if _, e := r.DB.MatchActors(ctx, false); e != nil {
 				log.Printf("演员增量匹配失败: %v", e)
 				err = errors.New("资料已保存，演员匹配失败，请在智能整理中重新匹配")
@@ -218,6 +218,9 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 	}
 	if run.Kind == "actor_profile" {
 		return r.syncProfile(ctx, run, src)
+	}
+	if run.Kind == "series_backfill" {
+		return r.backfillSeries(ctx, run, src)
 	}
 	if run.Kind == "actor_backfill" {
 		return r.backfillActors(ctx, run, src)

@@ -103,3 +103,18 @@ func (Source) Detail(ctx context.Context, page browser.Page, raw string) (model.
 	}
 	return parseDetail(doc, raw)
 }
+
+func metadataPage(ctx context.Context, page browser.Page, raw, number string) (*goquery.Document, error) {
+	metadata := func(raw string, r browser.Rules) (string, string, error) {
+		r.Selector = ".movie-panel-info>div.first-block>span.value"
+		return page(raw, r)
+	}
+	doc, err := load(ctx, metadata, raw, true)
+	if err != nil {
+		return nil, err
+	}
+	if model.NormalizeNumber(number) == "" || model.NormalizeNumber(doc.Find(".movie-panel-info>div.first-block>span.value").First().Text()) != model.NormalizeNumber(number) {
+		return nil, errors.New("详情编号变化，已保留原关联")
+	}
+	return doc, nil
+}

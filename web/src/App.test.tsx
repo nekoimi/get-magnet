@@ -47,6 +47,17 @@ function setup(
 ) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
+  const groups = [
+    {
+      id: 7,
+      name: "沿途风景",
+      studio: "片商甲",
+      aliases: ["海边"],
+      sources: [],
+    },
+    { id: 8, name: "旅途来信", studio: "", aliases: [], sources: [] },
+  ];
+  let manual: number[] | undefined;
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     const actor = {
       id: 1,
@@ -77,7 +88,48 @@ function setup(
       );
       return Response.json({ data: true });
     }
-    const film = { ...item, actors: cast, bookmarked_at };
+    const series = groups.filter((g) => (manual ?? [7]).includes(g.id));
+    const film = {
+      ...item,
+      actors: cast,
+      bookmarked_at,
+      series,
+      series_locked: manual !== undefined,
+    };
+    const directory = groups.map((g) => ({
+      ...g,
+      item_count: series.includes(g) ? 1 : 0,
+      bookmarked_count: series.includes(g) && bookmarked_at ? 1 : 0,
+    }));
+    if (path.startsWith("/api/series?"))
+      return Response.json({
+        data: { series: directory, total: directory.length },
+      });
+    if (path === "/api/series/backfill")
+      return Response.json({
+        data: init.method === "GET" ? { sample: 3 } : { id: 20, created: true },
+      });
+    if (path === "/api/series" && init.method === "POST") {
+      const group = { id: 9, sources: [], ...JSON.parse(String(init.body)) };
+      groups.push(group);
+      return Response.json({ data: group.id });
+    }
+    if (path.startsWith("/api/series/")) {
+      const id = Number(path.split("/").pop());
+      if (init.method === "PUT") {
+        Object.assign(
+          groups.find((g) => g.id === id)!,
+          JSON.parse(String(init.body)),
+        );
+        return Response.json({ data: id });
+      }
+      return Response.json({ data: directory.find((g) => g.id === id) });
+    }
+    if (path === "/api/items/5/series" && init.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      manual = body.auto ? undefined : body.ids;
+      return Response.json({ data: true });
+    }
     if (path === "/api/items/5/bookmark" && init.method === "PATCH") {
       const req = JSON.parse(String(init.body));
       bookmarked_at = req.bookmarked
@@ -88,7 +140,12 @@ function setup(
     if (path === "/api/items/5") return Response.json({ data: film });
     if (path.startsWith("/api/items?")) {
       const liked = cast.some((a) => a.favorite);
-      const match = !path.includes("favorite_actor=true") || liked;
+      const group = Number(
+        new URL(path, location.origin).searchParams.get("series_id"),
+      );
+      const match =
+        (!group || series.some((g) => g.id === group)) &&
+        (!path.includes("favorite_actor=true") || liked);
       const items =
         match && (!path.includes("bookmarked=true") || bookmarked_at)
           ? [film]
@@ -304,7 +361,11 @@ test("行内复制优选链接，剪贴板不可用时支持手动复制", async
 });
 test("影片书签切换视图保留筛选、清空勾选并按收藏条件导出", async () => {
   sessionStorage.setItem("token", "sample");
-  history.replaceState(null, "", "/#library?category_id=1&favorite_actor=true");
+  history.replaceState(
+    null,
+    "",
+    "/#library?category_id=1&favorite_actor=true&series_id=7",
+  );
   const { user, fetcher } = setup([], false, [
     { id: 1, name: "林夏", favorite: true },
   ]);
@@ -330,6 +391,7 @@ test("影片书签切换视图保留筛选、清空勾选并按收藏条件导�
   const req = fetcher.mock.calls.find(([path]) => path === "/api/items/export");
   expect(JSON.parse(String(req?.[1].body))).toMatchObject({
     bookmarked: true,
+    series_id: 7,
     favorite_actor: true,
     category_id: 1,
     ids: [],
@@ -877,4 +939,64 @@ test("单条刷新只提交选中的资料 ID", async () => {
     scope: "selected",
     ids: [5],
   });
+});
+
+test("在资料详情调整多个系列并恢复自动归属", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("沿海公路"));
+  await user.click(await screen.findByText("修改系列"));
+  await user.click(await screen.findByText("旅途来信"));
+  await user.click(screen.getByText("保存归属"));
+  expect(await screen.findByText("已锁定")).toBeTruthy();
+  const section = () => within(screen.getByLabelText("所属系列"));
+  await user.click(section().getByText("旅途来信"));
+  expect(await screen.findByText("库内 1 部 · 已收藏 0 部影片")).toBeTruthy();
+  await user.click(screen.getByLabelText("返回资料详情"));
+  await user.click(await screen.findByText("修改系列"));
+  await user.click(await screen.findByText("恢复自动关联"));
+  await waitFor(() => expect(section().queryByText("旅途来信")).toBeNull());
+  expect(section().getByText("沿途风景")).toBeTruthy();
+  expect(
+    fetcher.mock.calls
+      .filter(([path]) => path === "/api/items/5/series")
+      .map(([, init]) => JSON.parse(String(init.body))),
+  ).toEqual([{ ids: [7, 8] }, { auto: true }]);
+});
+test("系列详情可收藏单部影片并跳转资料库筛选", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#series");
+  const { user } = setup();
+  await user.click(await screen.findByText("沿途风景"));
+  await user.click(await screen.findByLabelText("收藏影片 ABC-01"));
+  expect(await screen.findByText("库内 1 部 · 已收藏 1 部影片")).toBeTruthy();
+  await user.click(screen.getByText("在资料库查看本系列"));
+  await screen.findByText("沿海公路");
+  expect(location.hash).toContain("series_id=7");
+  await user.click(screen.getByLabelText("清除系列筛选"));
+  expect(location.hash).not.toContain("series_id");
+  await user.click(screen.getByText("全部系列"));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(await dialog.findByText("旅途来信"));
+  expect(location.hash).toContain("series_id=8");
+});
+test("新建、编辑系列并提交历史补全", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#series");
+  const { user, fetcher } = setup();
+  await user.click(screen.getByText("新建系列"));
+  await user.type(screen.getByLabelText("系列名称"), "春日");
+  await user.click(screen.getByText("保存系列"));
+  await user.click(await screen.findByText("编辑"));
+  await user.type(screen.getByLabelText("系列别名"), "海岸，风景");
+  await user.click(screen.getByText("保存系列"));
+  await screen.findByText("海岸、风景");
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: "补全系列" }));
+  await screen.findByText("待补全 3 条来源记录");
+  await user.click(screen.getByText("加入队列"));
+  const req = fetcher.mock.calls.find(
+    ([path, init]) => path === "/api/series/backfill" && init.method === "POST",
+  );
+  expect(JSON.parse(String(req?.[1].body))).toEqual({ source: "sample" });
 });

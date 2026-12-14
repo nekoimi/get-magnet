@@ -69,6 +69,7 @@ func (h handler) items(api *mux.Router) {
 			Bookmarked:    q.Get("bookmarked") == "1" || q.Get("bookmarked") == "true",
 			FavoriteActor: q.Get("favorite_actor") == "1" || q.Get("favorite_actor") == "true",
 			Unread:        q.Get("unread") == "1" || q.Get("unread") == "true",
+			SeriesID:      number(q.Get("series_id")),
 			ActorID:       number(q.Get("actor_id")),
 			Q:             q.Get("q"),
 			From:          q.Get("from"),
@@ -169,16 +170,19 @@ func (h handler) export() http.HandlerFunc {
 				if _, err := io.WriteString(w, "\ufeff"); err != nil {
 					return err
 				}
-				if err := cw.Write([]string{"编号", "标题", "演员", "来源", "分类", "首次采集任务", "来源地址", "采集时间", "优选链接", "全部链接"}); err != nil {
+				if err := cw.Write([]string{"编号", "标题", "演员", "来源", "分类", "首次采集任务", "来源地址", "采集时间", "优选链接", "全部链接", "系列"}); err != nil {
 					return err
 				}
 			}
-			var origins, urls []string
+			var origins, urls, series []string
+			for _, g := range it.Series {
+				series = append(series, g.Name)
+			}
 			for _, src := range it.Sources {
 				origins = append(origins, src.Origin)
 				urls = append(urls, src.URL)
 			}
-			return cw.Write([]string{safeCSV(it.Number), safeCSV(it.Title), safeCSV(it.ActorNames()), safeCSV(strings.Join(origins, " | ")), safeCSV(it.CategoryName), safeCSV(it.TaskName), safeCSV(strings.Join(urls, " | ")), it.Created.In(time.FixedZone("CST", 8*3600)).Format(time.DateTime), it.Links[0], strings.Join(it.Links, "\n")})
+			return cw.Write([]string{safeCSV(it.Number), safeCSV(it.Title), safeCSV(it.ActorNames()), safeCSV(strings.Join(origins, " | ")), safeCSV(it.CategoryName), safeCSV(it.TaskName), safeCSV(strings.Join(urls, " | ")), it.Created.In(time.FixedZone("CST", 8*3600)).Format(time.DateTime), it.Links[0], strings.Join(it.Links, "\n"), safeCSV(strings.Join(series, " | "))})
 		})
 		cw.Flush()
 		if err == nil {

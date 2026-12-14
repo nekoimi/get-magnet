@@ -29,6 +29,7 @@ func Register(api *mux.Router, s *collect.Scheduler, configured bool) {
 	h.runs(api)
 	h.items(api)
 	h.actors(api)
+	h.series(api)
 }
 
 func number(s string) int64 {

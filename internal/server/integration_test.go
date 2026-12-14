@@ -65,6 +65,10 @@ func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.
 		if strings.HasSuffix(raw, "two") {
 			return "<div></div>", raw, nil
 		}
+		// Imported before the series migration. No series and no magnets remain.
+		if strings.HasSuffix(raw, "/sample") {
+			return `<div class="movie-panel-info"><div class="panel-block first-block"><span class="value">legacy</span></div></div>`, raw, nil
+		}
 		number := "abc-01"
 		if b.wrongNumber {
 			number = "BAD-001"
@@ -76,7 +80,7 @@ func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.
 		if strings.HasSuffix(raw, "new") {
 			number = "abc-03"
 		}
-		return `<div class="video-detail"><h2>=sample</h2></div><div class="movie-panel-info"><div class="first-block"><span class="value">` + number + `</span></div><div class="panel-block"><span class="value"><a class="actor-female" href="/actors/AB12">演员甲</a></span></div></div><div id="magnets-content"><div class="item"><div><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111"><span class="tag">HD</span></a>` + extra + `</div></div></div>`, raw, nil
+		return `<div class="video-detail"><h2>=sample</h2></div><div class="movie-panel-info"><div class="panel-block"><strong>Series:</strong><span class="value"><a href="/series/S1">沿途风景</a></span></div><div class="first-block"><span class="value">` + number + `</span></div><div class="panel-block"><span class="value"><a class="actor-female" href="/actors/AB12">演员甲</a></span></div></div><div id="magnets-content"><div class="item"><div><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111"><span class="tag">HD</span></a>` + extra + `</div></div></div>`, raw, nil
 	}, func() {}, nil
 }
 
@@ -672,6 +676,65 @@ func TestIntegration(t *testing.T) {
 	if raw := call("GET", "/api/items/1", ""); !strings.Contains(raw, `"category_name":"中文字幕"`) || !strings.Contains(raw, `"run_id":1`) {
 		t.Fatal(raw)
 	}
+	// The same JavDB series appeared on two films. A matching number prefix alone is insufficient.
+	if v := films("series_id=1"); v.Total != 2 || len(v.Items[0].Series) != 1 || v.Items[0].Series[0].Name != "沿途风景" {
+		t.Fatal(v)
+	}
+	if v := call("GET", "/api/series/1", ""); !strings.Contains(v, `"bookmarked_count":1`) || !strings.Contains(v, `"external_id":"S1"`) || !strings.Contains(v, `"aliases":[]`) {
+		t.Fatal(v)
+	}
+	call("PUT", "/api/series/1", `{"name":"海岸四季","aliases":["海边","海边"],"studio":"甲"}`)
+	if v := films("q=海边&bookmarked=true&series_id=1"); v.Total != 1 || v.Items[0].ID != 1 {
+		t.Fatal(v)
+	}
+	if v := call("GET", "/api/series?q=沿途风景", ""); !strings.Contains(v, "海岸四季") {
+		t.Fatal(v)
+	}
+	if v := call("POST", "/api/items/export", `{"series_id":1,"format":"csv"}`); strings.Contains(v, "ABC-02") || !strings.Contains(v, "ABC-03") || !strings.Contains(v, "海岸四季") {
+		t.Fatal(v)
+	}
+	call("POST", "/api/series", `{"name":"旅途来信"}`)
+	call("PUT", "/api/items/1/series", `{"ids":[1,2]}`)
+	if v := films("series_id=2"); v.Total != 1 || len(v.Items[0].Series) != 2 || !v.Items[0].SeriesLocked {
+		t.Fatal(v)
+	}
+	call("PUT", "/api/items/1/series", `{"ids":[]}`)
+	if v := films("series_id=1"); v.Total != 1 {
+		t.Fatal(v)
+	}
+	call("PUT", "/api/items/1/series", `{"auto":true}`)
+	if v := films("series_id=1"); v.Total != 2 {
+		t.Fatal(v)
+	}
+	// Simulate an uninspected pre-upgrade source and a mismatching detail page.
+	if _, e := db.Exec(`DELETE FROM item_source_series WHERE source_id=1; UPDATE item_sources SET series_checked_at=NULL WHERE id=1`); e != nil {
+		t.Fatal(e)
+	}
+	const seriesFill = "/api/series/backfill"
+	if v := call("GET", seriesFill, ""); !strings.Contains(v, `"javdb":2`) {
+		t.Fatal(v)
+	}
+	runner.Browser = fakeBrowser{wrongNumber: true}
+	call("POST", seriesFill, `{"source":"javdb"}`)
+	runner.Wait()
+	list, _ = runs(ctx, 0)
+	if list[0].Kind != "series_backfill" || list[0].Skipped != 1 || list[0].Failed != 1 || films("series_id=1").Total != 1 {
+		t.Fatal(list[0])
+	}
+	runner.Browser = fakeBrowser{}
+	call("POST", seriesFill, `{"source":"javdb"}`)
+	runner.Wait()
+	list, _ = runs(ctx, 0)
+	if list[0].Updated != 1 || list[0].Status != "completed" || films("series_id=1").Total != 2 {
+		t.Fatal(list[0])
+	}
+	if v := call("GET", seriesFill, ""); !strings.Contains(v, `"javdb":0`) {
+		t.Fatal(v)
+	}
+	if v := films("series_id=1&bookmarked=true"); v.Total != 1 || v.Items[0].RunID != 1 || v.Items[0].Links[0] != preferred || v.Items[0].Series[0].Name != "海岸四季" {
+		t.Fatal(v)
+	}
+
 }
 
 type fixtureSource struct{}

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
   RiStackFill,
+  RiStackLine,
   RiGroupLine,
   RiFolder3Line,
   RiCalendarScheduleLine,
@@ -32,14 +33,23 @@ import {
 const Actors = lazy(() =>
   import("./Actors").then((m) => ({ default: m.Actors })),
 );
+import { SeriesDirectory } from "./Series";
 import { Library } from "./Library";
 const Runs = lazy(() => import("./Runs").then((m) => ({ default: m.Runs })));
 import { Categories, CategoryEditor } from "./Categories";
 const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
 import { TaskEditor } from "./TaskEditor";
+const runLabels: Record<string, string> = {
+  actor_match: "自动合并",
+  actor_profile: "刷新档案",
+  actor_backfill: "补全演员",
+  series_backfill: "补全系列",
+  magnet_refresh: "更新磁力",
+};
 const nav = [
   ["资料库", "#library", RiDatabase2Line],
   ["演员管理", "#actors", RiGroupLine],
+  ["系列管理", "#series", RiStackLine],
   ["分类管理", "#categories", RiFolder3Line],
   ["采集任务", "#tasks", RiCalendarScheduleLine],
   ["执行记录", "#runs", RiHistoryLine],
@@ -128,6 +138,7 @@ function Console({ logout }: { logout: () => void }) {
   const section = route.split("?")[0];
   const runs = section === "#runs",
     tasks = section === "#tasks",
+    series = section === "#series",
     actors = section === "#actors",
     categories = section === "#categories",
     title = nav.find((i) => i[1] === section)?.[0] || "资料库",
@@ -350,7 +361,7 @@ function Console({ logout }: { logout: () => void }) {
                   停止采集
                 </Button>
               ) : null}
-              {!categories && !actors && (
+              {!categories && !actors && !series && (
                 <Button
                   variant={tasks || (runs && active) ? "outline" : "default"}
                   disabled={!catalog.sources.length}
@@ -358,6 +369,20 @@ function Console({ logout }: { logout: () => void }) {
                 >
                   临时采集
                 </Button>
+              )}
+              {series && (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={() => setModal("seriesFill")}
+                  >
+                    补全系列
+                  </Button>
+                  <Button onClick={() => setModal("seriesNew")}>
+                    <RiAddLine />
+                    新建系列
+                  </Button>
+                </>
               )}
               {actors && (
                 <>
@@ -419,6 +444,21 @@ function Console({ logout }: { logout: () => void }) {
                   last?.status
                 }
               />
+            ) : series ? (
+              <SeriesDirectory
+                catalog={catalog}
+                modal={modal}
+                close={() => setModal("")}
+                configured={!!history?.configured}
+                refresh={refresh}
+                version={[
+                  revision,
+                  last?.id,
+                  last?.added,
+                  last?.updated_items,
+                  last?.status,
+                ].join(":")}
+              />
             ) : categories ? (
               <Categories categories={catalog.categories} refresh={refresh} />
             ) : tasks ? (
@@ -446,22 +486,9 @@ function Console({ logout }: { logout: () => void }) {
                         {timestamp(last.started || last.queued_at)}
                       </time>
                       <span className="h-3 border-l mx-1" />
-                      {last.kind === "actor_match"
-                        ? "自动合并"
-                        : last.kind === "actor_profile"
-                          ? "刷新档案"
-                          : last.kind === "actor_backfill"
-                            ? "补全演员"
-                            : last.kind === "magnet_refresh"
-                              ? "更新磁力"
-                              : "新增"}{" "}
+                      {runLabels[last.kind] || "新增"}{" "}
                       <strong className="text-foreground font-mono">
-                        {last.kind === "magnet_refresh" ||
-                        last.kind === "actor_match" ||
-                        last.kind === "actor_backfill" ||
-                        last.kind === "actor_profile"
-                          ? last.updated_items
-                          : last.added}
+                        {runLabels[last.kind] ? last.updated_items : last.added}
                       </strong>{" "}
                       条{" "}
                       <a
@@ -473,7 +500,7 @@ function Console({ logout }: { logout: () => void }) {
                       </a>
                     </>
                   ) : (
-                    "按编号、标题或演员查找已采集的资料。"
+                    "按编号、标题、演员或系列查找已采集的资料。"
                   )}
                 </div>
                 <Library

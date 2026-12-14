@@ -3,7 +3,6 @@ package javdb
 import (
 	"bytes"
 	"context"
-	"errors"
 	"image/png"
 	"net/url"
 	"regexp"
@@ -55,16 +54,9 @@ func parseActors(doc *goquery.Document) []model.ActorRef {
 
 // Backfill does not depend on whether links on an older page are still available.
 func (Source) ReadActors(ctx context.Context, page browser.Page, raw, number string) ([]model.ActorRef, error) {
-	metadata := func(raw string, r browser.Rules) (string, string, error) {
-		r.Selector = ".movie-panel-info>div.first-block>span.value"
-		return page(raw, r)
-	}
-	doc, err := load(ctx, metadata, raw, true)
+	doc, err := metadataPage(ctx, page, raw, number)
 	if err != nil {
 		return nil, err
-	}
-	if model.NormalizeNumber(doc.Find(".movie-panel-info>div.first-block>span.value").First().Text()) != model.NormalizeNumber(number) {
-		return nil, errors.New("详情编号变化，已保留原演员")
 	}
 	return parseActors(doc), nil
 }

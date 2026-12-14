@@ -49,6 +49,9 @@ type LinkInfo struct {
 	Size       string `json:"size"`
 }
 type Item struct {
+	Series          []SeriesSummary     `json:"series"`
+	SeriesLocked    bool                `json:"series_locked"`
+	SeriesRefs      []SeriesRef         `json:"-"`
 	BookmarkedAt    *time.Time          `json:"bookmarked_at"`
 	RefreshSourceID int64               `json:"-"`
 	MagnetsChecked  bool                `json:"-"`

@@ -74,6 +74,8 @@ func parseDetail(doc *goquery.Document, raw string) (model.Item, error) {
 	it.Number = strings.ToUpper(it.RawNumber)
 	it.LinkDetails = map[string]model.LinkInfo{}
 	it.ActorRefs = parseActors(doc)
+	// Defer ambiguous metadata to backfill without losing the rest of the film.
+	it.SeriesRefs, _ = parseSeries(doc)
 	// A filtered actor list alone cannot establish a solo credit.
 	if len(it.ActorRefs) == 1 && it.ActorRefs[0].ExternalID != "" {
 		panel := doc.Find(".movie-panel-info .panel-block span.value").FilterFunction(func(_ int, s *goquery.Selection) bool { return s.Find("a[href*='/actors/']").Length() > 0 })
