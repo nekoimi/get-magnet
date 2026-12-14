@@ -19,13 +19,19 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
-import { api, message, timestamp, type Actor, type Catalog } from "@/lib/api";
+import {
+  api,
+  message,
+  timestamp,
+  type Actor,
+  type ActorDetailData,
+  type Catalog,
+} from "@/lib/api";
 import { ActorEditor, useActors } from "./ActorEditor";
 import { FavoriteTasks } from "./FavoriteTasks";
 import { Avatar, Favorite } from "./ActorActions";
 import { ActorReview } from "./ActorReview";
-import { useBookmarks } from "./Bookmarks";
-import { ActorDetail } from "./ActorDetail";
+import { openActor, actorOrigin, restoreScroll } from "./lib/actorRoute";
 import { Backfill } from "./Backfill";
 
 export function Actors({
@@ -46,15 +52,16 @@ export function Actors({
   configured: boolean;
 }) {
   const { sources } = catalog;
-  const bookmarks = useBookmarks();
-  const [scope, select] = useState(""),
+  const saved = actorOrigin()?.directory;
+  const [scope, select] = useState(saved?.scope ?? ""),
     [cards, view] = useState(localStorage.actorView === "cards");
-  const [query, search] = useState(""),
-    [source, filter] = useState(""),
-    [sort, order] = useState("count"),
-    [page, go] = useState(1);
-  const [current, open] = useState<number>(),
-    [editing, edit] = useState<Actor>(),
+  const [query, search] = useState(saved?.query ?? ""),
+    [source, filter] = useState(saved?.source ?? ""),
+    [sort, order] = useState(saved?.sort ?? "count"),
+    [page, go] = useState(saved?.page ?? 1);
+  const open = (id: number) =>
+    openActor(id, { directory: { scope, query, source, sort, page } });
+  const [editing, edit] = useState<ActorDetailData>(),
     [deleting, remove] = useState<Actor>(),
     [error, warn] = useState(""),
     [busy, pending] = useState(false);
@@ -73,6 +80,20 @@ export function Actors({
   useEffect(() => {
     if (data && pages < page) go(pages);
   }, [data, pages, page]);
+  useEffect(() => {
+    if (data) restoreScroll();
+  }, [data]);
+  async function editActor(id: number) {
+    warn("");
+    pending(true);
+    try {
+      edit(await api<ActorDetailData>("/actors/" + id));
+    } catch (e) {
+      warn(message(e));
+    } finally {
+      pending(false);
+    }
+  }
   return (
     <>
       <p className="page-intro">
@@ -321,7 +342,8 @@ export function Actors({
                             size="icon-sm"
                             variant="ghost"
                             aria-label={"编辑 " + a.name}
-                            onClick={() => edit(a)}
+                            disabled={busy}
+                            onClick={() => editActor(a.id)}
                           >
                             <RiEditLine />
                           </Button>
@@ -376,19 +398,6 @@ export function Actors({
             )}
           </div>
         </>
-      )}
-      {!current && bookmarks.toast}
-      {current && (
-        <ActorDetail
-          bookmarks={bookmarks}
-          id={current}
-          catalog={catalog}
-          configured={configured}
-          merged={open}
-          version={version}
-          changed={refresh}
-          close={() => open(undefined)}
-        />
       )}
       {(editing || modal === "actor") && (
         <ActorEditor

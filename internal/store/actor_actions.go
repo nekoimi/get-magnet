@@ -99,6 +99,15 @@ func merge(ctx context.Context, tx *sql.Tx, from, to int64, sameSite bool, metho
 		return a + "\n" + b
 	}
 	note, bio := combine(target.Remark, old.Remark), combine(target.Biography, old.Biography)
+	if bio != target.Biography {
+		var locked bool
+		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM actor_profiles WHERE actor_id=$1 AND 'biography'=ANY(locked_fields))", to).Scan(&locked); e != nil {
+			return e
+		}
+		if locked {
+			bio = target.Biography
+		}
+	}
 	if len(names) > 50 || len([]rune(note)) > 1000 || len([]rune(bio)) > 2000 {
 		return errMergeLength
 	}

@@ -72,6 +72,7 @@ function setup(
   ];
   const followed = new Set<number>(seriesUnread ? [7] : []);
   let manual: number[] | undefined;
+  let editedActor = {};
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     const actor = {
       id: 1,
@@ -84,6 +85,7 @@ function setup(
       item_count: 1,
       latest_item_at: item.created,
       created_at: item.created,
+      ...editedActor,
       sources: [
         {
           source: "sample",
@@ -262,12 +264,16 @@ function setup(
           total: 2,
         },
       });
+    if (path === "/api/actors/1" && init.method === "PUT")
+      editedActor = JSON.parse(String(init.body));
     if (path === "/api/actors/1")
       return Response.json({
         data:
           init.method === "GET"
             ? {
                 ...actor,
+                bookmarked_count: bookmarked_at ? 1 : 0,
+                series: series.map((g) => ({ ...g, item_count: 1 })),
                 categories: [{ id: 1, name: "示例分类", item_count: 1 }],
                 recent: [film],
               }
@@ -311,7 +317,13 @@ function setup(
       });
     if (path === "/api/categories" && init.method === "POST") {
       const { name } = JSON.parse(String(init.body));
-      categories.push({ id: 9, name, items: 0, tasks: 0, updated_at: item.created });
+      categories.push({
+        id: 9,
+        name,
+        items: 0,
+        tasks: 0,
+        updated_at: item.created,
+      });
       return Response.json({ data: 9 });
     }
     if (path === "/api/categories/9" && init.method === "DELETE") {
@@ -547,7 +559,7 @@ test("从演员最近新增收藏影片，不改变演员收藏状态", async ()
   await user.click(await screen.findByLabelText("收藏影片 ABC-01"));
   await screen.findByLabelText("取消收藏影片 ABC-01");
   expect(
-    within(screen.getByRole("dialog")).getByLabelText("收藏 林夏"),
+    within(screen.getByRole("article")).getByLabelText("收藏 林夏"),
   ).toBeTruthy();
 });
 test("书签保存失败保留原状态，收藏视图区分无收藏和无匹配", async () => {
@@ -710,7 +722,9 @@ test("分类创建后可关闭提示，删除失败不报成功，重试成功�
   await user.click(screen.getByText("保存分类"));
   await screen.findByText("已新建分类「待整理」");
   await user.click(screen.getByLabelText("关闭提示"));
-  await waitFor(() => expect(screen.queryByText("已新建分类「待整理」")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByText("已新建分类「待整理」")).toBeNull(),
+  );
   await user.click(await screen.findByLabelText("删除 待整理"));
   fetcher.mockResolvedValueOnce(new Response("删除失败", { status: 500 }));
   await user.click(screen.getByText("确认删除"));
@@ -718,7 +732,9 @@ test("分类创建后可关闭提示，删除失败不报成功，重试成功�
   expect(screen.queryByText("已删除分类「待整理」")).toBeNull();
   await user.click(screen.getByText("确认删除"));
   await screen.findByText("已删除分类「待整理」");
-  await waitFor(() => expect(screen.queryByLabelText("删除 待整理")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByLabelText("删除 待整理")).toBeNull(),
+  );
 });
 
 test("保存带分类和每日定时的任务", async () => {
@@ -780,6 +796,73 @@ test("按分类查询并移动勾选的资料", async () => {
   expect(
     fetcher.mock.calls.some(([url]) => url.includes("category_id=1")),
   ).toBe(true);
+});
+
+test("演员主页可直接打开、修改个人资料、设置字段锁并清空尺寸", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors/1");
+  const { user, fetcher } = setup();
+  await screen.findByRole("heading", { name: "林夏" });
+  await user.click(screen.getByText("编辑档案"));
+  await user.type(screen.getByLabelText("经纪公司"), "示例事务所");
+  fireEvent.change(screen.getByLabelText("出生日期"), {
+    target: { value: "1998-11-05" },
+  });
+  await user.type(
+    screen.getByLabelText(/身高/, { selector: "input" }),
+    "162.5",
+  );
+  await user.type(screen.getByLabelText("简介"), "示例介绍");
+  await user.click(screen.getByLabelText("解锁经纪公司"));
+  await user.click(screen.getByText("保存演员"));
+  await screen.findByText("示例事务所", { selector: "dd" });
+  await screen.findByText(/1998-11-05 .*天蝎座/);
+  await screen.findByText("示例介绍");
+  const req = fetcher.mock.calls.find(
+    ([p, r]) => p === "/api/actors/1" && r.method === "PUT",
+  );
+  const profile = JSON.parse(String(req?.[1].body)).profile;
+  expect(profile).toMatchObject({
+    height_cm: 162.5,
+    weight_kg: null,
+    agency: "示例事务所",
+  });
+  expect(profile.locked_fields.sort()).toEqual([
+    "biography",
+    "birthday",
+    "height_cm",
+  ]);
+  await user.click(screen.getByText("编辑档案"));
+  await screen.findByLabelText("解锁身高");
+  await user.clear(screen.getByDisplayValue("162.5"));
+  await user.click(screen.getByLabelText("解锁身高"));
+  await user.click(screen.getByText("保存演员"));
+  await screen.findByText(/尚未填写身体数据/);
+  await user.click(screen.getByText("所属系列"));
+  expect(location.hash).toBe("#actors/1?tab=series");
+  expect((await screen.findByText("沿途风景")).closest("a")?.hash).toBe(
+    "#library?actor_id=1&series_id=7",
+  );
+  await user.click(screen.getByText("出演影片"));
+  await screen.findByText("沿海公路");
+  await user.click(screen.getByText("资料来源"));
+  await screen.findByText("访问主页");
+});
+
+test("从演员独立页返回后保留目录筛选和搜索", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user } = setup();
+  await user.click(await screen.findByText("我的收藏"));
+  await user.type(screen.getByLabelText("搜索演员"), "林");
+  await user.click(await screen.findByText("林夏"));
+  await screen.findByRole("heading", { name: "林夏" });
+  expect(location.hash).toBe("#actors/1");
+  await user.click(screen.getByText("返回演员管理"));
+  await screen.findByDisplayValue("林");
+  expect(screen.getByText("我的收藏").getAttribute("aria-pressed")).toBe(
+    "true",
+  );
 });
 
 test("演员详情可同时按演员和分类筛选资料", async () => {

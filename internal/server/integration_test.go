@@ -296,7 +296,7 @@ func TestIntegration(t *testing.T) {
 	if !strings.Contains(call("GET", "/api/actors/1", ""), "https://javdb.com/actors/AB12") {
 		t.Fatal("missing actor source")
 	}
-	call("PUT", "/api/actors/1", `{"name":"新名称","aliases":["别名"," 别名 "],"remark":"示例"}`)
+	call("PUT", "/api/actors/1", `{"name":"新名称","aliases":["别名"," 别名 "],"remark":"示例","profile":{"birthday":"1998-01-02","height_cm":162.5,"locked_fields":["height_cm"]}}`)
 	if !strings.Contains(call("GET", "/api/actors?q=别名&source=javdb", ""), `"total":1`) {
 		t.Fatal("alias")
 	}
@@ -575,6 +575,10 @@ func TestIntegration(t *testing.T) {
 	}
 	call("POST", "/api/actors/1/profile", `{"source":"javdb"}`)
 	runner.Wait()
+	var detail struct{ Data model.ActorDetail }
+	if e := json.Unmarshal([]byte(call("GET", "/api/actors/1", "")), &detail); e != nil || detail.Data.Info == nil || detail.Data.Info.Height == nil || *detail.Data.Info.Height != 162.5 || len(detail.Data.Info.Locked) != 1 || len(detail.Data.Series) != 1 || detail.Data.Series[0].Count != 1 {
+		t.Fatal(detail.Data, e)
+	}
 	if v := call("GET", "/api/actors/1", ""); !strings.Contains(v, "Profile Alias") || !strings.Contains(v, "新名称") || !strings.Contains(v, `"item_count":1`) {
 		t.Fatal(v)
 	}
@@ -655,6 +659,9 @@ func TestIntegration(t *testing.T) {
 	runner.Wait()
 	if v := call("GET", "/api/actors/matches", ""); !strings.Contains(v, `"total":1`) {
 		t.Fatal(v)
+	}
+	if raw := call("GET", "/api/actors/1", ""); !strings.Contains(raw, `"bookmarked_count":1`) {
+		t.Fatal(raw)
 	}
 
 	// Explicit refresh bypasses the freshness check and never changes source

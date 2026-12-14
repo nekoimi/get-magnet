@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 	"github.com/nekoimi/get-magnet/internal/model"
@@ -86,6 +87,9 @@ func (s Store) Actor(ctx context.Context, id int64) (model.ActorDetail, error) {
 		return d, sql.ErrNoRows
 	}
 	d.Actor = actors[0]
+	if err = s.actorInfo(ctx, &d); err != nil {
+		return d, err
+	}
 	var history []byte
 	err = s.QueryRowContext(ctx, `SELECT coalesce(json_agg(json_build_object('name',n.name,'source',src.source,'external_id',src.external_id,'seen',n.last_seen) ORDER BY n.last_seen DESC),'[]')
  FROM visible_names n JOIN actor_sources src ON src.id=n.source_id WHERE n.actor_id=$1 AND n.kind='site' AND src.name<>n.name`, id).Scan(&history)
@@ -126,6 +130,11 @@ func (s Store) Actor(ctx context.Context, id int64) (model.ActorDetail, error) {
 }
 
 func (s Store) SaveActor(ctx context.Context, a model.Actor) (int64, error) {
+	if a.Info != nil {
+		if err := a.Info.Normalize(time.Now().In(time.FixedZone("CST", 8*3600))); err != nil {
+			return 0, err
+		}
+	}
 	q := `INSERT INTO actors(name,aliases,remark,biography,name_locked) VALUES($1,$2,$3,$4,$5) RETURNING id`
 	args := []any{a.Name, pq.Array(a.Aliases), a.Remark, a.Biography, a.NameLocked}
 	if a.ID != 0 {
@@ -136,6 +145,11 @@ func (s Store) SaveActor(ctx context.Context, a model.Actor) (int64, error) {
 	err := s.identityTx(ctx, func(tx *sql.Tx) error {
 		if e := tx.QueryRowContext(ctx, q, args...).Scan(&id); e != nil {
 			return e
+		}
+		if a.Info != nil {
+			if e := saveActorInfo(ctx, tx, id, a.Info); e != nil {
+				return e
+			}
 		}
 		return refreshMatches(ctx, tx, false)
 	})

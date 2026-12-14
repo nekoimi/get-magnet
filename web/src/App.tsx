@@ -31,6 +31,9 @@ import {
   type History,
   type Catalog,
 } from "@/lib/api";
+const ActorDetail = lazy(() =>
+  import("./ActorDetail").then((m) => ({ default: m.ActorDetail })),
+);
 const Actors = lazy(() =>
   import("./Actors").then((m) => ({ default: m.Actors })),
 );
@@ -136,7 +139,9 @@ function Console({ logout }: { logout: () => void }) {
     sources: [],
     tasks: [],
   });
-  const section = route.split("?")[0];
+  const path = route.split("?")[0];
+  const actorId = Number(/^#actors\/([1-9]\d{0,17})$/.exec(path)?.[1]) || 0;
+  const section = actorId ? "#actors" : path;
   const runs = section === "#runs",
     tasks = section === "#tasks",
     series = section === "#series",
@@ -158,8 +163,8 @@ function Console({ logout }: { logout: () => void }) {
     return () => removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
-    document.title = title + " · Scrapio";
-  }, [title]);
+    document.title = (actorId ? "演员详情" : title) + " · Scrapio";
+  }, [title, actorId]);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.theme = dark ? "dark" : "light";
@@ -332,6 +337,12 @@ function Console({ logout }: { logout: () => void }) {
             <RiArrowRightSLine size={16} />
           </div>
           <strong>{title}</strong>
+          {actorId > 0 && (
+            <span className="hidden sm:inline text-muted-foreground">
+              <RiArrowRightSLine size={16} className="inline mr-2" />
+              演员详情
+            </span>
+          )}
           <Button
             size="icon"
             variant="ghost"
@@ -353,85 +364,87 @@ function Console({ logout }: { logout: () => void }) {
           </div>
         </header>
         <main className="max-w-[1600px] mx-auto px-4 py-6 sm:p-8 xl:px-10">
-          <div className="flex flex-wrap gap-2 justify-between items-center mb-3">
-            <h1>{title}</h1>
-            <div className="flex gap-2 flex-wrap">
-              {runs && active && last ? (
-                <Button
-                  variant="destructive"
-                  onClick={async () => {
-                    try {
-                      await api("/runs/" + last.id + "/stop", {});
-                      refresh();
-                    } catch (e) {
-                      setError(message(e));
-                    }
-                  }}
-                >
-                  停止采集
-                </Button>
-              ) : null}
-              {!categories && !actors && !series && (
-                <Button
-                  variant={tasks || (runs && active) ? "outline" : "default"}
-                  disabled={!catalog.sources.length}
-                  onClick={() => setModal("new")}
-                >
-                  临时采集
-                </Button>
-              )}
-              {series && (
-                <>
+          {!actorId && (
+            <div className="flex flex-wrap gap-2 justify-between items-center mb-3">
+              <h1>{title}</h1>
+              <div className="flex gap-2 flex-wrap">
+                {runs && active && last ? (
                   <Button
-                    variant="outline"
-                    disabled={!catalog.sources.some((s) => s.series_tasks)}
-                    onClick={() => setModal("seriesTasks")}
+                    variant="destructive"
+                    onClick={async () => {
+                      try {
+                        await api("/runs/" + last.id + "/stop", {});
+                        refresh();
+                      } catch (e) {
+                        setError(message(e));
+                      }
+                    }}
                   >
-                    收藏建任务
+                    停止采集
                   </Button>
+                ) : null}
+                {!categories && !actors && !series && (
                   <Button
-                    variant="outline"
-                    onClick={() => setModal("seriesFill")}
+                    variant={tasks || (runs && active) ? "outline" : "default"}
+                    disabled={!catalog.sources.length}
+                    onClick={() => setModal("new")}
                   >
-                    补全系列
+                    临时采集
                   </Button>
-                  <Button onClick={() => setModal("seriesNew")}>
+                )}
+                {series && (
+                  <>
+                    <Button
+                      variant="outline"
+                      disabled={!catalog.sources.some((s) => s.series_tasks)}
+                      onClick={() => setModal("seriesTasks")}
+                    >
+                      收藏建任务
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => setModal("seriesFill")}
+                    >
+                      补全系列
+                    </Button>
+                    <Button onClick={() => setModal("seriesNew")}>
+                      <RiAddLine />
+                      新建系列
+                    </Button>
+                  </>
+                )}
+                {actors && (
+                  <>
+                    <Button
+                      variant="outline"
+                      onClick={() => setModal("favorites")}
+                    >
+                      收藏建任务
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => setModal("backfill")}
+                    >
+                      补全身份
+                    </Button>
+                    <Button onClick={() => setModal("actor")}>
+                      <RiAddLine />
+                      新建演员
+                    </Button>
+                  </>
+                )}
+                {(tasks || categories) && (
+                  <Button
+                    disabled={!history}
+                    onClick={() => setModal(tasks ? "task" : "category")}
+                  >
                     <RiAddLine />
-                    新建系列
+                    {tasks ? "新建任务" : "新建分类"}
                   </Button>
-                </>
-              )}
-              {actors && (
-                <>
-                  <Button
-                    variant="outline"
-                    onClick={() => setModal("favorites")}
-                  >
-                    收藏建任务
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => setModal("backfill")}
-                  >
-                    补全身份
-                  </Button>
-                  <Button onClick={() => setModal("actor")}>
-                    <RiAddLine />
-                    新建演员
-                  </Button>
-                </>
-              )}
-              {(tasks || categories) && (
-                <Button
-                  disabled={!history}
-                  onClick={() => setModal(tasks ? "task" : "category")}
-                >
-                  <RiAddLine />
-                  {tasks ? "新建任务" : "新建分类"}
-                </Button>
-              )}
+                )}
+              </div>
             </div>
-          </div>
+          )}
           {error && (
             <div role="alert" className="text-destructive my-3">
               {error}{" "}
@@ -441,7 +454,24 @@ function Console({ logout }: { logout: () => void }) {
             </div>
           )}
           <Suspense fallback={<p className="hint">正在加载…</p>}>
-            {actors ? (
+            {actorId ? (
+              <ActorDetail
+                key={actorId}
+                id={actorId}
+                route={route}
+                catalog={catalog}
+                configured={!!history?.configured}
+                changed={refresh}
+                version={[
+                  revision,
+                  history?.actor_updates,
+                  last?.id,
+                  last?.added,
+                  last?.updated_items,
+                  last?.status,
+                ].join(":")}
+              />
+            ) : actors ? (
               <Actors
                 catalog={catalog}
                 updates={history?.actor_updates || 0}

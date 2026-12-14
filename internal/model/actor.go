@@ -33,11 +33,12 @@ type ActorProfile struct {
 }
 
 type Actor struct {
-	NameLocked    bool   `json:"name_locked"`
-	Unread        int    `json:"unread"`
-	LastUnreadID  int64  `json:"last_unread_id"`
-	Biography     string `json:"biography"`
-	AvatarVersion int64  `json:"avatar_version"`
+	Info          *ActorInfo `json:"profile,omitempty"`
+	NameLocked    bool       `json:"name_locked"`
+	Unread        int        `json:"unread"`
+	LastUnreadID  int64      `json:"last_unread_id"`
+	Biography     string     `json:"biography"`
+	AvatarVersion int64      `json:"avatar_version"`
 	ActorSummary
 	Aliases []string      `json:"aliases"`
 	Remark  string        `json:"remark"`
@@ -62,10 +63,18 @@ type RecentItem struct {
 }
 
 type ActorDetail struct {
-	History json.RawMessage `json:"name_history"`
+	Bookmarked int             `json:"bookmarked_count"`
+	Series     []ActorSeries   `json:"series"`
+	History    json.RawMessage `json:"name_history"`
 	Actor
 	Categories []ActorCategory `json:"categories"`
 	Recent     []RecentItem    `json:"recent"`
+}
+
+type ActorSeries struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Count int    `json:"item_count"`
 }
 
 func (it Item) ActorNames() string {

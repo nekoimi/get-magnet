@@ -122,6 +122,9 @@
 [data-slot="dialog-content"] {
   @apply sm:max-w-[504px] max-h-[92dvh] overflow-auto;
 }
+[data-slot="dialog-content"].actor-editor {
+  @apply flex flex-col sm:max-w-3xl overflow-hidden;
+}
 [data-slot="dialog-title"],
 [data-slot="sheet-title"]:not(.sr-only) {
   @apply text-xl font-semibold p-5 border-b;

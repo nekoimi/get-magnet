@@ -8,6 +8,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { success } from "@/components/ui/toast";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { ProfileEditor, profileFrom } from "./ActorProfile";
 import { Input } from "@/components/ui/input";
 import {
   api,
@@ -67,9 +68,10 @@ export function ActorEditor({
         if (!v && !busy) close();
       }}
     >
-      <DialogContent>
+      <DialogContent className="actor-editor">
         <DialogTitle>{actor ? "编辑演员" : "新建演员"}</DialogTitle>
         <form
+          className="flex min-h-0 flex-col"
           onSubmit={async (e) => {
             e.preventDefault();
             const form = new FormData(e.currentTarget);
@@ -88,6 +90,7 @@ export function ActorEditor({
                   aliases,
                   name_locked: form.has("lock"),
                   biography: form.get("biography"),
+                  profile: profileFrom(form),
                   remark: form.get("remark"),
                 },
                 undefined,
@@ -103,7 +106,7 @@ export function ActorEditor({
             }
           }}
         >
-          <div className="grid gap-5 p-6">
+          <div className="grid gap-5 p-6 overflow-y-auto min-h-0">
             <label className="field">
               显示名称
               <Input
@@ -132,15 +135,7 @@ export function ActorEditor({
                 placeholder="多个别名用逗号分隔"
               />
             </label>
-            <label className="field">
-              简介
-              <textarea
-                name="biography"
-                className="min-h-20 resize-y border border-input p-3"
-                maxLength={2000}
-                defaultValue={actor?.biography}
-              />
-            </label>
+            <ProfileEditor actor={actor} />
             <label className="field">
               备注
               <textarea
@@ -155,13 +150,13 @@ export function ActorEditor({
                 修改显示名称会同步更新资料库和导出内容。站点原名保持不变。
               </p>
             ) : null}
-            {error && (
-              <p role="alert" className="text-destructive">
-                {error}
-              </p>
-            )}
           </div>
-          <div className="form-footer">
+          {error && (
+            <p role="alert" className="text-destructive px-6 py-2">
+              {error}
+            </p>
+          )}
+          <div className="form-footer shrink-0">
             <Button type="button" variant="outline" onClick={close}>
               取消
             </Button>

@@ -51,7 +51,7 @@ import {
 } from "./Series";
 import { CollectionViews, useBookmarks } from "./Bookmarks";
 import { Favorite } from "./ActorActions";
-import { ActorDetail } from "./ActorDetail";
+import { openActor, actorOrigin, restoreScroll } from "./lib/actorRoute";
 import { ActorPicker } from "./ActorEditor";
 
 function origins(it: Item) {
@@ -260,8 +260,8 @@ export function Library({
   const { page, size, ...filter } = query;
   const [seriesId, viewSeries] = useState<number>(),
     [editSeries, setEditSeries] = useState(false);
-  const [actorId, viewActor] = useState<number>(),
-    [picking, pick] = useState(false),
+  const viewActor = (id: number) => openActor(id, { itemId: item?.id });
+  const [picking, pick] = useState(false),
     [editing, edit] = useState(false),
     [actorName, showActor] = useState("");
   const bookmarks = useBookmarks(({ id, bookmarked_at }) => {
@@ -310,10 +310,25 @@ export function Library({
     reportFavorite("");
   }, [item?.id]);
 
+  useEffect(() => {
+    const itemId = actorOrigin()?.itemId;
+    if (!itemId) return;
+    const ac = new AbortController();
+    api<Item>("/items/" + itemId, undefined, ac.signal)
+      .then((v) => {
+        if (!ac.signal.aborted) details(v);
+      })
+      .catch((e) => {
+        if (!ac.signal.aborted) setError(message(e));
+      });
+    return () => ac.abort();
+  }, []);
+  useEffect(() => {
+    if (result) restoreScroll();
+  }, [result]);
   function returnToItem() {
     if (!item) return;
     viewSeries(undefined);
-    viewActor(undefined);
     api<Item>("/items/" + item.id)
       .then((updated) =>
         details((prev) => (prev?.id === updated.id ? updated : prev)),
@@ -339,7 +354,7 @@ export function Library({
       if (v) params.set(k, String(v));
     }
     if (!location.hash || location.hash.startsWith("#library")) {
-      history.replaceState(null, "", "#library?" + params);
+      history.replaceState(history.state, "", "#library?" + params);
     }
     const a = new AbortController();
     setError("");
@@ -916,7 +931,7 @@ export function Library({
         )}
       </div>
       <Sheet
-        open={!!item && !actorId && !seriesId}
+        open={!!item && !seriesId}
         onOpenChange={(v) => {
           if (!v) details(undefined);
         }}
@@ -1180,13 +1195,13 @@ export function Library({
                 <Button onClick={() => copy([item.links[0]])}>复制优选</Button>
               </div>
               {toast}
-              {!actorId && !seriesId && bookmarks.toast}
+              {!seriesId && bookmarks.toast}
             </>
           )}
         </SheetContent>
       </Sheet>
       {!item && toast}
-      {!item && !actorId && !seriesId && bookmarks.toast}
+      {!item && !seriesId && bookmarks.toast}
       {seriesId && (
         <SeriesDetail
           key={seriesId}
@@ -1218,28 +1233,7 @@ export function Library({
           }}
         />
       )}
-      {actorId && (
-        <ActorDetail
-          bookmarks={bookmarks}
-          id={actorId}
-          catalog={catalog}
-          configured={configured}
-          version={version}
-          merged={(id) => {
-            if (currentActor === actorId) change({ actor_id: id });
-            viewActor(id);
-          }}
-          back={item ? returnToItem : undefined}
-          close={() => {
-            viewActor(undefined);
-            details(undefined);
-          }}
-          changed={() => {
-            retry((v) => v + 1);
-            refresh();
-          }}
-        />
-      )}
+
       {picking && (
         <ActorPicker
           close={() => pick(false)}

@@ -37,7 +37,27 @@ export type Catalog = {
   sources: Source[];
 };
 export type ActorSummary = { id: number; name: string; favorite: boolean };
+export type ActorInfo = {
+  romanized_name: string;
+  kana: string;
+  birthday: string;
+  birthplace: string;
+  blood_type: string;
+  height_cm: number | null;
+  weight_kg: number | null;
+  bust_cm: number | null;
+  waist_cm: number | null;
+  hip_cm: number | null;
+  cup: string;
+  agency: string;
+  debut_date: string;
+  activity: string;
+  hobbies: string;
+  skills: string;
+  locked_fields: string[];
+};
 export type Actor = ActorSummary & {
+  profile?: ActorInfo;
   aliases: string[];
   name_locked: boolean;
   unread: number;
@@ -58,6 +78,8 @@ export type Actor = ActorSummary & {
   }[];
 };
 export type ActorDetailData = Actor & {
+  bookmarked_count: number;
+  series: { id: number; name: string; item_count: number }[];
   name_history: {
     name: string;
     source: string;

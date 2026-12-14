@@ -93,13 +93,15 @@ func (h handler) actors(api *mux.Router) {
 			Aliases    []string
 			Remark     string
 			Biography  string
-			NameLocked *bool `json:"name_locked"`
+			NameLocked *bool            `json:"name_locked"`
+			Info       *model.ActorInfo `json:"profile"`
 		}
 		if !parse(w, r, &input) {
 			return
 		}
 		a := model.Actor{Biography: strings.TrimSpace(input.Biography), ActorSummary: model.ActorSummary{ID: id(r), Name: strings.TrimSpace(input.Name)}, Remark: strings.TrimSpace(input.Remark), Aliases: []string{}}
 		a.NameLocked = input.NameLocked == nil || *input.NameLocked
+		a.Info = input.Info
 		if len([]rune(a.Biography)) > 2000 {
 			http.Error(w, "简介不超过 2000 字", 400)
 			return
