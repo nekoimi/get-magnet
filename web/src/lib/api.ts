@@ -66,7 +66,11 @@ export type ActorDetailData = Actor & {
   categories: { id: number; name: string; item_count: number }[];
   recent: Pick<Item, "id" | "number" | "title" | "created" | "bookmarked_at">[];
 };
-export type SeriesSummary = { id: number; name: string };
+export type SeriesSummary = {
+  id: number;
+  name: string;
+  favorited_at: string | null;
+};
 export type Series = SeriesSummary & {
   studio: string;
   aliases: string[];
@@ -149,6 +153,7 @@ export const isActive = (run?: Run) =>
   run?.status === "running" || run?.status === "waiting_age";
 export type Filter = {
   series_id: number;
+  favorite_series: boolean;
   bookmarked: boolean;
   favorite_actor: boolean;
   actor_id: number;

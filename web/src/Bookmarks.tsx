@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { RiBookmarkFill, RiBookmarkLine, RiFilmLine } from "@remixicon/react";
+import {
+  RiBookmarkFill,
+  RiBookmarkLine,
+  RiFilmLine,
+  RiStackLine,
+  RiStackFill,
+} from "@remixicon/react";
 import { Button } from "@/components/ui/button";
 import { api, message, type Item } from "@/lib/api";
 
@@ -95,12 +101,14 @@ export function useBookmarks(changed?: (film: Film) => void) {
   return { button, toast, revision };
 }
 
-export function FilmViews({
+export function CollectionViews({
+  series = false,
   saved,
   allCount,
   savedCount,
   change,
 }: {
+  series?: boolean;
   saved: boolean;
   allCount?: number;
   savedCount?: number;
@@ -110,10 +118,16 @@ export function FilmViews({
     <div
       className="flex gap-5 sm:gap-7 mb-4 border-b"
       role="group"
-      aria-label="影片视图"
+      aria-label={series ? "系列视图" : "影片视图"}
     >
       {[false, true].map((only) => {
-        const Icon = only ? RiBookmarkLine : RiFilmLine;
+        const Icon = series
+          ? only
+            ? RiStackFill
+            : RiStackLine
+          : only
+            ? RiBookmarkLine
+            : RiFilmLine;
         return (
           <button
             key={String(only)}
@@ -129,7 +143,7 @@ export function FilmViews({
             }
           >
             <Icon size={18} aria-hidden />
-            {only ? "收藏影片" : "全部影片"}
+            {(only ? "收藏" : "全部") + (series ? "系列" : "影片")}
             <span className="font-mono text-xs tabular-nums">
               {(only ? savedCount : allCount) ?? "—"}
             </span>

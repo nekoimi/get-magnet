@@ -57,6 +57,7 @@ function setup(
     },
     { id: 8, name: "旅途来信", studio: "", aliases: [], sources: [] },
   ];
+  const followed = new Set<number>();
   let manual: number[] | undefined;
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     const actor = {
@@ -88,7 +89,20 @@ function setup(
       );
       return Response.json({ data: true });
     }
-    const series = groups.filter((g) => (manual ?? [7]).includes(g.id));
+    const seriesAction = path.match(/^\/api\/series\/(\d+)\/favorite$/);
+    if (seriesAction && init.method === "PATCH") {
+      const id = Number(seriesAction[1]);
+      if (JSON.parse(String(init.body)).favorite) followed.add(id);
+      else followed.delete(id);
+      return Response.json({
+        data: { favorited_at: followed.has(id) ? item.created : null },
+      });
+    }
+    const summaries = groups.map((g) => ({
+      ...g,
+      favorited_at: followed.has(g.id) ? item.created : null,
+    }));
+    const series = summaries.filter((g) => (manual ?? [7]).includes(g.id));
     const film = {
       ...item,
       actors: cast,
@@ -96,15 +110,23 @@ function setup(
       series,
       series_locked: manual !== undefined,
     };
-    const directory = groups.map((g) => ({
+    const directory = summaries.map((g) => ({
       ...g,
       item_count: series.includes(g) ? 1 : 0,
       bookmarked_count: series.includes(g) && bookmarked_at ? 1 : 0,
     }));
-    if (path.startsWith("/api/series?"))
+    if (path.startsWith("/api/series?")) {
+      const favorites = directory.filter((g) => g.favorited_at);
+      const entries = path.includes("favorite=true") ? favorites : directory;
       return Response.json({
-        data: { series: directory, total: directory.length },
+        data: {
+          series: entries,
+          total: entries.length,
+          all_total: directory.length,
+          favorite_total: favorites.length,
+        },
       });
+    }
     if (path === "/api/series/backfill")
       return Response.json({
         data: init.method === "GET" ? { sample: 3 } : { id: 20, created: true },
@@ -144,6 +166,8 @@ function setup(
         new URL(path, location.origin).searchParams.get("series_id"),
       );
       const match =
+        (!path.includes("favorite_series=true") ||
+          series.some((g) => g.favorited_at)) &&
         (!group || series.some((g) => g.id === group)) &&
         (!path.includes("favorite_actor=true") || liked);
       const items =
@@ -158,6 +182,7 @@ function setup(
           bookmarked_total: match && bookmarked_at ? 1 : 0,
           has_bookmarks: !!bookmarked_at,
           favorite_total: liked ? items.length : 0,
+          has_favorite_series: followed.size > 0,
           has_favorites: liked,
         },
       });
@@ -999,4 +1024,80 @@ test("新建、编辑系列并提交历史补全", async () => {
     ([path, init]) => path === "/api/series/backfill" && init.method === "POST",
   );
   expect(JSON.parse(String(req?.[1].body))).toEqual({ source: "sample" });
+});
+
+test("系列收藏独立于影片，切换视图后在详情取消最后一个收藏", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#series");
+  const { user, fetcher } = setup([], false, item.actors, item.created);
+  await user.click(await screen.findByLabelText("收藏系列 沿途风景"));
+  const tabs = within(screen.getByRole("group", { name: "系列视图" }));
+  await user.click(await tabs.findByRole("button", { name: /收藏系列.*1/ }));
+  await user.click(await screen.findByText("沿途风景"));
+  expect(screen.queryByText("旅途来信")).toBeNull();
+  const detail = within(await screen.findByRole("dialog"));
+  expect(await detail.findByText("库内 1 部 · 已收藏 1 部影片")).toBeTruthy();
+  await user.click(detail.getByLabelText("取消收藏系列 沿途风景"));
+  await detail.findByLabelText("收藏系列 沿途风景");
+  expect(detail.getByLabelText("取消收藏影片 ABC-01")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await screen.findByText(/还没有收藏系列/);
+  expect(
+    fetcher.mock.calls
+      .filter(([p]) => p === "/api/series/7/favorite")
+      .map(([, init]) => JSON.parse(String(init.body))),
+  ).toEqual([{ favorite: true }, { favorite: false }]);
+  expect(fetcher.mock.calls.some(([p]) => p.endsWith("/bookmark"))).toBe(false);
+});
+test("影片详情收藏次要系列后优先显示，系列筛选和导出沿用收藏影片条件", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#library?bookmarked=true&category_id=1");
+  const { user, fetcher } = setup([], false, item.actors, item.created);
+  await user.click(await screen.findByText("沿海公路"));
+  await user.click(await screen.findByText("修改系列"));
+  await user.click(await screen.findByText("旅途来信"));
+  await user.click(screen.getByText("保存归属"));
+  await user.click(await screen.findByLabelText("收藏系列 旅途来信"));
+  await screen.findByLabelText("取消收藏系列 旅途来信");
+  await user.keyboard("{Escape}");
+  await screen.findByTitle("已收藏系列 · 旅途来信");
+  await user.click(screen.getByText("全部系列"));
+  await user.click(await screen.findByText("已收藏系列的影片"));
+  await screen.findByText("沿海公路");
+  expect(location.hash).toContain("favorite_series=true");
+  URL.createObjectURL = vi.fn(() => "blob:test");
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await user.click(screen.getByText("导出"));
+  await user.click(await screen.findByText("确认导出"));
+  const req = fetcher.mock.calls.find(([p]) => p === "/api/items/export");
+  expect(JSON.parse(String(req?.[1].body))).toMatchObject({
+    favorite_series: true,
+    series_id: 0,
+    bookmarked: true,
+    category_id: 1,
+  });
+  await user.click(await screen.findByText("沿海公路"));
+  await user.click(await screen.findByLabelText("取消收藏系列 旅途来信"));
+  await screen.findByText("还没有收藏系列");
+  expect(
+    within(screen.getByLabelText("所属系列")).getByLabelText(
+      "收藏系列 旅途来信",
+    ),
+  ).toBeTruthy();
+});
+test("系列收藏失败时保持原状态并可重试", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#series");
+  const { user, fetcher } = setup();
+  const button = await screen.findByLabelText("收藏系列 沿途风景");
+  fetcher.mockResolvedValueOnce(new Response("系列保存失败", { status: 500 }));
+  await user.click(button);
+  await screen.findByText("系列保存失败");
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  await user.click(button);
+  await screen.findByLabelText("取消收藏系列 沿途风景");
+  await user.click(screen.getByText("查看已收藏系列的影片"));
+  await screen.findByText("沿海公路");
+  expect(location.hash).toContain("favorite_series=true");
 });

@@ -58,3 +58,45 @@ func TestSeriesIdentityAndManualOverride(t *testing.T) {
 	}
 	check(false, 1, 2)
 }
+
+func TestUpgradeSeriesFavorites(t *testing.T) {
+	s := Store{DB: isolatedDB(t)}
+	ctx := t.Context()
+	seed := model.Task{Name: "sample", Source: "one", URL: "https://one.test/list", Pages: 1}
+	// Hold migration 010 until there is an existing manual series, film and bookmark.
+	if _, err := s.Exec(`CREATE TABLE schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
+ INSERT INTO schema_migrations(version) VALUES('010_series_favorites.sql')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Init(seed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Exec(`INSERT INTO series(name) VALUES('旧系列');
+ INSERT INTO items(origin,path,source_url,number,normalized_number,title,actors,category_id,series_locked,bookmarked_at)
+ SELECT 'one','/film','https://one.test/film','ABC-01','ABC-01','film','',id,true,now() FROM categories WHERE is_system;
+ INSERT INTO item_series(item_id,series_id) VALUES(1,1);
+ DELETE FROM schema_migrations WHERE version='010_series_favorites.sql'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Init(seed); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.Series(ctx, SeriesFilter{Limit: 1})
+	if err != nil || page.FavoriteTotal != 0 || len(page.Series) != 1 || page.Series[0].Bookmarked != 1 || page.Series[0].FavoritedAt != nil {
+		t.Fatal(page, err)
+	}
+	at, err := s.SetSeriesFavorite(ctx, 1, true)
+	if err != nil || at == nil {
+		t.Fatal(at, err)
+	}
+	if _, err = s.SaveSeries(ctx, model.Series{SeriesSummary: model.SeriesSummary{ID: 1, Name: "新名称"}, Aliases: []string{"曾用名"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Init(seed); err != nil {
+		t.Fatal(err)
+	}
+	page, err = s.Series(ctx, SeriesFilter{Q: "曾用名", Favorite: true, Limit: 1})
+	if err != nil || page.Total != 1 || len(page.Series) != 1 || page.Series[0].FavoritedAt == nil || !at.Equal(*page.Series[0].FavoritedAt) || page.Series[0].Bookmarked != 1 {
+		t.Fatal(page, err)
+	}
+}

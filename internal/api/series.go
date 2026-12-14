@@ -8,27 +8,46 @@ import (
 	"github.com/nekoimi/get-magnet/internal/collect"
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/pkg/respond"
+	"github.com/nekoimi/get-magnet/internal/store"
 )
 
 func (h handler) series(api *mux.Router) {
 	const path = "/series/{id:[1-9][0-9]{0,17}}"
 	api.HandleFunc("/series", func(w http.ResponseWriter, r *http.Request) {
 		limit, offset := pagination(r)
-		list, total, e := h.db.Series(r.Context(), 0, r.URL.Query().Get("q"), limit, offset)
-		result(w, map[string]any{"series": list, "total": total}, e)
+		q := r.URL.Query()
+		page, e := h.db.Series(r.Context(), store.SeriesFilter{
+			Q: q.Get("q"), Favorite: q.Get("favorite") == "1" || q.Get("favorite") == "true",
+			Limit: limit, Offset: offset,
+		})
+		result(w, page, e)
 	}).Methods("GET")
 	api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-		list, _, e := h.db.Series(r.Context(), id(r), "", 1, 0)
+		page, e := h.db.Series(r.Context(), store.SeriesFilter{ID: id(r), Limit: 1})
 		if e != nil {
 			fail(w, e)
 			return
 		}
-		if len(list) == 0 {
+		if len(page.Series) == 0 {
 			http.NotFound(w, r)
 			return
 		}
-		respond.Ok(w, list[0])
+		respond.Ok(w, page.Series[0])
 	}).Methods("GET")
+	api.HandleFunc(path+"/favorite", func(w http.ResponseWriter, r *http.Request) {
+		var v struct {
+			Favorite *bool `json:"favorite"`
+		}
+		if !parse(w, r, &v) {
+			return
+		}
+		if v.Favorite == nil {
+			http.Error(w, "请指定系列收藏状态", 400)
+			return
+		}
+		at, e := h.db.SetSeriesFavorite(r.Context(), id(r), *v.Favorite)
+		result(w, map[string]any{"favorited_at": at}, e)
+	}).Methods("PATCH")
 	save := func(w http.ResponseWriter, r *http.Request) {
 		var v model.Series
 		if !parse(w, r, &v) {

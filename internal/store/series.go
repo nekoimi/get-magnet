@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 	"github.com/nekoimi/get-magnet/internal/model"
@@ -96,37 +97,65 @@ func (s Store) SaveSeries(ctx context.Context, v model.Series) (int64, error) {
 const seriesMatches = `(strpos(lower(g.name||' '||g.studio||' '||array_to_string(g.aliases,' ')),lower($1))>0
  OR EXISTS(SELECT 1 FROM series_sources ss WHERE ss.series_id=g.id AND strpos(lower(ss.name),lower($1))>0))`
 
-func (s Store) Series(ctx context.Context, id int64, query string, limit, offset int) ([]model.Series, int, error) {
+func (s Store) SetSeriesFavorite(ctx context.Context, id int64, favorite bool) (*time.Time, error) {
+	var at *time.Time
+	err := s.QueryRowContext(ctx, `UPDATE series SET favorited_at =
+ CASE WHEN $2 THEN coalesce(favorited_at, now()) END
+ WHERE id=$1 RETURNING favorited_at`, id, favorite).Scan(&at)
+	return at, err
+}
+
+type SeriesFilter struct {
+	ID            int64
+	Q             string
+	Favorite      bool
+	Limit, Offset int
+}
+
+type SeriesPage struct {
+	Series        []model.Series `json:"series"`
+	Total         int            `json:"total"`
+	AllTotal      int            `json:"all_total"`
+	FavoriteTotal int            `json:"favorite_total"`
+}
+
+func (s Store) Series(ctx context.Context, f SeriesFilter) (SeriesPage, error) {
 	where := ` FROM series g WHERE ($2::bigint=0 OR g.id=$2) AND ($1='' OR ` + seriesMatches + `)`
-	query = strings.TrimSpace(query)
-	var total int
-	if err := s.QueryRowContext(ctx, "SELECT count(*)"+where, query, id).Scan(&total); err != nil {
-		return nil, 0, err
+	query := strings.TrimSpace(f.Q)
+	page := SeriesPage{Series: []model.Series{}}
+	if err := s.QueryRowContext(ctx, "SELECT count(*),count(g.favorited_at)"+where, query, f.ID).Scan(&page.AllTotal, &page.FavoriteTotal); err != nil {
+		return page, err
 	}
-	rows, err := s.QueryContext(ctx, `WITH page AS (SELECT g.*`+where+` ORDER BY g.id DESC LIMIT $3 OFFSET $4)
- SELECT p.id,p.name,p.aliases,p.studio,
+	page.Total = page.AllTotal
+	order := "id DESC"
+	if f.Favorite {
+		where += " AND g.favorited_at IS NOT NULL"
+		order = "favorited_at DESC,id DESC"
+		page.Total = page.FavoriteTotal
+	}
+	rows, err := s.QueryContext(ctx, `WITH page AS (SELECT g.*`+where+` ORDER BY `+order+` LIMIT $3 OFFSET $4)
+ SELECT p.id,p.name,p.aliases,p.studio,p.favorited_at,
  coalesce((SELECT json_agg(json_build_object('source',s.source,'external_id',s.external_id,'name',s.name,'url',s.url) ORDER BY s.id)
  FROM series_sources s WHERE s.series_id=p.id),'[]'),
  count(i.id),count(i.bookmarked_at)
  FROM page p LEFT JOIN visible_series v ON p.id=v.series_id LEFT JOIN items i ON v.item_id=i.id
- GROUP BY p.id,p.name,p.aliases,p.studio ORDER BY p.id DESC`, query, id, limit, offset)
+ GROUP BY p.id,p.name,p.aliases,p.studio,p.favorited_at ORDER BY `+order, query, f.ID, f.Limit, f.Offset)
 	if err != nil {
-		return nil, 0, err
+		return page, err
 	}
 	defer rows.Close()
-	out := []model.Series{}
 	for rows.Next() {
 		var g model.Series
 		var sources []byte
-		if err = rows.Scan(&g.ID, &g.Name, pq.Array(&g.Aliases), &g.Studio, &sources, &g.Count, &g.Bookmarked); err != nil {
-			return nil, 0, err
+		if err = rows.Scan(&g.ID, &g.Name, pq.Array(&g.Aliases), &g.Studio, &g.FavoritedAt, &sources, &g.Count, &g.Bookmarked); err != nil {
+			return page, err
 		}
 		if err = json.Unmarshal(sources, &g.Sources); err != nil {
-			return nil, 0, err
+			return page, err
 		}
-		out = append(out, g)
+		page.Series = append(page.Series, g)
 	}
-	return out, total, rows.Err()
+	return page, rows.Err()
 }
 
 const pendingSeries = ` FROM item_sources s JOIN items i ON i.id=s.item_id

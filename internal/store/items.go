@@ -149,19 +149,20 @@ const hasFavoriteActor = `items.id IN (
 )`
 
 type Filter struct {
-	SeriesID      int64   `json:"series_id"`
-	Bookmarked    bool    `json:"bookmarked"`
-	FavoriteActor bool    `json:"favorite_actor"`
-	Unread        bool    `json:"unread"`
-	ActorID       int64   `json:"actor_id"`
-	CategoryID    int64   `json:"category_id"`
-	TaskID        int64   `json:"task_id"`
-	Source        string  `json:"source"`
-	Q             string  `json:"q"`
-	From          string  `json:"from"`
-	Until         string  `json:"until"`
-	Run           int64   `json:"run"`
-	IDs           []int64 `json:"ids"`
+	FavoriteSeries bool    `json:"favorite_series"`
+	SeriesID       int64   `json:"series_id"`
+	Bookmarked     bool    `json:"bookmarked"`
+	FavoriteActor  bool    `json:"favorite_actor"`
+	Unread         bool    `json:"unread"`
+	ActorID        int64   `json:"actor_id"`
+	CategoryID     int64   `json:"category_id"`
+	TaskID         int64   `json:"task_id"`
+	Source         string  `json:"source"`
+	Q              string  `json:"q"`
+	From           string  `json:"from"`
+	Until          string  `json:"until"`
+	Run            int64   `json:"run"`
+	IDs            []int64 `json:"ids"`
 }
 
 func (f Filter) Where() (string, []any, error) {
@@ -213,6 +214,10 @@ func (f Filter) baseWhere() (string, []any, error) {
 	if f.FavoriteActor {
 		w += " AND " + hasFavoriteActor
 	}
+	if f.FavoriteSeries {
+		w += ` AND items.id IN (SELECT vs.item_id FROM visible_series vs
+ JOIN series g ON g.id=vs.series_id WHERE g.favorited_at IS NOT NULL)`
+	}
 	if f.SeriesID > 0 {
 		add("EXISTS(SELECT 1 FROM visible_series vs WHERE vs.item_id=items.id AND vs.series_id=$%d)", f.SeriesID)
 	}
@@ -248,12 +253,13 @@ func (s Store) Items(ctx context.Context, f Filter, limit, offset int, visit fun
 }
 
 type ItemCounts struct {
-	AllTotal        int
-	BookmarkedTotal int
-	HasBookmarks    bool
-	Total           int
-	FavoriteTotal   int
-	HasFavorites    bool
+	AllTotal          int
+	BookmarkedTotal   int
+	HasBookmarks      bool
+	Total             int
+	FavoriteTotal     int
+	HasFavoriteSeries bool
+	HasFavorites      bool
 }
 
 func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int, visit func(model.Item) error) (ItemCounts, error) {
@@ -272,7 +278,7 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
  'task',coalesce(r.task_name,''),'run_id',coalesce(s.run_id,0),
  'cast',coalesce((SELECT array_agg(c.name ORDER BY c.position) FROM item_source_actors c WHERE c.source_id=s.id),string_to_array(s.original_cast,', '))) ORDER BY s.collected_at,s.id)
  FROM item_sources s LEFT JOIN collection_runs r ON r.id=s.run_id WHERE s.item_id=items.id),
- series_locked,COALESCE((SELECT json_agg(json_build_object('id',g.id,'name',g.name) ORDER BY g.id)
+ series_locked,COALESCE((SELECT json_agg(json_build_object('id',g.id,'name',g.name,'favorited_at',g.favorited_at) ORDER BY g.id)
  FROM visible_series vs JOIN series g ON g.id=vs.series_id WHERE vs.item_id=items.id),'[]'),
  created_at,bookmarked_at,category_locked,(SELECT max(last_checked_at) FROM item_sources WHERE item_id=items.id),category_id,
  (SELECT name FROM categories WHERE id=items.category_id),coalesce(task_id,0),
@@ -293,10 +299,11 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 		}
 		countQuery := `SELECT count(*),count(bookmarked_at),` + favoriteCount + `,
  EXISTS (SELECT 1 FROM actors WHERE favorite AND merged_into IS NULL),
+ EXISTS (SELECT 1 FROM series WHERE favorited_at IS NOT NULL),
  EXISTS (SELECT 1 FROM items WHERE bookmarked_at IS NOT NULL)
  FROM items` + base
 		if err = s.QueryRowContext(ctx, countQuery, args...).Scan(
-			&counts.AllTotal, &counts.BookmarkedTotal, &counts.FavoriteTotal, &counts.HasFavorites, &counts.HasBookmarks,
+			&counts.AllTotal, &counts.BookmarkedTotal, &counts.FavoriteTotal, &counts.HasFavorites, &counts.HasFavoriteSeries, &counts.HasBookmarks,
 		); err != nil {
 			return counts, err
 		}

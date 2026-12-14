@@ -1,5 +1,7 @@
 package model
 
+import "time"
+
 type SeriesRef struct {
 	Source     string `json:"source"`
 	ExternalID string `json:"external_id"`
@@ -9,8 +11,9 @@ type SeriesRef struct {
 }
 
 type SeriesSummary struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	FavoritedAt *time.Time `json:"favorited_at"`
+	ID          int64      `json:"id"`
+	Name        string     `json:"name"`
 }
 
 type Series struct {

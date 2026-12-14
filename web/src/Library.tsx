@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  RiStackLine,
+  RiStackFill,
   RiArrowDownLine,
   RiBookmarkLine,
   RiBookmarkFill,
@@ -40,9 +40,16 @@ import {
   type Item,
   type Catalog,
   type ActorSummary,
+  type SeriesSummary,
 } from "@/lib/api";
-import { SeriesDetail, SeriesFilter, MembershipEditor } from "./Series";
-import { FilmViews, useBookmarks } from "./Bookmarks";
+import {
+  SeriesIcon,
+  SeriesFavorite,
+  SeriesDetail,
+  SeriesFilter,
+  MembershipEditor,
+} from "./Series";
+import { CollectionViews, useBookmarks } from "./Bookmarks";
 import { Favorite } from "./ActorActions";
 import { ActorDetail } from "./ActorDetail";
 import { ActorPicker } from "./ActorEditor";
@@ -60,7 +67,49 @@ type Result = {
   total: number;
   favorite_total: number;
   has_favorites: boolean;
+  has_favorite_series: boolean;
 };
+
+function SeriesPreview({
+  item,
+  viewSeries,
+  showItem,
+}: {
+  item: Item;
+  viewSeries: (id: number) => void;
+  showItem: () => void;
+}) {
+  if (!item.series?.length) return null;
+  const group = item.series.find((g) => g.favorited_at) ?? item.series[0];
+  return (
+    <div className="flex gap-2 items-center text-xs mt-0.5 text-muted-foreground">
+      <button
+        className={
+          "min-w-0 flex items-center gap-1 hover:text-link " +
+          (group.favorited_at ? "text-link" : "")
+        }
+        title={
+          (group.favorited_at ? "已收藏系列" : "查看同系列影片") +
+          " · " +
+          group.name
+        }
+        onClick={() => viewSeries(group.id)}
+      >
+        <SeriesIcon group={group} />
+        <span className="truncate">{group.name}</span>
+      </button>
+      {item.series.length > 1 && (
+        <button
+          className="hover:text-link"
+          aria-label="查看全部所属系列"
+          onClick={showItem}
+        >
+          +{item.series.length - 1}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function CastPreview({
   item,
@@ -130,6 +179,7 @@ function CastPreview({
 }
 
 const empty: Omit<Filter, "bookmarked"> = {
+  favorite_series: false,
   favorite_actor: false,
   q: "",
   from: "",
@@ -144,13 +194,17 @@ const empty: Omit<Filter, "bookmarked"> = {
 };
 function initial(route: string) {
   const p = new URLSearchParams(route.split("?")[1]);
+  const favorite_series = ["true", "1"].includes(
+    p.get("favorite_series") || "",
+  );
   return {
+    favorite_series,
     bookmarked: ["true", "1"].includes(p.get("bookmarked") || ""),
     favorite_actor: ["true", "1"].includes(p.get("favorite_actor") || ""),
     unread:
       !!Number(p.get("actor_id")) &&
       ["1", "true"].includes(p.get("unread") || ""),
-    series_id: Number(p.get("series_id")) || 0,
+    series_id: favorite_series ? 0 : Number(p.get("series_id")) || 0,
     actor_id: Number(p.get("actor_id")) || 0,
     category_id: Number(p.get("category_id")) || 0,
     task_id: Number(p.get("task_id")) || 0,
@@ -210,6 +264,15 @@ export function Library({
     details((prev) => prev && update(prev));
     setResult((prev) => prev && { ...prev, items: prev.items.map(update) });
   });
+  function seriesChanged(group: SeriesSummary) {
+    const update = (it: Item) => ({
+      ...it,
+      series: it.series.map((g) => (g.id === group.id ? group : g)),
+    });
+    details((prev) => prev && update(prev));
+    setResult((prev) => prev && { ...prev, items: prev.items.map(update) });
+    retry((v) => v + 1);
+  }
   const currentActor = filter.actor_id;
   useEffect(() => {
     showActor("");
@@ -351,6 +414,7 @@ export function Library({
     filter.run ||
     filter.source ||
     filter.series_id ||
+    filter.favorite_series ||
     filter.actor_id ||
     filter.favorite_actor ||
     filter.category_id ||
@@ -362,7 +426,7 @@ export function Library({
   }
   return (
     <>
-      <FilmViews
+      <CollectionViews
         saved={filter.bookmarked}
         allCount={result?.all_total}
         savedCount={result?.bookmarked_total}
@@ -474,7 +538,10 @@ export function Library({
         <SeriesFilter
           id={filter.series_id}
           version={version}
-          change={(series_id) => change({ series_id })}
+          favorite={filter.favorite_series}
+          change={(series_id, favorite_series) =>
+            change({ series_id, favorite_series })
+          }
         />
         <select
           aria-label="资料来源"
@@ -594,7 +661,15 @@ export function Library({
             ) : (
               <>
                 <RiSearchLine size={28} className="text-muted-foreground" />
-                {filter.favorite_actor && !result.has_favorites ? (
+                {filter.favorite_series && !result.has_favorite_series ? (
+                  <>
+                    <h3>还没有收藏系列</h3>
+                    <p className="hint">收藏系列后，相关影片会出现在这里。</p>
+                    <a href="#series" className="text-link hover:underline">
+                      管理收藏系列
+                    </a>
+                  </>
+                ) : filter.favorite_actor && !result.has_favorites ? (
                   <>
                     <h3>还没有收藏演员</h3>
                     <p className="hint">
@@ -696,29 +771,11 @@ export function Library({
                         </span>
                         {it.title}
                       </button>
-                      {!!it.series?.length && (
-                        <div className="flex gap-2 items-center text-xs mt-0.5 text-muted-foreground">
-                          <button
-                            className="min-w-0 flex items-center gap-1 hover:text-link"
-                            title={"查看同系列影片 · " + it.series[0].name}
-                            onClick={() => viewSeries(it.series[0].id)}
-                          >
-                            <RiStackLine size={14} className="shrink-0" />
-                            <span className="truncate">
-                              {it.series[0].name}
-                            </span>
-                          </button>
-                          {it.series.length > 1 && (
-                            <button
-                              className="hover:text-link"
-                              aria-label="查看全部所属系列"
-                              onClick={() => details(it)}
-                            >
-                              +{it.series.length - 1}
-                            </button>
-                          )}
-                        </div>
-                      )}
+                      <SeriesPreview
+                        item={it}
+                        viewSeries={viewSeries}
+                        showItem={() => details(it)}
+                      />
                       <CastPreview
                         item={it}
                         compact
@@ -780,6 +837,12 @@ export function Library({
                 <RiBookmarkFill size={15} aria-hidden className="text-link" />
                 收藏影片
               </span>
+              {result.has_favorite_series && (
+                <span className="hidden xl:inline-flex items-center gap-1 text-xs ml-3">
+                  <RiStackFill size={15} aria-hidden className="text-link" />
+                  收藏系列
+                </span>
+              )}
               {result.favorite_total > 0 && (
                 <span className="hidden lg:inline-flex items-center gap-1 text-xs ml-3">
                   <RiStarFill
@@ -902,14 +965,19 @@ export function Library({
                   </div>
                   {item.series?.length ? (
                     item.series.map((g) => (
-                      <button
+                      <div
                         key={g.id}
-                        className="flex gap-2 items-center text-link text-left py-1 hover:underline"
-                        onClick={() => viewSeries(g.id)}
+                        className="flex items-center justify-between gap-3 py-1"
                       >
-                        <RiStackLine size={16} className="shrink-0" />
-                        {g.name}
-                      </button>
+                        <button
+                          className="min-w-0 flex gap-2 items-center text-link text-left py-1 hover:underline"
+                          onClick={() => viewSeries(g.id)}
+                        >
+                          <SeriesIcon group={g} />
+                          <span className="min-w-0 break-words">{g.name}</span>
+                        </button>
+                        <SeriesFavorite group={g} changed={seriesChanged} />
+                      </div>
                     ))
                   ) : (
                     <p className="hint">

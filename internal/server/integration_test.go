@@ -406,6 +406,8 @@ func TestIntegration(t *testing.T) {
 	}{
 		{bookmarkURL, `{}`, 400},
 		{bookmarkURL, `{"bookmarked":false,"restore_at":"2025-03-02T01:02:03Z"}`, 400},
+		{"/api/series/1/favorite", `{}`, 400},
+		{"/api/series/99999/favorite", `{"favorite":true}`, 404},
 		{"/api/items/99999/bookmark", `{"bookmarked":true}`, 404},
 	} {
 		req := httptest.NewRequest("PATCH", tc.path, strings.NewReader(tc.body))
@@ -698,8 +700,45 @@ func TestIntegration(t *testing.T) {
 	if v := films("series_id=2"); v.Total != 1 || len(v.Items[0].Series) != 2 || !v.Items[0].SeriesLocked {
 		t.Fatal(v)
 	}
+	const favoriteSeries = "favorite_series=true"
+	if v := films(favoriteSeries); v.Total != 0 {
+		t.Fatal(v)
+	}
+	const follow = `{"favorite":true}`
+	const unfollow = `{"favorite":false}`
+	const series1 = "/api/series/1/favorite"
+	const series2 = "/api/series/2/favorite"
+	firstFollow := call("PATCH", series2, follow)
+	if again := call("PATCH", series2, follow); firstFollow != again || strings.Contains(firstFollow, "null") {
+		t.Fatal(firstFollow, again)
+	}
+	if v := films(favoriteSeries); v.Total != 1 || v.Items[0].ID != 1 || v.Items[0].Series[0].FavoritedAt != nil || v.Items[0].Series[1].FavoritedAt == nil {
+		t.Fatal(v)
+	}
+	if v := call("GET", "/api/series?favorite=1", ""); !strings.Contains(v, `"all_total":2`) || !strings.Contains(v, `"favorite_total":1`) || strings.Contains(v, "海岸四季") {
+		t.Fatal(v)
+	}
+	call("PATCH", series1, follow)
+	var groups struct{ Data store.SeriesPage }
+	seriesRaw := call("GET", "/api/series?favorite=true&size=1", "")
+	if err := json.Unmarshal([]byte(seriesRaw), &groups); err != nil || groups.Data.Total != 2 || len(groups.Data.Series) != 1 || groups.Data.Series[0].ID != 1 {
+		t.Fatal(err, seriesRaw)
+	}
+	if v := films(favoriteSeries + "&size=1"); v.Total != 2 || v.All != 2 || v.Saved != 1 || len(v.Items) != 1 {
+		t.Fatal(v)
+	}
+	if v := films("favorite_series=1&bookmarked=true&favorite_actor=1"); v.Total != 1 || v.Items[0].ID != 1 {
+		t.Fatal(v)
+	}
+	if csv := call("POST", "/api/items/export", `{"favorite_series":true,"format":"csv"}`); strings.Contains(csv, "ABC-02") || strings.Count(csv, "ABC-01") != 1 || !strings.Contains(csv, "ABC-03") {
+		t.Fatal(csv)
+	}
+	if txt := call("POST", "/api/items/export", `{"favorite_series":true,"format":"txt"}`); strings.Count(txt, "magnet:") != 2 {
+		t.Fatal(txt)
+	}
+	call("PATCH", series2, unfollow)
 	call("PUT", "/api/items/1/series", `{"ids":[]}`)
-	if v := films("series_id=1"); v.Total != 1 {
+	if v := films(favoriteSeries); v.Total != 1 || v.Saved != 0 {
 		t.Fatal(v)
 	}
 	call("PUT", "/api/items/1/series", `{"auto":true}`)
@@ -731,10 +770,16 @@ func TestIntegration(t *testing.T) {
 	if v := call("GET", seriesFill, ""); !strings.Contains(v, `"javdb":0`) {
 		t.Fatal(v)
 	}
-	if v := films("series_id=1&bookmarked=true"); v.Total != 1 || v.Items[0].RunID != 1 || v.Items[0].Links[0] != preferred || v.Items[0].Series[0].Name != "海岸四季" {
+	if v := films("favorite_series=true&series_id=1&bookmarked=true"); v.Total != 1 || v.Items[0].RunID != 1 || v.Items[0].Links[0] != preferred || v.Items[0].Series[0].Name != "海岸四季" {
 		t.Fatal(v)
 	}
-
+	call("PATCH", series1, unfollow)
+	if v := films(favoriteSeries); v.Total != 0 {
+		t.Fatal(v)
+	}
+	if v := films("series_id=1&bookmarked=true"); v.Total != 1 || v.Items[0].ID != 1 || v.Items[0].Series[0].FavoritedAt != nil {
+		t.Fatal(v)
+	}
 }
 
 type fixtureSource struct{}

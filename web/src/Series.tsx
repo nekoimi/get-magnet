@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   RiStackLine,
+  RiStackFill,
   RiArrowRightSLine,
   RiArrowLeftLine,
   RiCheckLine,
@@ -22,9 +23,92 @@ import {
   type Catalog,
 } from "@/lib/api";
 import { Backfill } from "./Backfill";
-import { useBookmarks } from "./Bookmarks";
+import { useBookmarks, CollectionViews } from "./Bookmarks";
 
-type List = { series: Series[]; total: number };
+type List = {
+  series: Series[];
+  total: number;
+  all_total: number;
+  favorite_total: number;
+};
+type FavoriteChanged = (series: SeriesSummary) => void;
+
+export function SeriesIcon({ group }: { group: SeriesSummary }) {
+  return group.favorited_at ? (
+    <RiStackFill className="text-link shrink-0" size={16} aria-hidden />
+  ) : (
+    <RiStackLine
+      className="shrink-0 text-muted-foreground"
+      size={16}
+      aria-hidden
+    />
+  );
+}
+
+export function SeriesFavorite({
+  group,
+  changed,
+  compact = false,
+}: {
+  group: SeriesSummary;
+  changed: FavoriteChanged;
+  compact?: boolean;
+}) {
+  const [busy, pending] = useState(false);
+  const [error, warn] = useState("");
+  const saved = !!group.favorited_at;
+  const action = saved ? "取消收藏系列" : "收藏系列";
+  return (
+    <div className="grid justify-items-end gap-1 shrink-0">
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={action + " " + group.name}
+        aria-pressed={saved}
+        title={action}
+        className={
+          (saved
+            ? "bg-selection text-link border-transparent hover:text-link "
+            : "") + (compact ? "max-sm:px-2" : "")
+        }
+        disabled={busy}
+        onClick={async () => {
+          pending(true);
+          warn("");
+          try {
+            const { favorited_at } = await api<
+              Pick<SeriesSummary, "favorited_at">
+            >(
+              "/series/" + group.id + "/favorite",
+              { favorite: !saved },
+              undefined,
+              "PATCH",
+            );
+            changed({ id: group.id, name: group.name, favorited_at });
+          } catch (e) {
+            warn(message(e));
+          } finally {
+            pending(false);
+          }
+        }}
+      >
+        <SeriesIcon group={group} />
+        <span className={compact ? "max-sm:sr-only" : ""}>
+          {saved ? "已收藏系列" : "收藏系列"}
+        </span>
+      </Button>
+      {error && (
+        <span
+          className="text-xs text-destructive max-w-36 break-all"
+          role="alert"
+        >
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
 type Films = { items: Item[]; total: number };
 type Close = { close: () => void };
 
@@ -50,7 +134,7 @@ function useResource<T>(path: string, version: string, delay = 0) {
       ac.abort();
     };
   }, [path, version, delay]);
-  return { data, error };
+  return { data, error, set };
 }
 
 function Pages({
@@ -99,24 +183,44 @@ function SeriesList({
   choose,
   selected,
   compact = false,
+  onFavorite,
 }: {
   version?: string;
   choose: (g: Series) => void;
   selected?: SeriesSummary[];
+  onFavorite?: FavoriteChanged;
   compact?: boolean;
 }) {
   const [q, search] = useState(""),
     [page, go] = useState(1);
+  const [savedOnly, setSavedOnly] = useState(false);
   const size = compact ? 5 : 10;
-  const { data, error } = useResource<List>(
+  const { data, error, set } = useResource<List>(
     "/series?" +
-      new URLSearchParams({ q, page: String(page), size: String(size) }),
+      new URLSearchParams({
+        q,
+        ...(savedOnly ? { favorite: "true" } : {}),
+        page: String(page),
+        size: String(size),
+      }),
     version,
     180,
   );
   return (
     <>
-      <div className="flex items-center gap-4 mb-4">
+      {!compact && (
+        <CollectionViews
+          series
+          saved={savedOnly}
+          allCount={data?.all_total}
+          savedCount={data?.favorite_total}
+          change={(v) => {
+            setSavedOnly(v);
+            go(1);
+          }}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-3 mb-4">
         <div className="relative w-full max-w-md">
           <RiSearchLine
             size={17}
@@ -134,8 +238,14 @@ function SeriesList({
             }}
           />
         </div>
-        {!compact && data && (
-          <span className="hint shrink-0 ml-auto">共 {data.total} 个系列</span>
+        {!compact && (
+          <a
+            href="#library?favorite_series=true"
+            className="ml-auto text-link inline-flex gap-1 items-center hover:underline"
+          >
+            查看已收藏系列的影片
+            <RiArrowRightSLine size={16} />
+          </a>
         )}
       </div>
       {error ? (
@@ -150,64 +260,86 @@ function SeriesList({
             {data.series.map((g) => {
               const active = selected?.some((v) => v.id === g.id);
               return (
-                <button
-                  key={g.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => choose(g)}
-                  className={
-                    "flex w-full text-left items-center gap-3 p-3 sm:px-4 hover:bg-muted " +
-                    (active ? "bg-selection text-link" : "")
-                  }
-                >
-                  <RiStackLine
-                    className="shrink-0 text-muted-foreground"
-                    size={18}
-                  />
-                  <span className="flex-1 min-w-0">
-                    <strong className="block truncate" title={g.name}>
-                      {g.name}
-                    </strong>
-                    <span className="hint block truncate">
-                      {[
-                        g.studio,
-                        ...g.sources.map(
-                          (s) => s.source + " / " + s.external_id,
-                        ),
-                        ...g.aliases,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ") || "手动创建"}
+                <div key={g.id} className="flex items-center">
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => choose(g)}
+                    className={
+                      "flex flex-1 min-w-0 text-left items-center gap-3 p-3 sm:px-4 hover:bg-muted " +
+                      (active ? "bg-selection text-link" : "")
+                    }
+                  >
+                    <SeriesIcon group={g} />
+                    <span className="flex-1 min-w-0">
+                      <strong className="block truncate" title={g.name}>
+                        {g.name}
+                      </strong>
+                      <span className="hint block truncate">
+                        {[
+                          g.studio,
+                          ...g.sources.map(
+                            (s) => s.source + " / " + s.external_id,
+                          ),
+                          ...g.aliases,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "手动创建"}
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-right shrink-0">
-                    <span className="tabular-nums">{g.item_count} 部</span>
-                    <span className="block hint">
-                      已收藏 {g.bookmarked_count} 部
+                    <span className="text-right shrink-0">
+                      <span className="tabular-nums">{g.item_count} 部</span>
+                      <span className="block hint">
+                        已收藏 {g.bookmarked_count} 部
+                      </span>
                     </span>
-                  </span>
-                  {selected ? (
-                    active ? (
-                      <RiCheckLine size={18} />
+                    {selected ? (
+                      active ? (
+                        <RiCheckLine size={18} />
+                      ) : (
+                        <span className="size-[18px]" />
+                      )
                     ) : (
-                      <span className="size-[18px]" />
-                    )
-                  ) : (
-                    <RiArrowRightSLine
-                      size={18}
-                      className="text-muted-foreground"
-                    />
+                      <RiArrowRightSLine
+                        size={18}
+                        className="text-muted-foreground"
+                      />
+                    )}
+                  </button>
+                  {onFavorite && (
+                    <div className="pr-3">
+                      <SeriesFavorite
+                        group={g}
+                        changed={(summary) => {
+                          set(
+                            (prev) =>
+                              prev && {
+                                ...prev,
+                                series: prev.series.map((v) =>
+                                  v.id === summary.id
+                                    ? { ...v, ...summary }
+                                    : v,
+                                ),
+                              },
+                          );
+                          onFavorite(summary);
+                        }}
+                        compact
+                      />
+                    </div>
                   )}
-                </button>
+                </div>
               );
             })}
             {!data.series.length && (
               <p className="text-center text-muted-foreground py-10 px-4">
                 {q
                   ? "没有匹配的系列"
-                  : compact
-                    ? "暂无系列，请先在系列管理中新建。"
-                    : "暂无系列。可新建系列，或通过「补全系列」检查已入库的影片。"}
+                  : savedOnly
+                    ? "还没有收藏系列。可在「全部系列」中选择感兴趣的系列。"
+                    : compact
+                      ? "暂无系列，请先在系列管理中新建。"
+                      : "暂无系列。可新建系列，或通过「补全系列」检查已入库的影片。"}
               </p>
             )}
           </div>
@@ -340,6 +472,7 @@ export function SeriesDirectory({
       <SeriesList
         version={version + ":" + bookmarks.revision}
         choose={(g) => view(g.id)}
+        onFavorite={refresh}
       />
       {modal === "seriesNew" && (
         <SeriesEditor
@@ -393,7 +526,11 @@ export function SeriesDetail({
   const [editing, edit] = useState(false),
     [page, go] = useState(1);
   const revision = version + ":" + bookmarks.revision;
-  const { data: g, error } = useResource<Series>("/series/" + id, revision);
+  const {
+    data: g,
+    error,
+    set,
+  } = useResource<Series>("/series/" + id, revision);
   const target = "#library?series_id=" + id;
   const { data: films, error: issue } = useResource<Films>(
     "/items?series_id=" + id + "&size=10&page=" + page,
@@ -444,6 +581,18 @@ export function SeriesDetail({
                 <p>
                   库内 {g.item_count} 部 · 已收藏 {g.bookmarked_count} 部影片
                 </p>
+                <div className="flex items-center gap-3">
+                  <SeriesFavorite
+                    group={g}
+                    changed={(summary) => {
+                      set((prev) => prev && { ...prev, ...summary });
+                      changed();
+                    }}
+                  />
+                  <p className="hint">
+                    收藏系列后，可集中查看系列作品。单部影片的收藏状态保持不变。
+                  </p>
+                </div>
                 {g.studio && (
                   <p>
                     <span className="text-muted-foreground mr-4">片商</span>
@@ -537,11 +686,13 @@ export function SeriesDetail({
 
 export function SeriesFilter({
   id,
+  favorite,
   change,
   version,
 }: {
   id: number;
-  change: (id: number) => void;
+  favorite: boolean;
+  change: (id: number, favorite: boolean) => void;
   version: string;
 }) {
   const [picking, pick] = useState(false);
@@ -550,20 +701,24 @@ export function SeriesFilter({
     <div className="flex items-center">
       <Button
         variant="outline"
-        className={id ? "text-link border-primary max-w-56" : ""}
+        className={id || favorite ? "text-link border-primary max-w-56" : ""}
         onClick={() => pick(true)}
       >
-        <RiStackLine />
+        {favorite ? <RiStackFill /> : <RiStackLine />}
         <span className="truncate">
-          {id ? data?.name || "系列 #" + id : "全部系列"}
+          {favorite
+            ? "已收藏系列的影片"
+            : id
+              ? data?.name || "系列 #" + id
+              : "全部系列"}
         </span>
       </Button>
-      {!!id && (
+      {(!!id || favorite) && (
         <Button
           variant="ghost"
           size="icon"
           aria-label="清除系列筛选"
-          onClick={() => change(0)}
+          onClick={() => change(0, false)}
         >
           <RiCloseLine />
         </Button>
@@ -573,10 +728,21 @@ export function SeriesFilter({
           <DialogContent>
             <DialogTitle>筛选系列</DialogTitle>
             <div className="p-5 min-w-0">
+              <Button
+                variant={favorite ? "secondary" : "outline"}
+                className="w-full mb-3 justify-start text-link"
+                onClick={() => {
+                  change(0, true);
+                  pick(false);
+                }}
+              >
+                <RiStackFill />
+                已收藏系列的影片
+              </Button>
               <SeriesList
                 compact
                 choose={(g) => {
-                  change(g.id);
+                  change(g.id, false);
                   pick(false);
                 }}
               />

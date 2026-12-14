@@ -66,18 +66,19 @@ func (h handler) items(api *mux.Router) {
 		q := r.URL.Query()
 		size, offset := pagination(r)
 		f := store.Filter{
-			Bookmarked:    q.Get("bookmarked") == "1" || q.Get("bookmarked") == "true",
-			FavoriteActor: q.Get("favorite_actor") == "1" || q.Get("favorite_actor") == "true",
-			Unread:        q.Get("unread") == "1" || q.Get("unread") == "true",
-			SeriesID:      number(q.Get("series_id")),
-			ActorID:       number(q.Get("actor_id")),
-			Q:             q.Get("q"),
-			From:          q.Get("from"),
-			Until:         q.Get("until"),
-			Run:           number(q.Get("run")),
-			TaskID:        number(q.Get("task_id")),
-			CategoryID:    number(q.Get("category_id")),
-			Source:        q.Get("source"),
+			Bookmarked:     q.Get("bookmarked") == "1" || q.Get("bookmarked") == "true",
+			FavoriteActor:  q.Get("favorite_actor") == "1" || q.Get("favorite_actor") == "true",
+			Unread:         q.Get("unread") == "1" || q.Get("unread") == "true",
+			SeriesID:       number(q.Get("series_id")),
+			FavoriteSeries: q.Get("favorite_series") == "1" || q.Get("favorite_series") == "true",
+			ActorID:        number(q.Get("actor_id")),
+			Q:              q.Get("q"),
+			From:           q.Get("from"),
+			Until:          q.Get("until"),
+			Run:            number(q.Get("run")),
+			TaskID:         number(q.Get("task_id")),
+			CategoryID:     number(q.Get("category_id")),
+			Source:         q.Get("source"),
 		}
 		h.normalize(&f)
 		if _, _, err := f.Where(); err != nil {
@@ -92,7 +93,8 @@ func (h handler) items(api *mux.Router) {
 		}
 		respond.Ok(w, map[string]any{
 			"items": items, "total": counts.Total, "all_total": counts.AllTotal,
-			"bookmarked_total": counts.BookmarkedTotal, "has_bookmarks": counts.HasBookmarks,
+			"has_favorite_series": counts.HasFavoriteSeries,
+			"bookmarked_total":    counts.BookmarkedTotal, "has_bookmarks": counts.HasBookmarks,
 			"favorite_total": counts.FavoriteTotal, "has_favorites": counts.HasFavorites,
 		})
 	}).Methods("GET")
