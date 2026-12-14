@@ -869,6 +869,34 @@ func TestIntegration(t *testing.T) {
 	if v := films("series_id=1&bookmarked=true"); v.Total != 1 || v.Items[0].ID != 1 || v.Items[0].Series[0].FavoritedAt != nil {
 		t.Fatal(v)
 	}
+	runner.Profiles = fixtureProfiles{}
+	call("POST", "/api/actors/1/profiles", `{"url":"https://www.avbase.net/talents/example"}`)
+	runner.Wait()
+	if v := call("GET", "/api/actors?pending_profile=1", ""); !strings.Contains(v, `"total":1`) {
+		t.Fatal(v)
+	}
+	if v := call("GET", "/api/runs", ""); !strings.Contains(v, `"pending_profiles":1`) {
+		t.Fatal(v)
+	}
+	call("PATCH", "/api/actors/1/profiles", `{"action":"bind","external_id":42}`)
+	if v := call("GET", "/api/actors/1", ""); !strings.Contains(v, `"status":"bound"`) || !strings.Contains(v, `"height_cm":162.5`) || !strings.Contains(v, `"birthplace":"东京"`) {
+		t.Fatal(v)
+	}
+	call("POST", "/api/actors/profiles", `{"scope":"all"}`)
+	runner.Wait()
+	if v := call("GET", "/api/runs", ""); !strings.Contains(v, `"kind":"profile_sync"`) {
+		t.Fatal(v)
+	}
+}
+
+type fixtureProfiles struct{}
+
+func (fixtureProfiles) Lookup(_ context.Context, path string) ([]model.ProfileSource, error) {
+	if path != "https://www.avbase.net/talents/example" {
+		return nil, nil
+	}
+	h := 170.0
+	return []model.ProfileSource{{ExternalID: 42, Name: "示例", URL: path, Info: model.ActorInfo{Height: &h, Birthplace: "东京"}}}, nil
 }
 
 type fixtureSource struct{}

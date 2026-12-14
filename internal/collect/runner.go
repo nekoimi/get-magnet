@@ -20,6 +20,7 @@ type Browser interface {
 }
 
 type Runner struct {
+	Profiles ProfileReader
 	DB       store.Store
 	Sources  source.Registry
 	draining bool
@@ -145,7 +146,7 @@ func (r *Runner) drain() {
 		r.id, r.cancel = run.ID, cancel
 		r.mu.Unlock()
 		err = r.execute(ctx, &run)
-		if err == nil && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" {
+		if err == nil && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" && run.Kind != "profile_sync" {
 			if _, e := r.DB.MatchActors(ctx, false); e != nil {
 				log.Printf("演员增量匹配失败: %v", e)
 				err = errors.New("资料已保存，演员匹配失败，请在智能整理中重新匹配")
@@ -201,6 +202,9 @@ func (r *Runner) Stop(id int64) bool {
 }
 
 func (r *Runner) execute(ctx context.Context, run *model.Run) error {
+	if run.Kind == "profile_sync" {
+		return r.syncProfiles(ctx, run)
+	}
 	if run.Kind == "actor_match" {
 		n, e := r.DB.MatchActors(ctx, true)
 		if e == nil {

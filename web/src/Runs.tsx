@@ -52,12 +52,26 @@ function Status({ run: r }: { run: Run }) {
   );
 }
 const isMaintenance = (r: Run) =>
+  r.kind === "profile_sync" ||
   r.kind === "series_backfill" ||
   r.kind === "magnet_refresh" ||
   r.kind === "actor_backfill" ||
   r.kind === "actor_profile" ||
   r.kind === "actor_match";
 function Counts({ run: r }: { run: Run }) {
+  if (r.kind === "profile_sync")
+    return (
+      <p>
+        已同步 {r.updated_items}
+        <a
+          className="mx-3 text-link hover:underline"
+          href="#actors?pending_profile=1"
+        >
+          待确认 {r.pending_profiles}
+        </a>
+        未匹配 {r.skipped}　失败 {r.failed}
+      </p>
+    );
   return (
     <p>
       {r.kind === "actor_match"

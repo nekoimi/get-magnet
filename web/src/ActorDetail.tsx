@@ -6,6 +6,7 @@ import {
   RiEditLine,
 } from "@remixicon/react";
 import { ProfileOverview } from "./ActorProfile";
+import { ProfileJob, ProfileSources } from "./ProfileSync";
 import { replaceActor } from "./lib/actorRoute";
 import { Button } from "@/components/ui/button";
 import {
@@ -52,10 +53,11 @@ export function ActorDetail({
   }
   const { sources } = catalog;
   const [merging, merge] = useState(false),
+    [syncing, sync] = useState(false),
     [task, create] = useState<Task>(),
     [issue, report] = useState(""),
     [busy, pending] = useState(false),
-    [notice, say] = useState<"tasks" | "runs">();
+    [notice, say] = useState<"tasks" | "runs" | number>();
   const [actor, set] = useState<ActorDetailData>(),
     [error, warn] = useState(""),
     [editing, edit] = useState(false),
@@ -107,6 +109,9 @@ export function ActorDetail({
         </button>
         {actor && (
           <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => sync(true)}>
+              补全档案
+            </Button>
             <Button variant="outline" size="sm" onClick={() => merge(true)}>
               合并档案
             </Button>
@@ -230,11 +235,25 @@ export function ActorDetail({
             </p>
           )}
           {notice && (
-            <a role="status" className="text-link" href={"#" + notice}>
-              {notice === "tasks"
-                ? "任务列表已更新，前往查看。"
-                : "已提交刷新请求，查看执行记录。"}
+            <a
+              role="status"
+              className="text-link"
+              href={notice === "tasks" ? "#tasks" : "#runs"}
+            >
+              {typeof notice === "number"
+                ? "档案补全 #" + notice + " · 查看执行记录"
+                : notice === "tasks"
+                  ? "任务列表已更新，前往查看。"
+                  : "已提交刷新请求，查看执行记录。"}
             </a>
+          )}
+          {(tab === "sources" ||
+            (tab === "overview" && !!actor.profile_sources?.length)) && (
+            <ProfileSources
+              actor={actor}
+              changed={refresh}
+              start={() => sync(true)}
+            />
           )}
           {tab === "overview" && <ProfileOverview actor={actor} />}
           {tab === "films" && (
@@ -376,7 +395,7 @@ export function ActorDetail({
               )}
               {tab === "sources" && (
                 <p className="hint">
-                  个人资料由手动维护。刷新站点档案仅同步头像、别名和未锁定的显示名称。
+                  站点身份用于采集影片。这里的「刷新档案」仅同步头像、别名和未锁定的显示名称。
                 </p>
               )}
               {!!actor.name_history?.length && (
@@ -407,6 +426,16 @@ export function ActorDetail({
         </article>
       )}
       {bookmarks.toast}
+      {actor && syncing && (
+        <ProfileJob
+          actor={actor}
+          close={() => sync(false)}
+          changed={(runId) => {
+            say(runId);
+            refresh();
+          }}
+        />
+      )}
       {merging && actor && (
         <MergeActor
           actor={actor}

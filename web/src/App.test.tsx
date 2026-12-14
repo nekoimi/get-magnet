@@ -73,6 +73,7 @@ function setup(
   const followed = new Set<number>(seriesUnread ? [7] : []);
   let manual: number[] | undefined;
   let editedActor = {};
+  let profileStatus = "";
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     const actor = {
       id: 1,
@@ -264,6 +265,14 @@ function setup(
           total: 2,
         },
       });
+    if (path === "/api/actors/profiles") return Response.json({ data: 16 });
+    if (path === "/api/actors/1/profiles") {
+      if (init.method === "POST") profileStatus = "pending";
+      else
+        profileStatus =
+          JSON.parse(String(init.body)).action === "bind" ? "bound" : "";
+      return Response.json({ data: 15 });
+    }
     if (path === "/api/actors/1" && init.method === "PUT")
       editedActor = JSON.parse(String(init.body));
     if (path === "/api/actors/1")
@@ -272,6 +281,21 @@ function setup(
           init.method === "GET"
             ? {
                 ...actor,
+                profile_sources: profileStatus
+                  ? [
+                      {
+                        external_id: 42,
+                        status: profileStatus,
+                        name: "候选演员",
+                        aliases: [],
+                        url: "https://www.avbase.net/talents/example",
+                        common: ["ABC-01"],
+                        reason: "共同单人作品不足两部",
+                        profile: { height_cm: 165 },
+                        fetched_at: item.created,
+                      },
+                    ]
+                  : [],
                 bookmarked_count: bookmarked_at ? 1 : 0,
                 series: series.map((g) => ({ ...g, item_count: 1 })),
                 categories: [{ id: 1, name: "示例分类", item_count: 1 }],
@@ -795,6 +819,66 @@ test("按分类查询并移动勾选的资料", async () => {
   );
   expect(
     fetcher.mock.calls.some(([url]) => url.includes("category_id=1")),
+  ).toBe(true);
+});
+
+test("独立主页提交 AVBase 地址，核对绑定后可解绑", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors/1");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("补全档案"));
+  await user.type(
+    screen.getByLabelText(/AVBase 演员主页/),
+    "https://www.avbase.net/talents/example",
+  );
+  await user.click(screen.getByText("加入队列"));
+  await screen.findByText("AVBase 待确认");
+  expect(
+    screen.getByText("档案补全 #15 · 查看执行记录").getAttribute("href"),
+  ).toBe("#runs");
+  await screen.findByText(/共同单人作品 ABC-01/);
+  await user.click(screen.getByText("核对并绑定"));
+  const patches = () =>
+    fetcher.mock.calls.filter(
+      ([path, r]) => path === "/api/actors/1/profiles" && r.method === "PATCH",
+    );
+  expect(patches()).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "确认绑定" }));
+  await screen.findByText("AVBase 已绑定");
+  expect(JSON.parse(String(patches()[0][1].body))).toEqual({
+    action: "bind",
+    external_id: 42,
+  });
+  await user.click(screen.getByText("解除绑定"));
+  await user.click(
+    within(screen.getByRole("dialog", { name: "解除绑定" })).getByRole(
+      "button",
+      { name: "解除绑定" },
+    ),
+  );
+  await waitFor(() => expect(screen.queryByText("AVBase 已绑定")).toBeNull());
+});
+
+test("筛选待确认演员并批量补全收藏档案", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("档案待确认"));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(([u]) => u.includes("pending_profile=1")),
+    ).toBe(true),
+  );
+  await user.click(screen.getByText("补全档案"));
+  await user.selectOptions(screen.getByLabelText("补全范围"), "favorites");
+  await user.click(screen.getByText("加入队列"));
+  await screen.findByText("历史记录");
+  expect(
+    fetcher.mock.calls.some(
+      ([u, r]) =>
+        u === "/api/actors/profiles" &&
+        JSON.parse(String(r.body)).scope === "favorites",
+    ),
   ).toBe(true);
 });
 

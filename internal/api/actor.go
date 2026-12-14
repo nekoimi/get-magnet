@@ -14,6 +14,32 @@ import (
 func (h handler) actors(api *mux.Router) {
 	h.matching(api)
 	const path = "/actors/{id:[1-9][0-9]{0,17}}"
+	api.HandleFunc("/actors/profiles", func(w http.ResponseWriter, r *http.Request) {
+		var input struct{ Scope string }
+		if !parse(w, r, &input) {
+			return
+		}
+		n, e := h.Runner.EnqueueProfiles(r.Context(), 0, input.Scope, "")
+		result(w, n, e)
+	}).Methods("POST")
+	api.HandleFunc(path+"/profiles", func(w http.ResponseWriter, r *http.Request) {
+		var input struct{ URL string }
+		if !parse(w, r, &input) {
+			return
+		}
+		n, e := h.Runner.EnqueueProfiles(r.Context(), id(r), "single", input.URL)
+		result(w, n, e)
+	}).Methods("POST")
+	api.HandleFunc(path+"/profiles", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Action   string
+			External int64 `json:"external_id"`
+		}
+		if !parse(w, r, &input) {
+			return
+		}
+		result(w, true, h.db.DecideProfile(r.Context(), id(r), input.External, input.Action))
+	}).Methods("PATCH")
 	api.HandleFunc(path+"/favorite", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Favorite *bool }
 		if !parse(w, r, &body) {
@@ -76,6 +102,7 @@ func (h handler) actors(api *mux.Router) {
 		q := r.URL.Query()
 		f := store.ActorFilter{Favorite: q.Get("favorite") == "1", Unread: q.Get("unread") == "1", SuggestFor: number(q.Get("suggest_for")), Query: q.Get("q"), Source: q.Get("source"), Sort: q.Get("sort"), Missing: q.Get("missing") == "1"}
 		f.Limit, f.Offset = pagination(r)
+		f.PendingProfile = q.Get("pending_profile") == "1"
 		actors, total, err := h.db.Actors(r.Context(), f)
 		if err != nil {
 			fail(w, err)

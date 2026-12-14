@@ -13,6 +13,7 @@ import (
 )
 
 type ActorFilter struct {
+	PendingProfile            bool
 	ID                        int64
 	Query, Source, Sort       string
 	Missing, Favorite, Unread bool
@@ -29,6 +30,9 @@ func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, e
  AND (NOT $6 OR EXISTS(SELECT 1 FROM visible_credits ia WHERE ia.actor_id=a.id AND ia.unread))`
 	args := []any{f.ID, strings.TrimSpace(f.Query), f.Source, f.Missing, f.Favorite, f.Unread}
 	clause := where
+	if f.PendingProfile {
+		clause += " AND EXISTS(SELECT FROM actor_profile_sources p WHERE p.actor_id=a.id AND p.status='pending')"
+	}
 	if f.SuggestFor > 0 {
 		clause += ` AND a.id<>$7 AND EXISTS(SELECT 1 FROM visible_names n JOIN visible_names m USING(normalized_name)
  WHERE n.actor_id=a.id AND m.actor_id=$7)
@@ -88,6 +92,9 @@ func (s Store) Actor(ctx context.Context, id int64) (model.ActorDetail, error) {
 	}
 	d.Actor = actors[0]
 	if err = s.actorInfo(ctx, &d); err != nil {
+		return d, err
+	}
+	if d.ProfileSources, err = s.ProfileSources(ctx, id); err != nil {
 		return d, err
 	}
 	var history []byte

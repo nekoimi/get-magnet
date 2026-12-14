@@ -33,6 +33,7 @@ import { Avatar, Favorite } from "./ActorActions";
 import { ActorReview } from "./ActorReview";
 import { openActor, actorOrigin, restoreScroll } from "./lib/actorRoute";
 import { Backfill } from "./Backfill";
+import { ProfileJob } from "./ProfileSync";
 
 export function Actors({
   catalog,
@@ -53,7 +54,12 @@ export function Actors({
 }) {
   const { sources } = catalog;
   const saved = actorOrigin()?.directory;
-  const [scope, select] = useState(saved?.scope ?? ""),
+  const [scope, select] = useState(
+      saved?.scope ??
+        (location.hash === "#actors?pending_profile=1"
+          ? "pending_profile"
+          : ""),
+    ),
     [cards, view] = useState(localStorage.actorView === "cards");
   const [query, search] = useState(saved?.query ?? ""),
     [source, filter] = useState(saved?.source ?? ""),
@@ -106,6 +112,7 @@ export function Actors({
           ["", "全部演员"],
           ["favorite", "我的收藏"],
           ["unread", "有新资料"],
+          ["pending_profile", "档案待确认"],
           ["review", "智能整理"],
         ].map(([key, name]) => (
           <button
@@ -133,6 +140,11 @@ export function Actors({
         <ActorReview version={version} refresh={refresh} open={open} />
       ) : (
         <>
+          {scope === "pending_profile" && (
+            <p className="mb-4 hint">
+              点击演员姓名核对 AVBase 候选。确认绑定后才会写入未锁定的资料。
+            </p>
+          )}
           {error && !deleting && (
             <p role="alert" className="mb-3 text-destructive">
               {error}
@@ -412,6 +424,7 @@ export function Actors({
       {modal === "favorites" && (
         <FavoriteTasks catalog={catalog} changed={refresh} close={close} />
       )}
+      {modal === "profiles" && <ProfileJob close={close} changed={refresh} />}
       {modal === "backfill" && (
         <Backfill
           sources={sources}

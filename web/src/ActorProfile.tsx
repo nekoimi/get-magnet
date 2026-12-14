@@ -37,6 +37,7 @@ const body: Field[] = [
   { key: "hip_cm", label: "臀围", unit: "cm" },
 ];
 
+export const profileFields = [...personal, ...body];
 function today() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
     new Date(),
@@ -75,7 +76,7 @@ function birthdayText(date: string) {
 }
 
 export function profileFrom(form: FormData) {
-  const fields = [...personal, ...body].map(({ key, unit }) => {
+  const fields = profileFields.map(({ key, unit }) => {
     const raw = String(form.get(key) ?? "").trim();
     return [key, unit ? (raw ? Number(raw) : null) : raw];
   });

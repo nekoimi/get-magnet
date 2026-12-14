@@ -42,7 +42,7 @@ func (s Store) actorInfo(ctx context.Context, d *model.ActorDetail) error {
 	return rows.Err()
 }
 
-// Only an explicit manual save can replace the local data and its field locks.
+// Callers apply field locks before saving a complete profile.
 func saveActorInfo(ctx context.Context, tx *sql.Tx, id int64, p *model.ActorInfo) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO actor_profiles
  (actor_id,romanized_name,kana,birthday,birthplace,blood_type,height_cm,weight_kg,bust_cm,waist_cm,hip_cm,

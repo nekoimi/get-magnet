@@ -77,7 +77,20 @@ export type Actor = ActorSummary & {
     synced_at: string | null;
   }[];
 };
+export type ProfileSource = {
+  external_id: number;
+  url: string;
+  name: string;
+  aliases: string[];
+  common: string[];
+  status: "bound" | "pending";
+  reason: string;
+  profile: ActorInfo;
+  biography: string;
+  fetched_at: string;
+};
 export type ActorDetailData = Actor & {
+  profile_sources?: ProfileSource[];
   bookmarked_count: number;
   series: { id: number; name: string; item_count: number }[];
   name_history: {
@@ -140,6 +153,7 @@ export type Item = {
   links: string[];
 };
 export type Run = {
+  pending_profiles: number;
   category_mode: string;
   added_subtitles: number;
   added_censored: number;

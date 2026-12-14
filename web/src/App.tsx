@@ -44,6 +44,7 @@ import { Categories, CategoryEditor } from "./Categories";
 const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
 import { TaskEditor } from "./TaskEditor";
 const runLabels: Record<string, string> = {
+  profile_sync: "补全档案",
   actor_match: "自动合并",
   actor_profile: "刷新档案",
   actor_backfill: "补全演员",
@@ -417,6 +418,12 @@ function Console({ logout }: { logout: () => void }) {
                   <>
                     <Button
                       variant="outline"
+                      onClick={() => setModal("profiles")}
+                    >
+                      补全档案
+                    </Button>
+                    <Button
+                      variant="outline"
                       onClick={() => setModal("favorites")}
                     >
                       收藏建任务
@@ -468,28 +475,27 @@ function Console({ logout }: { logout: () => void }) {
                   last?.id,
                   last?.added,
                   last?.updated_items,
+                  last?.pending_profiles,
                   last?.status,
                 ].join(":")}
               />
             ) : actors ? (
               <Actors
+                key={route}
                 catalog={catalog}
                 updates={history?.actor_updates || 0}
                 modal={modal}
                 close={() => setModal("")}
                 configured={!!history?.configured}
                 refresh={refresh}
-                version={
-                  revision +
-                  ":" +
-                  last?.id +
-                  ":" +
-                  last?.added +
-                  ":" +
-                  (last?.updated_items || 0) +
-                  ":" +
-                  last?.status
-                }
+                version={[
+                  revision,
+                  last?.id,
+                  last?.added,
+                  last?.updated_items,
+                  last?.pending_profiles,
+                  last?.status,
+                ].join(":")}
               />
             ) : series ? (
               <SeriesDirectory

@@ -20,6 +20,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/db"
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/pkg/jwt"
+	"github.com/nekoimi/get-magnet/internal/profile"
 	"github.com/nekoimi/get-magnet/internal/server"
 	"github.com/nekoimi/get-magnet/internal/source"
 	"github.com/nekoimi/get-magnet/internal/source/javdb"
@@ -83,7 +84,7 @@ func run() error {
 	if *legacy {
 		return data.Import(ctx, os.Stdout, sources)
 	}
-	runner := &collect.Runner{DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}}
+	runner := &collect.Runner{DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.AVBase{}}
 	scheduler := collect.NewScheduler(runner)
 	if err = runner.Resume(); err != nil {
 		return err
