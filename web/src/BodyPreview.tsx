@@ -1,16 +1,19 @@
-import { type Measurements } from "./lib/measurements";
+import { levels, type Measurements } from "./lib/measurements";
 import { useEffect, useRef, useState } from "react";
 import {
   RiArrowLeftRightLine,
+  RiZoomInLine,
+  RiZoomOutLine,
   RiBodyScanLine,
   RiRuler2Line,
 } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
-import { levels } from "./lib/mannequin";
-import { renderMannequin } from "./lib/renderMannequin";
+
+import type { createViewer } from "./lib/renderMannequin";
 
 const views = [
   ["正面", 0],
+  ["斜侧", 40],
   ["侧面", 90],
   ["背面", 180],
 ] as const;
@@ -19,37 +22,84 @@ const wrap = (angle: number) => ((Math.round(angle) % 360) + 360) % 360;
 export function BodyPreview({ data }: { data: Measurements }) {
   const [angle, rotate] = useState(0);
   const [guides, show] = useState(true);
-  const [failed, fail] = useState(false);
+
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ id: number; start: number; angle: number } | null>(
     null,
   );
-  const { height, bust, waist, hip } = data;
+  const { height, bust, waist, hip, weight, cup } = data;
+  const [zoomed, setZoomed] = useState(false);
+  type Viewer = ReturnType<typeof createViewer>;
+  const [viewer, setViewer] = useState<Viewer | "error" | null>(null);
+  const [retry, reload] = useState(0);
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
-    const ctx = el.getContext("2d");
-    if (!ctx) {
-      fail(true);
-      return;
-    }
-    const frame = requestAnimationFrame(() => {
-      const pixels = Math.min(
-        1000,
-        Math.round(el.clientHeight * Math.max(1.5, window.devicePixelRatio)),
-      );
-      if (!pixels) return;
-      if (el.height !== pixels) {
-        el.width = Math.round(pixels * 0.52);
-        el.height = pixels;
+    let active = true;
+    let instance: Viewer | undefined;
+    setViewer(null);
+    const frame = requestAnimationFrame(async () => {
+      try {
+        const { createViewer, loadModel } =
+          await import("./lib/renderMannequin");
+        if (!active) return;
+        const template = await loadModel();
+        if (!active) return;
+        instance = createViewer(el, template, {
+          height,
+          bust,
+          waist,
+          hip,
+          weight,
+          cup,
+        });
+        setViewer(instance);
+      } catch {
+        if (active) setViewer("error");
       }
-      renderMannequin(ctx, { height, bust, waist, hip }, angle, guides);
     });
-    return () => cancelAnimationFrame(frame);
-  }, [angle, guides, height, bust, waist, hip]);
-
-  if (failed)
-    return <p className="hint">当前浏览器无法绘制 3D 体型，可查看身体数据。</p>;
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      instance?.dispose();
+    };
+  }, [height, bust, waist, hip, weight, cup, retry]);
+  useEffect(() => {
+    if (!viewer || viewer === "error") return;
+    const draw = () => {
+      try {
+        viewer.draw(angle);
+      } catch {
+        setViewer("error");
+      }
+    };
+    const frame = requestAnimationFrame(draw);
+    window.addEventListener("resize", draw);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", draw);
+    };
+  }, [angle, viewer, zoomed]);
+  if (viewer === "error")
+    return (
+      <div className="border p-5 bg-popover">
+        <p className="hint">当前浏览器无法绘制 3D 体型，可查看身体数据。</p>
+        <Button
+          className="mt-2"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setViewer(null);
+            reload((n) => n + 1);
+          }}
+        >
+          重新加载
+        </Button>
+      </div>
+    );
+  const modelHeight = !zoomed
+    ? "clamp(350px, 44vh, 445px)"
+    : "min(215cqw, clamp(510px, 65vh, 680px))";
   return (
     <section aria-label="3D 体型示意" className="border bg-popover min-w-0">
       <div className="flex justify-between items-center gap-2 px-4 sm:px-5 py-3">
@@ -68,12 +118,17 @@ export function BodyPreview({ data }: { data: Measurements }) {
           尺寸标注
         </Button>
       </div>
-      <div className="relative mx-3 sm:mx-5 bg-muted dark:bg-background select-none overflow-hidden">
-        <div className="absolute inset-0 opacity-45 [background-image:radial-gradient(var(--input)_0.8px,transparent_1px)] [background-size:16px_16px]" />
+      <div className="@container relative mx-3 sm:mx-5 bg-gradient-to-b from-[#f3f5f9] to-[#e6ebf2] dark:from-[#202837] dark:to-[#121923] select-none overflow-hidden">
+        <div className="absolute inset-0 opacity-25 [background-image:radial-gradient(var(--input)_0.8px,transparent_1px)] [background-size:16px_16px]" />
         <div className="absolute top-3 right-4 font-mono hint" aria-hidden>
           {angle}°
         </div>
-        <div className="relative h-[360px] sm:h-[410px] my-7">
+        <div className="relative my-8" style={{ height: modelHeight }}>
+          {!viewer && (
+            <p className="hint absolute inset-0 grid place-items-center">
+              正在加载人台…
+            </p>
+          )}
           <div
             aria-hidden
             className="absolute left-1/2 -translate-x-1/2 bottom-0 translate-y-1/2 h-5 w-32 rounded-[50%] bg-slate-600/15 blur-[3px] dark:bg-slate-400/20"
@@ -81,7 +136,7 @@ export function BodyPreview({ data }: { data: Measurements }) {
           {guides && (
             <div
               aria-hidden
-              className="absolute left-[10%] top-0 bottom-0 w-3 border-y border-input text-muted-foreground"
+              className="absolute left-[6%] top-0 bottom-0 w-3 border-y border-input text-muted-foreground"
             >
               <span className="absolute top-0 left-1/2 h-full border-l border-input" />
               <span className="absolute top-1/2 left-1/2 -translate-1/2 -rotate-90 whitespace-nowrap bg-muted dark:bg-background font-mono text-xs px-2">
@@ -91,23 +146,9 @@ export function BodyPreview({ data }: { data: Measurements }) {
           )}
           <canvas
             ref={canvas}
-            className="absolute h-full w-auto aspect-[0.52] left-1/2 -translate-x-1/2 pointer-events-none"
+            className="absolute h-full w-auto max-w-none aspect-[0.52] left-1/2 -translate-x-1/2 pointer-events-none"
             aria-hidden
           />
-          {guides &&
-            levels.map(({ key, y, label }) => (
-              <div
-                key={key}
-                aria-hidden
-                className="absolute -translate-y-1/2 flex gap-1.5 items-center left-[58%] right-3 sm:right-5"
-                style={{ top: 100 - y + "%" }}
-              >
-                <div className="flex-1 border-t border-dashed border-link/55" />
-                <span className="text-xs text-muted-foreground whitespace-nowrap bg-muted dark:bg-background">
-                  {label} <b className="font-mono text-link">{data[key]}</b>
-                </span>
-              </div>
-            ))}
           <div
             role="slider"
             tabIndex={0}
@@ -148,6 +189,30 @@ export function BodyPreview({ data }: { data: Measurements }) {
             }}
           />
         </div>
+        {guides && (
+          <div
+            aria-hidden
+            className="relative flex justify-evenly pb-3 @min-[400px]:absolute @min-[400px]:inset-0 @min-[400px]:my-8 @min-[400px]:pb-0 pointer-events-none"
+          >
+            {levels.map(({ key, y, label }) => (
+              <div
+                key={key}
+                className="flex gap-1.5 items-center @min-[400px]:absolute @min-[400px]:-translate-y-1/2 right-3"
+                style={{
+                  top: 100 - y + "%",
+                  left: `calc(50% + ${modelHeight} * 0.034)`,
+                }}
+              >
+                <div className="hidden @min-[400px]:block flex-1 relative border-t border-dashed border-link/45">
+                  <span className="absolute -left-1 -top-px -translate-y-1/2 size-1.5 rounded-full bg-link ring-1 ring-white/90" />
+                </div>
+                <span className="text-xs text-muted-foreground whitespace-nowrap bg-popover/90 px-1.5 py-1 shadow-xs">
+                  {label} <b className="font-mono text-link">{data[key]}</b>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       <div className="flex flex-wrap gap-2 justify-between items-center px-3 sm:px-5 py-3">
         <div
@@ -168,13 +233,24 @@ export function BodyPreview({ data }: { data: Measurements }) {
             </Button>
           ))}
         </div>
-        <span className="hint inline-flex items-center gap-1">
-          <RiArrowLeftRightLine size={14} />
-          拖动旋转
-        </span>
+        <div className="flex gap-2 items-center">
+          <span className="hint hidden sm:inline-flex items-center gap-1">
+            <RiArrowLeftRightLine size={14} />
+            拖动旋转
+          </span>
+          <Button
+            aria-label={!zoomed ? "放大体型" : "还原大小"}
+            variant="outline"
+            size="icon-sm"
+            onClick={() => setZoomed(!zoomed)}
+          >
+            {!zoomed ? <RiZoomInLine /> : <RiZoomOutLine />}
+          </Button>
+        </div>
       </div>
       <p className="hint border-t px-4 sm:px-5 py-3">
-        根据身高和三围（cm）生成比例示意，肩宽、四肢和身体厚度为估算值。
+        按身高和三围（cm）估算的试衣人台。
+        {viewer?.approx && "部分围度超出模型适配范围，请以档案数值为准。"}
       </p>
     </section>
   );

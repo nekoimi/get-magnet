@@ -5,7 +5,16 @@ export type Measurements = {
   bust: number;
   waist: number;
   hip: number;
+  weight?: number;
+  cup?: string;
 };
+
+// Heights in the rig are percentages of standing height.
+export const levels = [
+  { key: "bust", label: "胸围", y: 73.5 },
+  { key: "waist", label: "腰围", y: 64 },
+  { key: "hip", label: "臀围", y: 50 },
+] as const;
 
 const dimensions = [
   ["height_cm", "身高"],
@@ -32,5 +41,14 @@ export function measurements(info?: Partial<ActorInfo>): Measurements | string {
   ) {
     return "尺寸超出人台模型的适用范围，仅显示原始数据。";
   }
-  return { height, bust, waist, hip };
+  const weight = info?.weight_kg;
+  const cup = info?.cup?.trim().toUpperCase();
+  return {
+    height,
+    bust,
+    waist,
+    hip,
+    ...(weight && weight >= 30 && weight <= 180 ? { weight } : {}),
+    ...(cup && /^[A-K]$/.test(cup) ? { cup } : {}),
+  };
 }

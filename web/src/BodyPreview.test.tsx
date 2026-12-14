@@ -17,14 +17,12 @@ const actor = (waist: number | null) =>
 
 afterEach(() => {
   cleanup();
+  vi.doUnmock("./lib/renderMannequin");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 test("补齐尺寸后显示人台，调整视角、标注及编辑档案后保持同步", async () => {
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-    {} as CanvasRenderingContext2D,
-  );
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   const { rerender } = render(<ProfileOverview actor={actor(null)} />);
@@ -35,6 +33,11 @@ test("补齐尺寸后显示人台，调整视角、标注及编辑档案后保�
   const angle = () => slider.getAttribute("aria-valuenow");
   fireEvent.keyDown(slider, { key: "ArrowLeft" });
   expect(angle()).toBe("345");
+  fireEvent.click(screen.getByRole("button", { name: "斜侧" }));
+  expect(angle()).toBe("40");
+  fireEvent.click(screen.getByRole("button", { name: "放大体型" }));
+  fireEvent.click(screen.getByRole("button", { name: "还原大小" }));
+  expect(angle()).toBe("40");
   fireEvent.click(screen.getByRole("button", { name: "侧面" }));
   expect(angle()).toBe("90");
   rerender(<ProfileOverview actor={actor(62.5)} />);
@@ -46,9 +49,29 @@ test("补齐尺寸后显示人台，调整视角、标注及编辑档案后保�
   expect(screen.queryByRole("slider")).toBeNull();
 });
 
-test("无法使用 Canvas 时保留档案数据", async () => {
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+test("模型加载失败时保留档案数据，重试可恢复预览", async () => {
+  vi.stubGlobal("requestAnimationFrame", (f: () => void) => {
+    queueMicrotask(f);
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const loadModel = vi
+    .fn()
+    .mockRejectedValueOnce(Error("failed"))
+    .mockResolvedValue({});
+  const draw = vi.fn(),
+    dispose = vi.fn();
+  vi.doMock("./lib/renderMannequin", () => ({
+    loadModel,
+    createViewer: () => ({ draw, dispose, approx: true }),
+  }));
   render(<ProfileOverview actor={actor(61)} />);
   await screen.findByText(/当前浏览器无法绘制/);
   screen.getByText("61", { selector: "dd" });
+  fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
+  await screen.findByText(/部分围度超出/);
+  expect(loadModel).toHaveBeenCalledTimes(2);
+  expect(draw).toHaveBeenCalledWith(0);
+  cleanup();
+  expect(dispose).toHaveBeenCalledOnce();
 });

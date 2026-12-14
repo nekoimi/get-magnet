@@ -1,7 +1,10 @@
 import { measurements } from "./measurements";
 import { expect, test } from "vitest";
-import { levels, mannequin, section } from "./mannequin";
-import { renderMannequin } from "./renderMannequin";
+import { circumferences, fitMannequin } from "./mannequin";
+import { readFileSync } from "node:fs";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { Mesh } from "three";
+import { drawTriangles } from "./renderMannequin";
 
 const actor = { height_cm: 163.5, bust_cm: 83, waist_cm: 60, hip_cm: 86 };
 const data = { height: 163.5, bust: 83, waist: 60, hip: 86 };
@@ -21,48 +24,62 @@ test("缺失、单位错误或异常的档案数据不会生成默认人台", ()
   }
 });
 
-test("不同身高下，沿人台的测量截面独立积分可还原三围", () => {
+test("体重与罩杯均可选，忽略无效数据", () => {
+  expect(measurements({ ...actor, weight_kg: 49.5, cup: " d " })).toEqual({
+    ...data,
+    weight: 49.5,
+    cup: "D",
+  });
+  expect(measurements({ ...actor, weight_kg: 0, cup: "未知" })).toEqual(data);
+});
+
+const file = readFileSync(new URL("./mannequin.glb", import.meta.url));
+const gltf = await new GLTFLoader().parseAsync(
+  Uint8Array.from(file).buffer,
+  "",
+);
+const template = (gltf.scene.children[0] as Mesh).geometry;
+
+test("拟合后的模型实测三围与档案一致，辅助参数不改变围度", () => {
   for (const person of [
     data,
     { height: 175, bust: 95.5, waist: 70, hip: 100 },
+    { ...data, cup: "F", weight: 52 },
+    { ...data, bust: 96, waist: 71, hip: 99, cup: "F", weight: 61 },
   ]) {
-    const [torso] = mannequin(person);
-    for (const { key, y } of levels) {
-      const [, rx, rz] = section(torso, y)!;
-      let perimeter = 0;
-      const delta = (2 * Math.PI) / 1000;
-      for (let i = 0; i < 1000; i++) {
-        const theta = delta * i;
-        perimeter +=
-          Math.hypot(rx * Math.sin(theta), rz * Math.cos(theta)) * delta;
-      }
-      expect((perimeter * person.height) / 100).toBeCloseTo(person[key], 3);
-    }
+    const { mesh, approx } = fitMannequin(template, person);
+    expect(approx).toBe(false);
+    circumferences(mesh).forEach((value, i) =>
+      expect((value * person.height) / 100).toBeCloseTo(
+        [person.bust, person.waist, person.hip][i],
+        1,
+      ),
+    );
   }
+  expect(fitMannequin(template, { ...data, waist: 125 }).approx).toBe(true);
 });
-
-function draw(degrees: number, guides = true, waist = 60) {
-  const width = 156,
-    height = 300;
-  const pixels = new Uint8ClampedArray(width * height * 4);
-  const ctx = {
-    canvas: { width, height },
-    createImageData: () => ({ data: pixels }),
-    putImageData: () => {},
-  } as unknown as CanvasRenderingContext2D;
-  renderMannequin(ctx, { ...data, waist }, degrees, guides);
-  return pixels;
-}
-
-test("三维投影随角度和腰围变化，隐藏标注不改变轮廓", () => {
+test("软件渲染按视角和尺寸更新轮廓", () => {
+  function draw(angle: number, waist = 60) {
+    const { mesh } = fitMannequin(template, { ...data, waist });
+    const width = 156,
+      height = 300;
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    const ctx = {
+      canvas: { width, height },
+      createImageData: () => ({ data: pixels }),
+      putImageData: () => {},
+    } as unknown as CanvasRenderingContext2D;
+    drawTriangles(
+      ctx,
+      mesh,
+      Math.cos(angle),
+      Math.sin(angle),
+      new Uint8ClampedArray(mesh.getAttribute("position").count * 3),
+    );
+    return pixels.filter((_, i) => i % 4 === 3);
+  }
   const front = draw(0);
-  const silhouette = (rgba: Uint8ClampedArray) =>
-    rgba.filter((_, i) => i % 4 === 3);
-  const shape = silhouette(front);
-  expect(shape.some(Boolean)).toBe(true);
-  expect(shape).not.toEqual(silhouette(draw(90)));
-  expect(shape).not.toEqual(silhouette(draw(0, true, 70)));
-  const plain = draw(0, false);
-  expect(front).not.toEqual(plain);
-  expect(shape).toEqual(silhouette(plain));
+  expect(front.some(Boolean)).toBe(true);
+  expect(front).not.toEqual(draw(Math.PI / 2));
+  expect(front).not.toEqual(draw(0, 70));
 });
