@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import {
   RiLockLine,
   RiLockUnlockLine,
@@ -8,6 +8,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import type { Actor, ActorInfo } from "@/lib/api";
+import { measurements } from "./lib/measurements";
+
+const BodyPreview = lazy(() =>
+  import("./BodyPreview").then((m) => ({ default: m.BodyPreview })),
+);
 
 type Field = {
   key: Exclude<keyof ActorInfo, "locked_fields">;
@@ -192,6 +197,7 @@ export function ProfileEditor({ actor }: { actor?: Actor }) {
 
 export function ProfileOverview({ actor }: { actor: Actor }) {
   const info = actor.profile;
+  const shape = measurements(info);
   function lock(key: string) {
     return info?.locked_fields.includes(key) ? (
       <RiLockLine
@@ -203,84 +209,103 @@ export function ProfileOverview({ actor }: { actor: Actor }) {
   }
   const filled = (field: Field) =>
     !!info?.[field.key] || info?.locked_fields.includes(field.key);
+  const personalCard = (
+    <section className="border bg-popover p-5 min-w-0">
+      <h2 className="flex items-center gap-2 text-base">
+        <RiUser3Line size={18} />
+        个人资料
+      </h2>
+      {personal.some(filled) ? (
+        <dl className="grid grid-cols-2 gap-x-5 gap-y-5 mt-5">
+          {personal.map(({ key, label }) => {
+            const value = info?.[key];
+            return (
+              <div
+                key={key}
+                className={
+                  "min-w-0 " + (key === "birthday" ? "max-sm:col-span-2" : "")
+                }
+              >
+                <dt className="hint flex gap-1 items-center">
+                  {label}
+                  {lock(key)}
+                </dt>
+                <dd className="mt-1">
+                  {key === "birthday" && info?.birthday
+                    ? birthdayText(info.birthday)
+                    : value || "—"}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      ) : (
+        <p className="hint mt-4">
+          暂无个人资料。可在编辑档案中填写出生日期、经纪公司、兴趣爱好等信息。
+        </p>
+      )}
+    </section>
+  );
+  const bodyCard = (
+    <section className="border bg-popover p-5">
+      <h2 className="flex items-center gap-2 text-base">
+        <RiRulerLine size={18} />
+        身体数据
+      </h2>
+      {body.some(filled) ? (
+        <dl className="mt-5 grid grid-cols-3 gap-y-5 gap-x-2">
+          {body.map(({ key, label, unit }) => (
+            <div key={key}>
+              <dt className="hint flex gap-1 items-center">
+                {label}
+                {lock(key)}
+              </dt>
+              <dd className="text-xl font-medium tabular-nums mt-1">
+                {info?.[key] || "—"}{" "}
+                {info?.[key] && unit && <span className="hint">{unit}</span>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="hint mt-4">尚未填写身体数据，可在编辑档案中补充。</p>
+      )}
+      {typeof shape === "string" && <p className="hint mt-4">{shape}</p>}
+    </section>
+  );
+  const biographyCard = (
+    <section className="border bg-popover p-5">
+      <h2 className="flex items-center gap-2 text-base">
+        个人简介{lock("biography")}
+      </h2>
+      <p className="whitespace-pre-wrap leading-7 mt-3">
+        {actor.biography || <span className="hint">暂无简介</span>}
+      </p>
+      {actor.remark && (
+        <p className="mt-4 border-t pt-4 whitespace-pre-wrap">
+          <span className="hint block mb-1">备注</span>
+          {actor.remark}
+        </p>
+      )}
+    </section>
+  );
   return (
-    <div className="grid gap-5 xl:grid-cols-[1.2fr_1fr] items-start">
-      <section className="border bg-popover p-5 min-w-0">
-        <h2 className="flex items-center gap-2 text-base">
-          <RiUser3Line size={18} />
-          个人资料
-        </h2>
-        {personal.some(filled) ? (
-          <dl className="grid grid-cols-2 gap-x-5 gap-y-5 mt-5">
-            {personal.map(({ key, label }) => {
-              const value = info?.[key];
-              return (
-                <div
-                  key={key}
-                  className={
-                    "min-w-0 " + (key === "birthday" ? "max-sm:col-span-2" : "")
-                  }
-                >
-                  <dt className="hint flex gap-1 items-center">
-                    {label}
-                    {lock(key)}
-                  </dt>
-                  <dd className="mt-1">
-                    {key === "birthday" && info?.birthday
-                      ? birthdayText(info.birthday)
-                      : value || "—"}
-                  </dd>
-                </div>
-              );
-            })}
-          </dl>
-        ) : (
-          <p className="hint mt-4">
-            暂无个人资料。可在编辑档案中填写出生日期、经纪公司、兴趣爱好等信息。
-          </p>
-        )}
-      </section>
-      <div className="grid gap-5 min-w-0">
-        <section className="border bg-popover p-5">
-          <h2 className="flex items-center gap-2 text-base">
-            <RiRulerLine size={18} />
-            身体数据
-          </h2>
-          {body.some(filled) ? (
-            <dl className="mt-5 grid grid-cols-3 gap-y-5 gap-x-2">
-              {body.map(({ key, label, unit }) => (
-                <div key={key}>
-                  <dt className="hint flex gap-1 items-center">
-                    {label}
-                    {lock(key)}
-                  </dt>
-                  <dd className="text-xl font-medium tabular-nums mt-1">
-                    {info?.[key] || "—"}{" "}
-                    {info?.[key] && unit && (
-                      <span className="hint">{unit}</span>
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+    <div className="@container">
+      <div className="grid grid-cols-1 gap-5 @min-[780px]:grid-cols-[1.2fr_1fr] items-start">
+        <div className="grid grid-cols-1 gap-5 min-w-0">
+          {personalCard}
+          {typeof shape !== "string" && bodyCard}
+        </div>
+        <div className="grid grid-cols-1 gap-5 min-w-0">
+          {typeof shape === "string" ? (
+            bodyCard
           ) : (
-            <p className="hint mt-4">尚未填写身体数据，可在编辑档案中补充。</p>
+            <Suspense fallback={<p className="hint p-5">正在生成体型示意…</p>}>
+              <BodyPreview data={shape} />
+            </Suspense>
           )}
-        </section>
-        <section className="border bg-popover p-5">
-          <h2 className="flex items-center gap-2 text-base">
-            个人简介{lock("biography")}
-          </h2>
-          <p className="whitespace-pre-wrap leading-7 mt-3">
-            {actor.biography || <span className="hint">暂无简介</span>}
-          </p>
-          {actor.remark && (
-            <p className="mt-4 border-t pt-4 whitespace-pre-wrap">
-              <span className="hint block mb-1">备注</span>
-              {actor.remark}
-            </p>
-          )}
-        </section>
+          {biographyCard}
+        </div>
       </div>
     </div>
   );
