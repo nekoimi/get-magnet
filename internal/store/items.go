@@ -109,6 +109,11 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 	if e != nil {
 		return result, e
 	}
+	if seriesChanged && added && runID > 0 {
+		if e = notifySeries(ctx, tx, it.ID, sourceID); e != nil {
+			return result, e
+		}
+	}
 	if seriesChanged && !added {
 		saved.Updated = true
 	}
@@ -149,6 +154,7 @@ const hasFavoriteActor = `items.id IN (
 )`
 
 type Filter struct {
+	SeriesUnread   bool    `json:"series_unread"`
 	FavoriteSeries bool    `json:"favorite_series"`
 	SeriesID       int64   `json:"series_id"`
 	Bookmarked     bool    `json:"bookmarked"`
@@ -218,7 +224,12 @@ func (f Filter) baseWhere() (string, []any, error) {
 		w += ` AND items.id IN (SELECT vs.item_id FROM visible_series vs
  JOIN series g ON g.id=vs.series_id WHERE g.favorited_at IS NOT NULL)`
 	}
-	if f.SeriesID > 0 {
+	if f.SeriesUnread {
+		if f.SeriesID <= 0 {
+			return "", nil, errors.New("请选择要查看未读资料的系列")
+		}
+		add("EXISTS(SELECT 1 FROM series_unread u WHERE u.item_id=items.id AND u.series_id=$%d)", f.SeriesID)
+	} else if f.SeriesID > 0 {
 		add("EXISTS(SELECT 1 FROM visible_series vs WHERE vs.item_id=items.id AND vs.series_id=$%d)", f.SeriesID)
 	}
 	if f.ActorID > 0 {

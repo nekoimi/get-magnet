@@ -208,6 +208,10 @@ function Console({ logout }: { logout: () => void }) {
       window.removeEventListener("focus", refresh);
     };
   }, [route, revision]);
+  const updates: Record<string, number> = {
+    "#actors": history?.actor_updates || 0,
+    "#series": history?.series_updates || 0,
+  };
   const sidebar = (small: boolean) => (
     <div className="flex h-full flex-col">
       {small ? (
@@ -239,12 +243,16 @@ function Console({ logout }: { logout: () => void }) {
           >
             <Icon size={16} />
             {!small && text}
-            {!small && href === "#actors" && !!history?.actor_updates && (
+            {!small && updates[href] > 0 && (
               <span
                 className="ml-auto mr-5 text-xs bg-primary text-primary-foreground px-1.5 py-0.5"
-                title="有新资料的收藏演员"
+                title={
+                  href === "#series"
+                    ? "有新资料的收藏系列"
+                    : "有新资料的收藏演员"
+                }
               >
-                {history.actor_updates}
+                {updates[href]}
               </span>
             )}
           </a>
@@ -374,6 +382,13 @@ function Console({ logout }: { logout: () => void }) {
                 <>
                   <Button
                     variant="outline"
+                    disabled={!catalog.sources.some((s) => s.series_tasks)}
+                    onClick={() => setModal("seriesTasks")}
+                  >
+                    收藏建任务
+                  </Button>
+                  <Button
+                    variant="outline"
                     onClick={() => setModal("seriesFill")}
                   >
                     补全系列
@@ -453,6 +468,7 @@ function Console({ logout }: { logout: () => void }) {
                 refresh={refresh}
                 version={[
                   revision,
+                  history?.series_updates,
                   last?.id,
                   last?.added,
                   last?.updated_items,

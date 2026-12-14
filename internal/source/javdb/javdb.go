@@ -17,29 +17,39 @@ const Default = "https://javdb.com/censored?vft=1&vst=2"
 
 var detailPath = regexp.MustCompile("^/v/[a-zA-Z0-9_-]+/?$")
 
+const description = "支持 /censored 列表、/actors/ 演员主页、/series/ 系列主页和 /v/ 详情地址"
+
 func Entry(raw string) (string, bool, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Host != "javdb.com" || u.User != nil || u.RawPath != "" || (!detailPath.MatchString(u.Path) && !actorPath.MatchString(u.Path) && strings.TrimSuffix(u.Path, "/") != "/censored") {
-		return "", false, errors.New("仅支持 JavDB 的 /censored 列表、/actors/ 演员主页和 /v/ 详情地址")
-	}
-	return "https://javdb.com" + model.Path(u), detailPath.MatchString(u.Path), nil
+	entry, err := (Source{}).Validate(raw)
+	return entry.URL, entry.Kind == "detail", err
 }
 
 type Source struct{}
 
 func (Source) Info() source.Info {
-	return source.Info{AutoCategory: true, Key: "javdb", Name: "JavDB", Description: "支持 /censored 列表、/actors/ 演员主页和 /v/ 详情地址"}
+	return source.Info{AutoCategory: true, SeriesTasks: true, Key: "javdb", Name: "JavDB", Description: description}
 }
 
 func (Source) Validate(raw string) (source.Entry, error) {
-	u, d, e := Entry(raw)
-	kind := "list"
-	if d {
-		kind = "detail"
-	} else if actorRef("", u).ExternalID != "" {
-		kind = "actor"
+	u, err := url.Parse(strings.TrimSpace(raw))
+	invalid := errors.New("JavDB 仅" + description)
+	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Host != "javdb.com" || u.User != nil || u.RawPath != "" {
+		return source.Entry{}, invalid
 	}
-	return source.Entry{URL: u, Kind: kind, Censored: kind == "list"}, e
+	var kind string
+	switch {
+	case detailPath.MatchString(u.Path):
+		kind = "detail"
+	case actorPath.MatchString(u.Path):
+		kind = "actor"
+	case seriesPath.MatchString(u.Path):
+		kind = "series"
+	case strings.TrimSuffix(u.Path, "/") == "/censored":
+		kind = "list"
+	default:
+		return source.Entry{}, invalid
+	}
+	return source.Entry{URL: "https://javdb.com" + model.Path(u), Kind: kind, Censored: kind == "list"}, nil
 }
 
 func (Source) Identity(raw string) (string, error) {
@@ -51,6 +61,16 @@ func (Source) Identity(raw string) (string, error) {
 	q.Del("locale")
 	u.RawQuery = q.Encode()
 	return model.Path(u), nil
+}
+
+// Pagination and redirects may change the query but must stay on this list.
+func sameList(a, b string) bool {
+	x, err := url.Parse(a)
+	if err != nil {
+		return false
+	}
+	y, err := url.Parse(b)
+	return err == nil && strings.TrimSuffix(x.Path, "/") == strings.TrimSuffix(y.Path, "/")
 }
 
 func load(ctx context.Context, page browser.Page, raw string, detail bool) (*goquery.Document, error) {

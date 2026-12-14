@@ -11,6 +11,7 @@ export type Category = {
   updated_at: string;
 };
 export type Source = {
+  series_tasks?: boolean;
   auto_category?: boolean;
   key: string;
   name: string;
@@ -72,6 +73,8 @@ export type SeriesSummary = {
   favorited_at: string | null;
 };
 export type Series = SeriesSummary & {
+  unread: number;
+  last_unread_id: number;
   studio: string;
   aliases: string[];
   item_count: number;
@@ -145,6 +148,7 @@ export type Run = {
 export type History = {
   runs: Run[];
   actor_updates: number;
+  series_updates: number;
   configured: boolean;
   active: Run[];
   total: number;
@@ -153,6 +157,7 @@ export const isActive = (run?: Run) =>
   run?.status === "running" || run?.status === "waiting_age";
 export type Filter = {
   series_id: number;
+  series_unread: boolean;
   favorite_series: boolean;
   bookmarked: boolean;
   favorite_actor: boolean;

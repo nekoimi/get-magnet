@@ -18,9 +18,11 @@ type SeriesSummary struct {
 
 type Series struct {
 	SeriesSummary
-	Studio     string      `json:"studio"`
-	Aliases    []string    `json:"aliases"`
-	Sources    []SeriesRef `json:"sources"`
-	Count      int         `json:"item_count"`
-	Bookmarked int         `json:"bookmarked_count"`
+	Unread       int         `json:"unread"`
+	LastUnreadID int64       `json:"last_unread_id"`
+	Studio       string      `json:"studio"`
+	Aliases      []string    `json:"aliases"`
+	Sources      []SeriesRef `json:"sources"`
+	Count        int         `json:"item_count"`
+	Bookmarked   int         `json:"bookmarked_count"`
 }

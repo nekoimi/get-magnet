@@ -187,6 +187,7 @@ const empty: Omit<Filter, "bookmarked"> = {
   run: 0,
   category_id: 0,
   series_id: 0,
+  series_unread: false,
   actor_id: 0,
   unread: false,
   source: "",
@@ -204,6 +205,10 @@ function initial(route: string) {
     unread:
       !!Number(p.get("actor_id")) &&
       ["1", "true"].includes(p.get("unread") || ""),
+    series_unread:
+      !favorite_series &&
+      Number(p.get("series_id")) > 0 &&
+      ["1", "true"].includes(p.get("series_unread") || ""),
     series_id: favorite_series ? 0 : Number(p.get("series_id")) || 0,
     actor_id: Number(p.get("actor_id")) || 0,
     category_id: Number(p.get("category_id")) || 0,
@@ -272,6 +277,7 @@ export function Library({
     details((prev) => prev && update(prev));
     setResult((prev) => prev && { ...prev, items: prev.items.map(update) });
     retry((v) => v + 1);
+    refresh();
   }
   const currentActor = filter.actor_id;
   useEffect(() => {
@@ -427,11 +433,30 @@ export function Library({
   return (
     <>
       <CollectionViews
-        saved={filter.bookmarked}
+        view={filter.bookmarked ? "saved" : "all"}
         allCount={result?.all_total}
         savedCount={result?.bookmarked_total}
-        change={(bookmarked) => change({ bookmarked })}
+        change={(view) => change({ bookmarked: view === "saved" })}
       />
+      {filter.series_unread && (
+        <div className="mb-4 text-sm flex flex-wrap gap-3 items-center">
+          仅显示该系列的未读资料
+          <Button
+            size="sm"
+            variant="link"
+            onClick={() => viewSeries(filter.series_id)}
+          >
+            查看系列并管理提醒
+          </Button>
+          <Button
+            size="sm"
+            variant="link"
+            onClick={() => change({ series_unread: false })}
+          >
+            显示系列全部影片
+          </Button>
+        </div>
+      )}
       {filter.unread && (
         <div className="mb-4 text-sm flex gap-3 items-center">
           仅显示收藏后未读的资料
@@ -540,7 +565,7 @@ export function Library({
           version={version}
           favorite={filter.favorite_series}
           change={(series_id, favorite_series) =>
-            change({ series_id, favorite_series })
+            change({ series_id, favorite_series, series_unread: false })
           }
         />
         <select
@@ -1166,6 +1191,8 @@ export function Library({
         <SeriesDetail
           key={seriesId}
           id={seriesId}
+          catalog={catalog}
+          configured={configured}
           bookmarks={bookmarks}
           version={version}
           changed={refresh}
@@ -1186,6 +1213,7 @@ export function Library({
           close={() => setEditSeries(false)}
           saved={() => {
             retry((v) => v + 1);
+            refresh();
             returnToItem();
           }}
         />

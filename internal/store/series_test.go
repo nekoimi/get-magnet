@@ -100,3 +100,69 @@ func TestUpgradeSeriesFavorites(t *testing.T) {
 		t.Fatal(page, err)
 	}
 }
+
+func TestIndependentSeriesUpdates(t *testing.T) {
+	s := Store{DB: isolatedDB(t)}
+	ctx := t.Context()
+	if e := s.Init(model.Task{Name: "sample", Source: "one", URL: "https://one.test/list", Pages: 1}); e != nil {
+		t.Fatal(e)
+	}
+	var runID int64
+	if err := s.QueryRow(`INSERT INTO collection_runs(entry,trigger_type,status) VALUES('https://one.test/list','manual','running') RETURNING id`).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	film := model.Item{Origin: "One", SourceKey: "one", Number: "ABC01", Title: "Sample", URL: "https://one.test/one",
+		Links: []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"},
+		SeriesRefs: []model.SeriesRef{
+			{ExternalID: "A", URL: "https://one.test/series/A", Name: "海岸"},
+			{ExternalID: "B", URL: "https://one.test/series/B", Name: "旅途"},
+		}}
+	ingest := func(run int64) {
+		t.Helper()
+		if _, err := s.Ingest(ctx, film, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(ids ...int64) {
+		t.Helper()
+		page, err := s.Series(ctx, SeriesFilter{Unread: true, Limit: 10})
+		if err != nil || page.Total != len(ids) || len(page.Series) != len(ids) {
+			t.Fatal(page, err)
+		}
+		for i, g := range page.Series {
+			if g.ID != ids[i] || g.Unread != 1 {
+				t.Fatal(g)
+			}
+		}
+	}
+	ingest(runID)
+	for _, id := range []int64{1, 2} {
+		if _, err := s.SetSeriesFavorite(ctx, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Re-observing or importing an older film must not notify.
+	ingest(runID)
+	film.Number, film.URL = "ABC02", "https://one.test/two"
+	ingest(0)
+	check()
+	film.Number, film.URL = "ABC03", "https://one.test/three"
+	ingest(runID)
+	check(2, 1)
+	page, err := s.Series(ctx, SeriesFilter{ID: 1, Limit: 1})
+	if err != nil || len(page.Series) != 1 {
+		t.Fatal(err, page)
+	}
+	if err = s.ReadSeriesUpdates(ctx, 1, page.Series[0].LastUnreadID); err != nil {
+		t.Fatal(err)
+	}
+	ingest(runID)
+	check(2)
+	if _, err = s.SetSeriesFavorite(ctx, 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SetSeriesFavorite(ctx, 2, true); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

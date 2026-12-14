@@ -63,7 +63,12 @@ func (h handler) runs(api *mux.Router) {
 			fail(w, e)
 			return
 		}
-		respond.Ok(w, map[string]any{"actor_updates": updates, "runs": runs, "total": total, "active": active, "configured": h.configured})
+		seriesUpdates, e := h.db.SeriesUpdates(r.Context())
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		respond.Ok(w, map[string]any{"series_updates": seriesUpdates, "actor_updates": updates, "runs": runs, "total": total, "active": active, "configured": h.configured})
 	}).Methods("GET")
 	api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { v, e := h.db.Run(r.Context(), id(r)); result(w, v, e) }).Methods("GET")
 	api.HandleFunc(path+"/stop", func(w http.ResponseWriter, r *http.Request) { respond.Ok(w, h.Runner.Stop(id(r))) }).Methods("POST")

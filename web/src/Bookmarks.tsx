@@ -3,6 +3,7 @@ import {
   RiBookmarkFill,
   RiBookmarkLine,
   RiFilmLine,
+  RiNotification3Line,
   RiStackLine,
   RiStackFill,
 } from "@remixicon/react";
@@ -101,55 +102,61 @@ export function useBookmarks(changed?: (film: Film) => void) {
   return { button, toast, revision };
 }
 
+type View = "all" | "saved" | "unread";
 export function CollectionViews({
   series = false,
-  saved,
+  view,
   allCount,
   savedCount,
+  unreadCount,
   change,
 }: {
   series?: boolean;
-  saved: boolean;
+  view: View;
   allCount?: number;
   savedCount?: number;
-  change: (saved: boolean) => void;
+  unreadCount?: number;
+  change: (v: View) => void;
 }) {
+  const tabs: [View, typeof RiStackLine, string, number | undefined][] = series
+    ? [
+        ["all", RiStackLine, "全部系列", allCount],
+        ["saved", RiStackFill, "收藏系列", savedCount],
+        ["unread", RiNotification3Line, "有新资料", unreadCount],
+      ]
+    : [
+        ["all", RiFilmLine, "全部影片", allCount],
+        ["saved", RiBookmarkLine, "收藏影片", savedCount],
+      ];
   return (
     <div
-      className="flex gap-5 sm:gap-7 mb-4 border-b"
+      className="flex gap-3 sm:gap-7 mb-4 border-b flex-wrap"
       role="group"
       aria-label={series ? "系列视图" : "影片视图"}
     >
-      {[false, true].map((only) => {
-        const Icon = series
-          ? only
-            ? RiStackFill
-            : RiStackLine
-          : only
-            ? RiBookmarkLine
-            : RiFilmLine;
-        return (
-          <button
-            key={String(only)}
-            aria-pressed={saved === only}
-            onClick={() => {
-              if (saved !== only) change(only);
-            }}
-            className={
-              "flex items-center gap-2 py-3 border-b-2 -mb-px hover:text-link " +
-              (saved === only
-                ? "text-link border-primary font-medium"
-                : "text-muted-foreground border-transparent")
-            }
-          >
-            <Icon size={18} aria-hidden />
-            {(only ? "收藏" : "全部") + (series ? "系列" : "影片")}
-            <span className="font-mono text-xs tabular-nums">
-              {(only ? savedCount : allCount) ?? "—"}
-            </span>
-          </button>
-        );
-      })}
+      {tabs.map(([key, Icon, label, count]) => (
+        <button
+          key={key}
+          aria-pressed={view === key}
+          onClick={() => {
+            if (key !== view) change(key);
+          }}
+          className={
+            "flex items-center gap-1 sm:gap-2 py-3 border-b-2 -mb-px hover:text-link " +
+            (view === key
+              ? "text-link border-primary font-medium"
+              : "text-muted-foreground border-transparent")
+          }
+        >
+          <Icon
+            size={18}
+            aria-hidden
+            className={series ? "max-sm:hidden" : ""}
+          />
+          {label}
+          <span className="font-mono text-xs tabular-nums">{count ?? "—"}</span>
+        </button>
+      ))}
     </div>
   );
 }

@@ -20,7 +20,8 @@ import {
 } from "@/components/ui/table";
 import { api, message, timestamp, type Actor, type Catalog } from "@/lib/api";
 import { ActorEditor, useActors } from "./ActorEditor";
-import { Avatar, Favorite, FavoriteTasks } from "./ActorActions";
+import { FavoriteTasks } from "./FavoriteTasks";
+import { Avatar, Favorite } from "./ActorActions";
 import { ActorReview } from "./ActorReview";
 import { useBookmarks } from "./Bookmarks";
 import { ActorDetail } from "./ActorDetail";

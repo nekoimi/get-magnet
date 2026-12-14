@@ -10,6 +10,16 @@ import (
 )
 
 func (h handler) tasks(api *mux.Router) {
+	for section, kind := range map[string]string{"actors": "actor", "series": "series"} {
+		api.HandleFunc("/"+section+"/favorite-tasks", func(w http.ResponseWriter, r *http.Request) {
+			var req collect.Request
+			if !parse(w, r, &req) {
+				return
+			}
+			created, skipped, e := h.FavoriteTasks(r.Context(), kind, req)
+			result(w, map[string]int{"created": created, "skipped": skipped}, e)
+		}).Methods("POST")
+	}
 	const path = "/tasks/{id:[1-9][0-9]{0,17}}"
 	api.HandleFunc("/sources", func(w http.ResponseWriter, r *http.Request) { respond.Ok(w, h.Runner.Sources.Infos()) }).Methods("GET")
 	api.HandleFunc("/sources/{key}/validate", func(w http.ResponseWriter, r *http.Request) {

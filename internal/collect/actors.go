@@ -140,26 +140,6 @@ func (r *Runner) syncProfile(ctx context.Context, run *model.Run, src source.Sou
 	return nil
 }
 
-func (s *Scheduler) FavoriteTasks(ctx context.Context, req Request) (int, int, error) {
-	src, e := s.Runner.Sources.Get(req.Source)
-	if e != nil {
-		return 0, 0, e
-	}
-	req.CategoryMode, req.CategoryID, e = s.Runner.resolveCategory(ctx, req.Source, req.CategoryMode, req.CategoryID)
-	if e != nil {
-		return 0, 0, e
-	}
-	if req.Pages < 1 || req.Pages > 20 {
-		return 0, 0, errors.New("请选择分类并填写 1 到 20 的页数")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.Runner.DB.FavoriteTasks(ctx, req.Source, req.CategoryMode, req.CategoryID, req.Pages, func(raw string) bool {
-		entry, err := src.Validate(raw)
-		return err == nil && entry.Kind == "actor" && entry.URL == raw
-	})
-}
-
 func (r *Runner) EnqueueMatch(ctx context.Context) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

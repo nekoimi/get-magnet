@@ -378,9 +378,11 @@ export function Runs({
                     入口类型　
                     {r.kind === "detail"
                       ? "单条详情"
-                      : r.kind === "actor"
-                        ? "演员主页"
-                        : "列表"}
+                      : r.kind === "series"
+                        ? "系列主页"
+                        : r.kind === "actor"
+                          ? "演员主页"
+                          : "列表"}
                   </p>
                 )}
                 <p>

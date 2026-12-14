@@ -12,6 +12,7 @@ import (
 // Key identifies a source in task configurations. Name also identifies the
 // origin in legacy items and must remain stable across releases.
 type Info struct {
+	SeriesTasks  bool   `json:"series_tasks"`
 	AutoCategory bool   `json:"auto_category"`
 	Key          string `json:"key"`
 	Name         string `json:"name"`

@@ -44,6 +44,7 @@ function setup(
   javdb = false,
   cast = item.actors,
   bookmarked_at: string | null = null,
+  seriesUnread = false,
 ) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
@@ -53,11 +54,20 @@ function setup(
       name: "沿途风景",
       studio: "片商甲",
       aliases: ["海边"],
-      sources: [],
+      sources: javdb
+        ? [
+            {
+              source: "javdb",
+              external_id: "S1",
+              name: "沿途风景",
+              url: "https://javdb.com/series/S1",
+            },
+          ]
+        : [],
     },
     { id: 8, name: "旅途来信", studio: "", aliases: [], sources: [] },
   ];
-  const followed = new Set<number>();
+  const followed = new Set<number>(seriesUnread ? [7] : []);
   let manual: number[] | undefined;
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     const actor = {
@@ -89,11 +99,20 @@ function setup(
       );
       return Response.json({ data: true });
     }
+    if (path === "/api/series/7/read" && init.method === "POST") {
+      seriesUnread = false;
+      return Response.json({ data: true });
+    }
+    if (path === "/api/series/favorite-tasks")
+      return Response.json({ data: { created: 1, skipped: 1 } });
     const seriesAction = path.match(/^\/api\/series\/(\d+)\/favorite$/);
     if (seriesAction && init.method === "PATCH") {
       const id = Number(seriesAction[1]);
       if (JSON.parse(String(init.body)).favorite) followed.add(id);
-      else followed.delete(id);
+      else {
+        followed.delete(id);
+        if (id === 7) seriesUnread = false;
+      }
       return Response.json({
         data: { favorited_at: followed.has(id) ? item.created : null },
       });
@@ -112,18 +131,26 @@ function setup(
     };
     const directory = summaries.map((g) => ({
       ...g,
+      unread: g.id === 7 && seriesUnread ? 1 : 0,
+      last_unread_id: g.id === 7 && seriesUnread ? 5 : 0,
       item_count: series.includes(g) ? 1 : 0,
       bookmarked_count: series.includes(g) && bookmarked_at ? 1 : 0,
     }));
     if (path.startsWith("/api/series?")) {
       const favorites = directory.filter((g) => g.favorited_at);
-      const entries = path.includes("favorite=true") ? favorites : directory;
+      const unread = directory.filter((g) => g.unread);
+      const entries = path.includes("unread=true")
+        ? unread
+        : path.includes("favorite=true")
+          ? favorites
+          : directory;
       return Response.json({
         data: {
           series: entries,
           total: entries.length,
           all_total: directory.length,
           favorite_total: favorites.length,
+          unread_total: unread.length,
         },
       });
     }
@@ -166,6 +193,8 @@ function setup(
         new URL(path, location.origin).searchParams.get("series_id"),
       );
       const match =
+        (!path.includes("series_unread=true") ||
+          (seriesUnread && group === 7)) &&
         (!path.includes("favorite_series=true") ||
           series.some((g) => g.favorited_at)) &&
         (!group || series.some((g) => g.id === group)) &&
@@ -256,6 +285,7 @@ function setup(
                 key: "javdb",
                 name: "JavDB",
                 auto_category: true,
+                series_tasks: true,
                 description: "JavDB",
               },
             ]
@@ -267,11 +297,13 @@ function setup(
     )
       return Response.json({
         data: {
-          kind: String(init.body).includes("/actors/")
-            ? "actor"
-            : String(init.body).includes("/detail")
-              ? "detail"
-              : "list",
+          kind: String(init.body).includes("/series/")
+            ? "series"
+            : String(init.body).includes("/actors/")
+              ? "actor"
+              : String(init.body).includes("/detail")
+                ? "detail"
+                : "list",
         },
       });
     if (path === "/api/categories")
@@ -303,6 +335,7 @@ function setup(
                 runs,
                 configured: true,
                 active: runs,
+                series_updates: seriesUnread ? 1 : 0,
                 total: runs.length,
               }
             : null;
@@ -1100,4 +1133,78 @@ test("系列收藏失败时保持原状态并可重试", async () => {
   await user.click(screen.getByText("查看已收藏系列的影片"));
   await screen.findByText("沿海公路");
   expect(location.hash).toContain("favorite_series=true");
+});
+
+test("系列未读视图、资料库筛选和标记已读同步更新", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#series");
+  const { user, fetcher } = setup([], true, item.actors, null, true);
+  expect((await screen.findByTitle("有新资料的收藏系列")).textContent).toBe(
+    "1",
+  );
+  await user.click(await screen.findByRole("button", { name: /有新资料.*1/ }));
+  await user.click(await screen.findByText("1 条未读"));
+  expect(screen.queryByText("旅途来信")).toBeNull();
+  await user.click(await screen.findByText("1 条未读资料"));
+  await screen.findByText("沿海公路");
+  expect(location.hash).toContain("series_unread=true");
+  expect(location.hash).toContain("series_id=7");
+  expect(
+    fetcher.mock.calls.some(
+      ([path]) => path.includes("/series?") && path.includes("unread=true"),
+    ),
+  ).toBe(true);
+  await user.click(screen.getByText("查看系列并管理提醒"));
+  await user.click(await screen.findByText("全部标为已读"));
+  const req = fetcher.mock.calls.find(
+    ([path]) => path === "/api/series/7/read",
+  );
+  expect(JSON.parse(String(req?.[1].body))).toEqual({ through: 5 });
+  await waitFor(() =>
+    expect(screen.queryByTitle("有新资料的收藏系列")).toBeNull(),
+  );
+  await user.keyboard("{Escape}");
+  await screen.findByText("没有匹配的资料");
+  await user.click(screen.getByText("显示系列全部影片"));
+  await screen.findByText("沿海公路");
+  expect(location.hash).not.toContain("series_unread");
+  expect(location.hash).toContain("series_id=7");
+});
+test("系列主页建任务可设置定时，收藏批量建任务只提交来源、分类和页数", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#series");
+  const { user, fetcher } = setup([], true, item.actors, null, true);
+  await user.click(await screen.findByText("沿途风景"));
+  await user.click(await screen.findByText("创建采集任务"));
+  await screen.findByText("已识别为系列主页");
+  expect(screen.getByDisplayValue("https://javdb.com/series/S1")).toBeTruthy();
+  await user.click(screen.getByRole("switch", { name: "定时执行" }));
+  await user.click(screen.getByText("保存任务"));
+  await screen.findByText("任务列表已更新，前往查看。");
+  const save = fetcher.mock.calls.find(
+    ([p, r]) => p === "/api/tasks" && r.method === "POST",
+  );
+  expect(JSON.parse(String(save?.[1].body))).toMatchObject({
+    entry_url: "https://javdb.com/series/S1",
+    source: "javdb",
+    name: "系列 · 沿途风景",
+    category_mode: "auto",
+    max_pages: 3,
+    schedule_enabled: true,
+    cron: "0 3 * * *",
+  });
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: "收藏建任务" }));
+  await screen.findByText("为收藏系列创建任务");
+  await user.click(screen.getByText("批量创建"));
+  await screen.findByText(/已创建 1 个任务，跳过 1 个系列/);
+  const batch = fetcher.mock.calls.find(
+    ([p]) => p === "/api/series/favorite-tasks",
+  );
+  expect(JSON.parse(String(batch?.[1].body))).toEqual({
+    source: "javdb",
+    category_mode: "auto",
+    category_id: 0,
+    pages: 3,
+  });
 });

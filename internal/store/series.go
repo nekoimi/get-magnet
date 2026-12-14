@@ -54,6 +54,16 @@ func saveSeries(ctx context.Context, tx *sql.Tx, sourceID int64, key string, ref
 	return changed, err
 }
 
+// Lock followed rows until commit so a concurrent unfavorite also clears
+// reminders created by this ingestion. Imports and later observations skip this.
+func notifySeries(ctx context.Context, tx *sql.Tx, itemID, sourceID int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO series_unread(series_id,item_id)
+ SELECT g.id,$1 FROM series g WHERE g.favorited_at IS NOT NULL AND g.id IN (
+ SELECT r.series_id FROM item_source_series x JOIN series_sources r ON r.id=x.series_source_id
+ WHERE x.source_id=$2) ORDER BY g.id FOR SHARE OF g`, itemID, sourceID)
+	return err
+}
+
 func (s Store) SetSeries(ctx context.Context, itemID int64, ids []int64, auto bool) error {
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
@@ -79,6 +89,11 @@ func (s Store) SetSeries(ctx context.Context, itemID int64, ids []int64, auto bo
 			return sql.ErrNoRows
 		}
 	}
+	// Keep reminders only for memberships still visible after the edit.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM series_unread u WHERE item_id=$1 AND NOT EXISTS(
+ SELECT 1 FROM visible_series v WHERE v.item_id=$1 AND v.series_id=u.series_id)`, itemID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -98,14 +113,39 @@ const seriesMatches = `(strpos(lower(g.name||' '||g.studio||' '||array_to_string
  OR EXISTS(SELECT 1 FROM series_sources ss WHERE ss.series_id=g.id AND strpos(lower(ss.name),lower($1))>0))`
 
 func (s Store) SetSeriesFavorite(ctx context.Context, id int64, favorite bool) (*time.Time, error) {
+	tx, err := s.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	var at *time.Time
-	err := s.QueryRowContext(ctx, `UPDATE series SET favorited_at =
+	err = tx.QueryRowContext(ctx, `UPDATE series SET favorited_at =
  CASE WHEN $2 THEN coalesce(favorited_at, now()) END
  WHERE id=$1 RETURNING favorited_at`, id, favorite).Scan(&at)
-	return at, err
+	if err != nil {
+		return nil, err
+	}
+	if !favorite {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM series_unread WHERE series_id=$1", id); err != nil {
+			return nil, err
+		}
+	}
+	return at, tx.Commit()
+}
+
+func (s Store) ReadSeriesUpdates(ctx context.Context, id, through int64) error {
+	_, err := s.ExecContext(ctx, "DELETE FROM series_unread WHERE series_id=$1 AND item_id<=$2", id, through)
+	return err
+}
+
+func (s Store) SeriesUpdates(ctx context.Context) (int, error) {
+	var count int
+	err := s.QueryRowContext(ctx, "SELECT count(DISTINCT series_id) FROM series_unread").Scan(&count)
+	return count, err
 }
 
 type SeriesFilter struct {
+	Unread        bool
 	ID            int64
 	Q             string
 	Favorite      bool
@@ -113,6 +153,7 @@ type SeriesFilter struct {
 }
 
 type SeriesPage struct {
+	UnreadTotal   int            `json:"unread_total"`
 	Series        []model.Series `json:"series"`
 	Total         int            `json:"total"`
 	AllTotal      int            `json:"all_total"`
@@ -123,7 +164,8 @@ func (s Store) Series(ctx context.Context, f SeriesFilter) (SeriesPage, error) {
 	where := ` FROM series g WHERE ($2::bigint=0 OR g.id=$2) AND ($1='' OR ` + seriesMatches + `)`
 	query := strings.TrimSpace(f.Q)
 	page := SeriesPage{Series: []model.Series{}}
-	if err := s.QueryRowContext(ctx, "SELECT count(*),count(g.favorited_at)"+where, query, f.ID).Scan(&page.AllTotal, &page.FavoriteTotal); err != nil {
+	const hasUpdates = "g.id IN (SELECT series_id FROM series_unread)"
+	if err := s.QueryRowContext(ctx, "SELECT count(*),count(g.favorited_at),count(*) FILTER (WHERE "+hasUpdates+")"+where, query, f.ID).Scan(&page.AllTotal, &page.FavoriteTotal, &page.UnreadTotal); err != nil {
 		return page, err
 	}
 	page.Total = page.AllTotal
@@ -133,13 +175,20 @@ func (s Store) Series(ctx context.Context, f SeriesFilter) (SeriesPage, error) {
 		order = "favorited_at DESC,id DESC"
 		page.Total = page.FavoriteTotal
 	}
-	rows, err := s.QueryContext(ctx, `WITH page AS (SELECT g.*`+where+` ORDER BY `+order+` LIMIT $3 OFFSET $4)
+	if f.Unread {
+		where += " AND " + hasUpdates
+		order = "last_unread_id DESC,id DESC"
+		page.Total = page.UnreadTotal
+	}
+	rows, err := s.QueryContext(ctx, `WITH page AS (SELECT g.*,
+ (SELECT max(item_id) FROM series_unread WHERE series_id=g.id) AS last_unread_id`+where+` ORDER BY `+order+` LIMIT $3 OFFSET $4)
  SELECT p.id,p.name,p.aliases,p.studio,p.favorited_at,
  coalesce((SELECT json_agg(json_build_object('source',s.source,'external_id',s.external_id,'name',s.name,'url',s.url) ORDER BY s.id)
  FROM series_sources s WHERE s.series_id=p.id),'[]'),
- count(i.id),count(i.bookmarked_at)
+ count(i.id),count(i.bookmarked_at),count(u.item_id),coalesce(p.last_unread_id,0) AS last_unread_id
  FROM page p LEFT JOIN visible_series v ON p.id=v.series_id LEFT JOIN items i ON v.item_id=i.id
- GROUP BY p.id,p.name,p.aliases,p.studio,p.favorited_at ORDER BY `+order, query, f.ID, f.Limit, f.Offset)
+ LEFT JOIN series_unread u ON u.series_id=p.id AND u.item_id=i.id
+ GROUP BY p.id,p.name,p.aliases,p.studio,p.favorited_at,p.last_unread_id ORDER BY `+order, query, f.ID, f.Limit, f.Offset)
 	if err != nil {
 		return page, err
 	}
@@ -147,7 +196,7 @@ func (s Store) Series(ctx context.Context, f SeriesFilter) (SeriesPage, error) {
 	for rows.Next() {
 		var g model.Series
 		var sources []byte
-		if err = rows.Scan(&g.ID, &g.Name, pq.Array(&g.Aliases), &g.Studio, &g.FavoritedAt, &sources, &g.Count, &g.Bookmarked); err != nil {
+		if err = rows.Scan(&g.ID, &g.Name, pq.Array(&g.Aliases), &g.Studio, &g.FavoritedAt, &sources, &g.Count, &g.Bookmarked, &g.Unread, &g.LastUnreadID); err != nil {
 			return page, err
 		}
 		if err = json.Unmarshal(sources, &g.Sources); err != nil {

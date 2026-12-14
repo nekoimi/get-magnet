@@ -179,3 +179,26 @@ func (s *Scheduler) save(ctx context.Context, t model.Task) (int64, error) {
 	}
 	return t.ID, s.refresh(t)
 }
+
+func (s *Scheduler) FavoriteTasks(ctx context.Context, kind string, req Request) (int, int, error) {
+	src, e := s.Runner.Sources.Get(req.Source)
+	if e != nil {
+		return 0, 0, e
+	}
+	if kind == "series" && !src.Info().SeriesTasks {
+		return 0, 0, errors.New("该来源不支持系列采集")
+	}
+	req.CategoryMode, req.CategoryID, e = s.Runner.resolveCategory(ctx, req.Source, req.CategoryMode, req.CategoryID)
+	if e != nil {
+		return 0, 0, e
+	}
+	if req.Pages < 1 || req.Pages > 20 {
+		return 0, 0, errors.New("请选择分类并填写 1 到 20 的页数")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Runner.DB.FavoriteTasks(ctx, kind, req.Source, req.CategoryMode, req.CategoryID, req.Pages, func(raw string) bool {
+		entry, err := src.Validate(raw)
+		return err == nil && entry.Kind == kind && entry.URL == raw
+	})
+}

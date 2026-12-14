@@ -61,11 +61,6 @@ func (Source) ReadActors(ctx context.Context, page browser.Page, raw, number str
 	return parseActors(doc), nil
 }
 
-// Never follow a redirect or pagination link into another actor's list.
-func sameList(a, b string) bool {
-	return actorRef("", a).ExternalID == actorRef("", b).ExternalID
-}
-
 var movieCount = regexp.MustCompile(`^[0-9,]+`)
 
 func profile(doc *goquery.Document, ref model.ActorRef, avatar []byte) *model.ActorProfile {

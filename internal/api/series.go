@@ -17,8 +17,10 @@ func (h handler) series(api *mux.Router) {
 		limit, offset := pagination(r)
 		q := r.URL.Query()
 		page, e := h.db.Series(r.Context(), store.SeriesFilter{
-			Q: q.Get("q"), Favorite: q.Get("favorite") == "1" || q.Get("favorite") == "true",
-			Limit: limit, Offset: offset,
+			Unread:   q.Get("unread") == "1" || q.Get("unread") == "true",
+			Q:        q.Get("q"),
+			Favorite: q.Get("favorite") == "1" || q.Get("favorite") == "true",
+			Limit:    limit, Offset: offset,
 		})
 		result(w, page, e)
 	}).Methods("GET")
@@ -48,6 +50,19 @@ func (h handler) series(api *mux.Router) {
 		at, e := h.db.SetSeriesFavorite(r.Context(), id(r), *v.Favorite)
 		result(w, map[string]any{"favorited_at": at}, e)
 	}).Methods("PATCH")
+	api.HandleFunc(path+"/read", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Through int64 `json:"through"`
+		}
+		if !parse(w, r, &body) {
+			return
+		}
+		if body.Through <= 0 {
+			http.Error(w, "请指定已读范围", 400)
+			return
+		}
+		result(w, true, h.db.ReadSeriesUpdates(r.Context(), id(r), body.Through))
+	}).Methods("POST")
 	save := func(w http.ResponseWriter, r *http.Request) {
 		var v model.Series
 		if !parse(w, r, &v) {

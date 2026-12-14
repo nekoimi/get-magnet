@@ -354,9 +354,11 @@ export function TaskEditor({
                 (kind
                   ? kind === "detail"
                     ? "已识别为单条详情"
-                    : kind === "actor"
-                      ? "已识别为演员主页"
-                      : "已识别为列表页"
+                    : kind === "series"
+                      ? "已识别为系列主页"
+                      : kind === "actor"
+                        ? "已识别为演员主页"
+                        : "已识别为列表页"
                   : catalog.sources.find((s) => s.key === t.source)
                       ?.description)}
             </p>

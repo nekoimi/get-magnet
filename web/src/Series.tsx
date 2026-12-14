@@ -21,7 +21,10 @@ import {
   type SeriesSummary,
   type Item,
   type Catalog,
+  type Task,
 } from "@/lib/api";
+import { FavoriteTasks } from "./FavoriteTasks";
+import { TaskEditor } from "./TaskEditor";
 import { Backfill } from "./Backfill";
 import { useBookmarks, CollectionViews } from "./Bookmarks";
 
@@ -30,6 +33,7 @@ type List = {
   total: number;
   all_total: number;
   favorite_total: number;
+  unread_total: number;
 };
 type FavoriteChanged = (series: SeriesSummary) => void;
 
@@ -193,13 +197,17 @@ function SeriesList({
 }) {
   const [q, search] = useState(""),
     [page, go] = useState(1);
-  const [savedOnly, setSavedOnly] = useState(false);
+  const [view, setView] = useState<"all" | "saved" | "unread">("all");
   const size = compact ? 5 : 10;
   const { data, error, set } = useResource<List>(
     "/series?" +
       new URLSearchParams({
         q,
-        ...(savedOnly ? { favorite: "true" } : {}),
+        ...(view === "saved"
+          ? { favorite: "true" }
+          : view === "unread"
+            ? { unread: "true" }
+            : {}),
         page: String(page),
         size: String(size),
       }),
@@ -211,11 +219,12 @@ function SeriesList({
       {!compact && (
         <CollectionViews
           series
-          saved={savedOnly}
+          view={view}
+          unreadCount={data?.unread_total}
           allCount={data?.all_total}
           savedCount={data?.favorite_total}
           change={(v) => {
-            setSavedOnly(v);
+            setView(v);
             go(1);
           }}
         />
@@ -272,9 +281,16 @@ function SeriesList({
                   >
                     <SeriesIcon group={g} />
                     <span className="flex-1 min-w-0">
-                      <strong className="block truncate" title={g.name}>
-                        {g.name}
-                      </strong>
+                      <span className="flex flex-wrap items-center gap-x-2">
+                        <strong className="truncate" title={g.name}>
+                          {g.name}
+                        </strong>
+                        {!compact && g.unread > 0 && (
+                          <span className="text-xs bg-selection px-1.5 text-link tabular-nums">
+                            {g.unread} 条未读
+                          </span>
+                        )}
+                      </span>
                       <span className="hint block truncate">
                         {[
                           g.studio,
@@ -335,11 +351,13 @@ function SeriesList({
               <p className="text-center text-muted-foreground py-10 px-4">
                 {q
                   ? "没有匹配的系列"
-                  : savedOnly
-                    ? "还没有收藏系列。可在「全部系列」中选择感兴趣的系列。"
-                    : compact
-                      ? "暂无系列，请先在系列管理中新建。"
-                      : "暂无系列。可新建系列，或通过「补全系列」检查已入库的影片。"}
+                  : view === "unread"
+                    ? "暂无新资料。收藏系列后，新入库的影片会在这里提醒。"
+                    : view === "saved"
+                      ? "还没有收藏系列。可在「全部系列」中选择感兴趣的系列。"
+                      : compact
+                        ? "暂无系列，请先在系列管理中新建。"
+                        : "暂无系列。可新建系列，或通过「补全系列」检查已入库的影片。"}
               </p>
             )}
           </div>
@@ -467,13 +485,21 @@ export function SeriesDirectory({
   return (
     <>
       <p className="page-intro">
-        查看同系列影片和收藏数量。新采集的影片按站点提供的系列链接归档。
+        收藏系列后，新入库的影片会在这里提醒。可从系列详情创建定向采集任务。
       </p>
       <SeriesList
         version={version + ":" + bookmarks.revision}
         choose={(g) => view(g.id)}
         onFavorite={refresh}
       />
+      {modal === "seriesTasks" && (
+        <FavoriteTasks
+          series
+          catalog={catalog}
+          close={close}
+          changed={refresh}
+        />
+      )}
       {modal === "seriesNew" && (
         <SeriesEditor
           close={close}
@@ -495,6 +521,8 @@ export function SeriesDirectory({
       {id && (
         <SeriesDetail
           key={id}
+          catalog={catalog}
+          configured={configured}
           id={id}
           close={() => view(undefined)}
           version={version}
@@ -509,6 +537,8 @@ export function SeriesDirectory({
 
 export function SeriesDetail({
   id,
+  catalog,
+  configured,
   close,
   back,
   version,
@@ -517,12 +547,18 @@ export function SeriesDetail({
   openItem,
 }: Close & {
   id: number;
+  catalog: Catalog;
+  configured: boolean;
   back?: () => void;
   version: string;
   changed: () => void;
   bookmarks: ReturnType<typeof useBookmarks>;
   openItem?: (item: Item) => void;
 }) {
+  const [task, createTask] = useState<Task>(),
+    [created, showCreated] = useState(false);
+  const [reading, marking] = useState(false),
+    [readError, report] = useState("");
   const [editing, edit] = useState(false),
     [page, go] = useState(1);
   const revision = version + ":" + bookmarks.revision;
@@ -590,9 +626,46 @@ export function SeriesDetail({
                     }}
                   />
                   <p className="hint">
-                    收藏系列后，可集中查看系列作品。单部影片的收藏状态保持不变。
+                    收藏后，新入库的影片会产生未读提醒。取消收藏会清除提醒，保留采集任务和影片书签。
                   </p>
                 </div>
+                {g.unread > 0 && (
+                  <div className="flex items-center flex-wrap justify-between gap-2 bg-selection p-3">
+                    <a
+                      href={target + "&series_unread=1"}
+                      onClick={close}
+                      className="text-link hover:underline"
+                    >
+                      {g.unread} 条未读资料
+                    </a>
+                    <Button
+                      variant="link"
+                      size="sm"
+                      disabled={reading}
+                      onClick={async () => {
+                        marking(true);
+                        report("");
+                        try {
+                          await api("/series/" + id + "/read", {
+                            through: g.last_unread_id,
+                          });
+                          changed();
+                        } catch (e) {
+                          report(message(e));
+                        } finally {
+                          marking(false);
+                        }
+                      }}
+                    >
+                      全部标为已读
+                    </Button>
+                  </div>
+                )}
+                {readError && (
+                  <p className="text-destructive" role="alert">
+                    {readError}
+                  </p>
+                )}
                 {g.studio && (
                   <p>
                     <span className="text-muted-foreground mr-4">片商</span>
@@ -606,17 +679,67 @@ export function SeriesDetail({
                   </p>
                 )}
                 {g.sources.map((s) => (
-                  <a
+                  <div
                     key={s.source + ":" + s.external_id}
-                    className="text-link hover:underline"
-                    href={s.url}
-                    target="_blank"
-                    rel="noreferrer"
+                    className="flex flex-wrap gap-2 items-center justify-between"
                   >
-                    {s.source} / {s.external_id} · {s.name}{" "}
-                    <RiExternalLinkLine className="inline" size={14} />
-                  </a>
+                    <a
+                      className="text-link hover:underline"
+                      href={s.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {s.source} / {s.external_id} · {s.name}{" "}
+                      <RiExternalLinkLine className="inline" size={14} />
+                    </a>
+                    {catalog.sources.some(
+                      (src) => src.key === s.source && src.series_tasks,
+                    ) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          showCreated(false);
+                          createTask({
+                            id: 0,
+                            name: ("系列 · " + g.name).slice(0, 100),
+                            source: s.source,
+                            category_id: 0,
+                            entry_url: s.url,
+                            max_pages: 3,
+                            cron: "",
+                            schedule_enabled: false,
+                            remark: "",
+                          });
+                        }}
+                      >
+                        创建采集任务
+                      </Button>
+                    )}
+                  </div>
                 ))}
+                {created && (
+                  <a
+                    className="text-link hover:underline"
+                    role="status"
+                    href="#tasks"
+                  >
+                    任务列表已更新，前往查看。
+                  </a>
+                )}
+                {task && (
+                  <TaskEditor
+                    task={task}
+                    temporary={false}
+                    configured={configured}
+                    catalog={catalog}
+                    close={() => createTask(undefined)}
+                    refresh={() => {
+                      showCreated(true);
+                      changed();
+                    }}
+                  />
+                )}
               </section>
               <section className="py-5">
                 <div className="flex justify-between items-center gap-2 mb-3">

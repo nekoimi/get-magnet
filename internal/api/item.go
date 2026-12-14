@@ -70,6 +70,7 @@ func (h handler) items(api *mux.Router) {
 			FavoriteActor:  q.Get("favorite_actor") == "1" || q.Get("favorite_actor") == "true",
 			Unread:         q.Get("unread") == "1" || q.Get("unread") == "true",
 			SeriesID:       number(q.Get("series_id")),
+			SeriesUnread:   q.Get("series_unread") == "1" || q.Get("series_unread") == "true",
 			FavoriteSeries: q.Get("favorite_series") == "1" || q.Get("favorite_series") == "true",
 			ActorID:        number(q.Get("actor_id")),
 			Q:              q.Get("q"),

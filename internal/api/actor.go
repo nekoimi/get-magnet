@@ -72,14 +72,6 @@ func (h handler) actors(api *mux.Router) {
 		}
 		result(w, true, h.db.ReadUpdates(r.Context(), id(r), body.Through))
 	}).Methods("POST")
-	api.HandleFunc("/actors/favorite-tasks", func(w http.ResponseWriter, r *http.Request) {
-		var req collect.Request
-		if !parse(w, r, &req) {
-			return
-		}
-		created, skipped, e := h.FavoriteTasks(r.Context(), req)
-		result(w, map[string]int{"created": created, "skipped": skipped}, e)
-	}).Methods("POST")
 	api.HandleFunc("/actors", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		f := store.ActorFilter{Favorite: q.Get("favorite") == "1", Unread: q.Get("unread") == "1", SuggestFor: number(q.Get("suggest_for")), Query: q.Get("q"), Source: q.Get("source"), Sort: q.Get("sort"), Missing: q.Get("missing") == "1"}

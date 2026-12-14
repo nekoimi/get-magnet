@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/lib/pq"
 
+	"github.com/lib/pq"
 	"github.com/nekoimi/get-magnet/internal/model"
 )
 
@@ -67,35 +67,50 @@ func (s Store) DeleteTask(ctx context.Context, id int64) error {
 	return err
 }
 
-// The actor URLs are canonical source identities. Batch creation never
-// modifies an existing task, including its schedule and page limit.
-func (s Store) FavoriteTasks(ctx context.Context, key, mode string, category int64, pages int, valid func(string) bool) (int, int, error) {
-	rows, e := s.QueryContext(ctx, `SELECT src.url FROM actors a LEFT JOIN visible_sources src
- ON a.id=src.actor_id AND src.source=$1 WHERE a.favorite`, key)
+// Create manual tasks only. Never change an existing schedule or page limit.
+func (s Store) FavoriteTasks(ctx context.Context, kind, key, mode string, category int64, pages int, valid func(string) bool) (int, int, error) {
+	var query string
+	switch kind {
+	case "actor":
+		query = `SELECT '演员 · '||left(a.name,95),src.url FROM actors a LEFT JOIN visible_sources src
+ ON a.id=src.actor_id AND src.source=$1 WHERE a.favorite`
+	case "series":
+		query = `SELECT '系列 · '||left(g.name,95),src.url FROM series g LEFT JOIN series_sources src
+ ON g.id=src.series_id AND src.source=$1 WHERE g.favorited_at IS NOT NULL`
+	default:
+		return 0, 0, errors.New("不支持的收藏类型")
+	}
+	rows, e := s.QueryContext(ctx, query, key)
 	if e != nil {
 		return 0, 0, e
 	}
 	defer rows.Close()
 	total := 0
-	var urls []string
+	var names, urls []string
+	seen := map[string]bool{}
 	for rows.Next() {
+		var name string
 		var u sql.NullString
-		if e = rows.Scan(&u); e != nil {
+		if e = rows.Scan(&name, &u); e != nil {
 			return 0, 0, e
 		}
 		total++
-		if u.Valid && valid(u.String) {
+		if u.Valid && !seen[u.String] && valid(u.String) {
+			seen[u.String] = true
+			names = append(names, name)
 			urls = append(urls, u.String)
 		}
 	}
 	if e = rows.Err(); e != nil {
 		return 0, 0, e
 	}
+	if len(urls) == 0 {
+		return 0, total, nil
+	}
 	res, e := s.ExecContext(ctx, `INSERT INTO collection_tasks(name,source,entry_url,category_id,max_pages,schedule_enabled,cron,remark,category_mode)
- SELECT '演员 · '||left(a.name,95),src.source,src.url,nullif($2::bigint,0),$3,false,'','',$5
- FROM actors a JOIN visible_sources src ON a.id=src.actor_id
- WHERE a.favorite AND src.source=$1 AND src.url=ANY($4)
- AND NOT EXISTS(SELECT 1 FROM collection_tasks t WHERE t.source=src.source AND t.entry_url=src.url AND coalesce(t.category_id,0)=$2 AND t.category_mode=$5)`, key, category, pages, pq.Array(urls), mode)
+ SELECT src.name,$1,src.url,nullif($2::bigint,0),$3,false,'','',$5
+ FROM unnest($4::text[],$6::text[]) AS src(url,name)
+ WHERE NOT EXISTS(SELECT 1 FROM collection_tasks t WHERE t.source=$1 AND t.entry_url=src.url AND coalesce(t.category_id,0)=$2 AND t.category_mode=$5)`, key, category, pages, pq.Array(urls), mode, pq.Array(names))
 	if e != nil {
 		return 0, 0, e
 	}

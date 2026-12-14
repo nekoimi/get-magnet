@@ -59,6 +59,9 @@ func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.
 		if strings.Contains(raw, "/actors/AB12") {
 			return `<h2><span class="actor-section-name">演员甲</span><span class="section-meta">Profile Alias</span><span class="section-meta">40 movie(s)</span></h2><div class="movie-list"><div><a class="box" href="/v/one"></a><a class="box" href="/v/new"></a></div></div>`, raw, nil
 		}
+		if strings.Contains(raw, "/series/S1") {
+			return `<div class="movie-list"><div><a class="box" href="/v/one"></a><a class="box" href="/v/series4"></a><a class="box" href="/v/series5"></a><a class="box" href="/v/series6"></a></div></div>`, raw, nil
+		}
 		if !detail {
 			return `<div hidden><input type="password"></div><div class="movie-list"><div><a class="box" href="/v/one"></a><a class="box" href="/v/two"></a></div></div>`, raw, nil
 		}
@@ -70,6 +73,9 @@ func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.
 			return `<div class="movie-panel-info"><div class="panel-block first-block"><span class="value">legacy</span></div></div>`, raw, nil
 		}
 		number := "abc-01"
+		if strings.Contains(raw, "/v/series") {
+			number = "ABC-0" + raw[len(raw)-1:]
+		}
 		if b.wrongNumber {
 			number = "BAD-001"
 		}
@@ -773,7 +779,83 @@ func TestIntegration(t *testing.T) {
 	if v := films("favorite_series=true&series_id=1&bookmarked=true"); v.Total != 1 || v.Items[0].RunID != 1 || v.Items[0].Links[0] != preferred || v.Items[0].Series[0].Name != "海岸四季" {
 		t.Fatal(v)
 	}
+	// Manual edits, restored associations and backfill do not generate reminders.
+	const unreadSeries = "series_id=1&series_unread=true"
+	if v := films(unreadSeries); v.Total != 0 {
+		t.Fatal(v)
+	}
+	call("PATCH", series2, follow) // no site identity
+	const seriesBatch = "/api/series/favorite-tasks"
+	if v := call("POST", seriesBatch, batch); !strings.Contains(v, `"created":1`) || !strings.Contains(v, `"skipped":1`) {
+		t.Fatal(v)
+	}
+	if v := call("POST", seriesBatch, batch); !strings.Contains(v, `"created":0`) || !strings.Contains(v, `"skipped":2`) {
+		t.Fatal(v)
+	}
+	call("PATCH", series2, unfollow)
+	tasks, e = db.Tasks(ctx)
+	if e != nil || len(tasks) == 0 || tasks[0].Enabled || tasks[0].URL != "https://javdb.com/series/S1" || tasks[0].Name != "系列 · 海岸四季" || tasks[0].CategoryMode != "auto" {
+		t.Fatal(tasks, e)
+	}
+	seriesTask := tasks[0]
+	// The same series entry also supports scheduled runs.
+	seriesTask.Enabled = true
+	seriesTask.Cron = "0 3 * * *"
+	if _, e = sched.Save(ctx, seriesTask); e != nil || sched.Next(seriesTask.ID) == nil {
+		t.Fatal(e)
+	}
+	runSeries := func() model.Run {
+		t.Helper()
+		n, _, err := sched.Run(ctx, seriesTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner.Wait()
+		r, err := db.Run(ctx, n)
+		if err != nil || r.Kind != "series" || r.Status != "completed" {
+			t.Fatal(r, err)
+		}
+		return r
+	}
+	if r := runSeries(); r.Added != 3 || r.Duplicates != 1 {
+		t.Fatal(r)
+	}
+	if r := runSeries(); r.Added != 0 {
+		t.Fatal(r)
+	}
+	if v := call("GET", "/api/runs", ""); !strings.Contains(v, `"series_updates":1`) {
+		t.Fatal(v)
+	}
+	seriesRaw = call("GET", "/api/series?unread=1&q=海边", "")
+	if e = json.Unmarshal([]byte(seriesRaw), &groups); e != nil || groups.Data.UnreadTotal != 1 || groups.Data.Total != 1 || len(groups.Data.Series) != 1 || groups.Data.Series[0].Unread != 3 {
+		t.Fatal(e, seriesRaw)
+	}
+	unreadFilms := films(unreadSeries)
+	if unreadFilms.Total != 3 || groups.Data.Series[0].LastUnreadID != unreadFilms.Items[0].ID {
+		t.Fatal(unreadFilms)
+	}
+	const readSeries = "/api/series/1/read"
+	call("POST", readSeries, fmt.Sprintf(`{"through":%d}`, unreadFilms.Items[2].ID))
+	// Removing and restoring a membership must not resurrect a dismissed alert.
+	membership := fmt.Sprintf("/api/items/%d/series", unreadFilms.Items[1].ID)
+	call("PUT", membership, `{"ids":[]}`)
+	call("PUT", membership, `{"auto":true}`)
+	if v := films(unreadSeries); v.Total != 1 || v.Items[0].ID != unreadFilms.Items[0].ID {
+		t.Fatal(v)
+	}
+	if v := call("POST", "/api/items/export", `{"series_id":1,"series_unread":true,"format":"csv"}`); !strings.Contains(v, "ABC-06") || strings.Contains(v, "ABC-05") {
+		t.Fatal(v)
+	}
 	call("PATCH", series1, unfollow)
+	if v := call("GET", "/api/runs", ""); !strings.Contains(v, `"series_updates":0`) {
+		t.Fatal(v)
+	}
+	if v := films(unreadSeries); v.Total != 0 {
+		t.Fatal(v)
+	}
+	if v, e := db.Task(ctx, seriesTask.ID); e != nil || !v.Enabled {
+		t.Fatal(v, e)
+	}
 	if v := films(favoriteSeries); v.Total != 0 {
 		t.Fatal(v)
 	}
