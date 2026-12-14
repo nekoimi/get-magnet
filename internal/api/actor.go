@@ -15,6 +15,7 @@ import (
 func (h handler) actors(api *mux.Router) {
 	h.matching(api)
 	const path = "/actors/{id:[1-9][0-9]{0,17}}"
+	h.maintenance(api, path)
 	api.HandleFunc("/actors/profiles", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{ Provider, Scope string }
 		if !parse(w, r, &input) {
@@ -42,7 +43,11 @@ func (h handler) actors(api *mux.Router) {
 			return
 		}
 		input.Provider = site.Key
-		result(w, true, h.db.DecideProfile(r.Context(), id(r), input))
+		e = h.db.DecideProfile(r.Context(), id(r), input)
+		if e == nil && (input.Action == "bind" || input.Field == "biography") {
+			h.Runner.AfterBiography(r.Context(), id(r))
+		}
+		result(w, true, e)
 	}).Methods("PATCH")
 	api.HandleFunc(path+"/favorite", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Favorite *bool }
@@ -116,6 +121,7 @@ func (h handler) actors(api *mux.Router) {
 	}).Methods("GET")
 	api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 		a, err := h.db.Actor(r.Context(), id(r))
+		a.TranslationEnabled = h.Runner.TranslationStatus().Enabled
 		result(w, a, err)
 	}).Methods("GET")
 	save := func(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +130,7 @@ func (h handler) actors(api *mux.Router) {
 			Aliases    []string
 			Remark     string
 			Biography  string
+			Chinese    *model.ChineseBio
 			NameLocked *bool            `json:"name_locked"`
 			Info       *model.ActorInfo `json:"profile"`
 		}
@@ -133,6 +140,7 @@ func (h handler) actors(api *mux.Router) {
 		a := model.Actor{Biography: strings.TrimSpace(input.Biography), ActorSummary: model.ActorSummary{ID: id(r), Name: strings.TrimSpace(input.Name)}, Remark: strings.TrimSpace(input.Remark), Aliases: []string{}}
 		a.NameLocked = input.NameLocked == nil || *input.NameLocked
 		a.Info = input.Info
+		a.Chinese = input.Chinese
 		if len([]rune(a.Biography)) > 2000 {
 			http.Error(w, "简介不超过 2000 字", 400)
 			return
@@ -155,6 +163,9 @@ func (h handler) actors(api *mux.Router) {
 			}
 		}
 		n, err := h.db.SaveActor(r.Context(), a)
+		if err == nil && a.Biography != "" {
+			h.Runner.AfterBiography(r.Context(), n)
+		}
 		result(w, n, err)
 	}
 	api.HandleFunc("/actors", save).Methods("POST")

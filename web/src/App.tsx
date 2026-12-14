@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
   RiStackFill,
+  RiTranslate2,
   RiStackLine,
   RiGroupLine,
   RiFolder3Line,
@@ -31,6 +32,7 @@ import {
   type History,
   type Catalog,
 } from "@/lib/api";
+const Translation = lazy(() => import("./Translation"));
 const ActorDetail = lazy(() =>
   import("./ActorDetail").then((m) => ({ default: m.ActorDetail })),
 );
@@ -44,6 +46,8 @@ import { Categories, CategoryEditor } from "./Categories";
 const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
 import { TaskEditor } from "./TaskEditor";
 const runLabels: Record<string, string> = {
+  profile_maintenance: "维护档案",
+  profile_translation: "翻译简介",
   profile_sync: "补全档案",
   actor_match: "自动合并",
   actor_profile: "刷新档案",
@@ -58,6 +62,7 @@ const nav = [
   ["分类管理", "#categories", RiFolder3Line],
   ["采集任务", "#tasks", RiCalendarScheduleLine],
   ["执行记录", "#runs", RiHistoryLine],
+  ["翻译服务", "#translation", RiTranslate2],
 ] as const;
 
 import "./index.css";
@@ -143,7 +148,8 @@ function Console({ logout }: { logout: () => void }) {
   const path = route.split("?")[0];
   const actorId = Number(/^#actors\/([1-9]\d{0,17})$/.exec(path)?.[1]) || 0;
   const section = actorId ? "#actors" : path;
-  const runs = section === "#runs",
+  const translation = section === "#translation",
+    runs = section === "#runs",
     tasks = section === "#tasks",
     series = section === "#series",
     actors = section === "#actors",
@@ -151,7 +157,13 @@ function Console({ logout }: { logout: () => void }) {
     title = nav.find((i) => i[1] === section)?.[0] || "资料库",
     last = history?.active?.find(isActive) || history?.runs[0],
     active = isActive(last),
-    activeLabel = last?.status === "waiting_age" ? "等待年龄确认" : "采集中";
+    profileActive = active && last?.kind?.startsWith("profile_"),
+    activeLabel =
+      last?.status === "waiting_age"
+        ? "等待年龄确认"
+        : profileActive
+          ? "执行中"
+          : "采集中";
   const refresh = () => reload((i) => i + 1);
   useEffect(() => {
     const change = () => {
@@ -281,7 +293,7 @@ function Console({ logout }: { logout: () => void }) {
                 <span
                   className={
                     "size-1.5 " +
-                    (active
+                    (active && !profileActive
                       ? "bg-primary"
                       : history?.configured
                         ? "bg-success"
@@ -290,7 +302,7 @@ function Console({ logout }: { logout: () => void }) {
                 />
                 {!history
                   ? "读取中"
-                  : active
+                  : active && !profileActive
                     ? activeLabel
                     : history.configured
                       ? "已配置 · 按需连接"
@@ -381,10 +393,10 @@ function Console({ logout }: { logout: () => void }) {
                       }
                     }}
                   >
-                    停止采集
+                    {profileActive ? "停止任务" : "停止采集"}
                   </Button>
                 ) : null}
-                {!categories && !actors && !series && (
+                {!translation && !categories && !actors && !series && (
                   <Button
                     variant={tasks || (runs && active) ? "outline" : "default"}
                     disabled={!catalog.sources.length}
@@ -416,6 +428,12 @@ function Console({ logout }: { logout: () => void }) {
                 )}
                 {actors && (
                   <>
+                    <Button
+                      variant="outline"
+                      onClick={() => setModal("maintenance")}
+                    >
+                      自动维护
+                    </Button>
                     <Button
                       variant="outline"
                       onClick={() => setModal("profiles")}
@@ -461,7 +479,9 @@ function Console({ logout }: { logout: () => void }) {
             </div>
           )}
           <Suspense fallback={<p className="hint">正在加载…</p>}>
-            {actorId ? (
+            {translation ? (
+              <Translation />
+            ) : actorId ? (
               <ActorDetail
                 key={actorId}
                 id={actorId}
@@ -475,6 +495,7 @@ function Console({ logout }: { logout: () => void }) {
                   last?.id,
                   last?.added,
                   last?.updated_items,
+                  last?.translated,
                   last?.pending_profiles,
                   last?.status,
                 ].join(":")}
@@ -493,6 +514,7 @@ function Console({ logout }: { logout: () => void }) {
                   last?.id,
                   last?.added,
                   last?.updated_items,
+                  last?.translated,
                   last?.pending_profiles,
                   last?.status,
                 ].join(":")}
@@ -542,7 +564,9 @@ function Console({ logout }: { logout: () => void }) {
                       <span className="h-3 border-l mx-1" />
                       {runLabels[last.kind] || "新增"}{" "}
                       <strong className="text-foreground font-mono">
-                        {runLabels[last.kind] ? last.updated_items : last.added}
+                        {runLabels[last.kind]
+                          ? last.updated_items + (last.translated || 0)
+                          : last.added}
                       </strong>{" "}
                       条{" "}
                       <a

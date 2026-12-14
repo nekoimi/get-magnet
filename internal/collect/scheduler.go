@@ -13,10 +13,11 @@ import (
 )
 
 type Scheduler struct {
-	Runner  *Runner
-	clock   *cron.Cron
-	mu      sync.Mutex
-	entries map[int64]cron.EntryID
+	Runner      *Runner
+	clock       *cron.Cron
+	maintenance cron.EntryID
+	mu          sync.Mutex
+	entries     map[int64]cron.EntryID
 }
 
 func NewScheduler(r *Runner) *Scheduler {
@@ -52,6 +53,13 @@ func (s *Scheduler) Start() error {
 		if e = s.refresh(t); e != nil {
 			return e
 		}
+	}
+	c, e := s.Runner.DB.Maintenance(s.Runner.Parent)
+	if e != nil {
+		return e
+	}
+	if e = s.scheduleMaintenance(c); e != nil {
+		return e
 	}
 	s.clock.Start()
 	return nil

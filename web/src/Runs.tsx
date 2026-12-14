@@ -49,19 +49,36 @@ function Status({ run: r }: { run: Run }) {
       }
     >
       <span className="size-1.5 bg-current" />
-      {labels[r.status]}
+      {r.status === "running" && r.kind?.startsWith("profile_")
+        ? "执行中"
+        : labels[r.status]}
     </Badge>
   );
 }
+const triggers: Record<string, string> = {
+  manual: "手动",
+  discovery: "新发现",
+  change: "档案更新",
+  schedule: "定时",
+};
+const triggerLabel = (r: Run) => triggers[r.trigger] || r.trigger;
 const isMaintenance = (r: Run) =>
   r.kind === "profile_sync" ||
+  r.kind === "profile_translation" ||
+  r.kind === "profile_maintenance" ||
   r.kind === "series_backfill" ||
   r.kind === "magnet_refresh" ||
   r.kind === "actor_backfill" ||
   r.kind === "actor_profile" ||
   r.kind === "actor_match";
 function Counts({ run: r }: { run: Run }) {
-  if (r.kind === "profile_sync")
+  if (r.kind === "profile_translation")
+    return (
+      <p>
+        已翻译 {r.translated || 0}　跳过 {r.skipped}　失败 {r.failed}
+      </p>
+    );
+  if (r.kind === "profile_sync" || r.kind === "profile_maintenance")
     return (
       <p>
         已同步 {r.updated_items}
@@ -71,7 +88,7 @@ function Counts({ run: r }: { run: Run }) {
         >
           待确认 {r.pending_profiles}
         </a>
-        未匹配 {r.skipped}　失败 {r.failed}
+        未匹配 {r.skipped}　翻译 {r.translated || 0}　失败 {r.failed}
       </p>
     );
   return (
@@ -300,7 +317,7 @@ export function Runs({
                   <TableCell className="max-w-[25vw] truncate">
                     <div className="truncate">{run.task_name}</div>
                     <span className="hint">
-                      {run.trigger === "manual" ? "手动" : "定时"} ·{" "}
+                      {triggerLabel(run)} ·{" "}
                       {run.kind === "actor_match"
                         ? "身份匹配"
                         : run.kind === "actor_profile"
@@ -315,7 +332,7 @@ export function Runs({
                   </TableCell>
                   <TableCell className="text-right font-mono">
                     {isMaintenance(run)
-                      ? run.updated_items
+                      ? run.updated_items + (run.translated || 0)
                       : run.added + " / " + (run.updated_items || 0)}
                   </TableCell>
                   {[run.duplicates, run.failed, duration(run)].map((v, i) => (
@@ -385,7 +402,7 @@ export function Runs({
                       : isMaintenance(r)
                         ? "信息补全"
                         : r.category_name}{" "}
-                  · {r.trigger === "manual" ? "手动" : "定时"}
+                  · {triggerLabel(r)}
                   {r.max_pages && !isMaintenance(r)
                     ? " · 最多 " + r.max_pages + " 页"
                     : ""}

@@ -5,10 +5,12 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nekoimi/get-magnet/internal/translation"
 	"github.com/spf13/viper"
 )
 
 type Config struct {
+	Translation                                      translation.Config
 	Port                                             int
 	DSN, Secret, Manager, Profile, Token, LegacyCron string
 	AutoConfirmAge                                   bool
@@ -17,6 +19,7 @@ type Config struct {
 func Load() (Config, error) {
 	v := viper.New()
 	v.SetDefault("port", 8093)
+	v.SetDefault("translation.timeout_seconds", 60)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 	if path := os.Getenv("CONFIG_FILE"); path != "" {
@@ -36,6 +39,13 @@ func Load() (Config, error) {
 		}
 	}
 	c := Config{
+		Translation: translation.Config{
+			Enabled: v.GetBool("translation.enabled"),
+			BaseURL: v.GetString("translation.base_url"),
+			APIKey:  v.GetString("translation.api_key"),
+			Model:   v.GetString("translation.model"),
+			Timeout: v.GetInt("translation.timeout_seconds"),
+		},
 		Port:           v.GetInt("port"),
 		DSN:            v.GetString("db.dsn"),
 		Secret:         v.GetString("jwt_secret"),

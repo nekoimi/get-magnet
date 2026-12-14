@@ -8,6 +8,7 @@ import (
 
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/profile"
+	"github.com/nekoimi/get-magnet/internal/store"
 )
 
 type ProfileReader interface {
@@ -41,85 +42,139 @@ func (r *Runner) EnqueueProfiles(ctx context.Context, id int64, provider, scope,
 	return run, e
 }
 
-func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
+func profileJob(kind string) bool {
+	return kind == "profile_sync" || kind == "profile_maintenance" || kind == "profile_translation"
+}
+
+type profileCache map[string][]model.ProfileSource
+
+func (r *Runner) syncOne(ctx context.Context, cache profileCache, id int64, provider, entry string) (string, error) {
 	if r.Profiles == nil {
-		return errors.New("未配置档案来源")
+		return "", errors.New("未配置档案来源")
 	}
-	site, e := profile.Resolve(run.Source)
+	site, e := profile.Resolve(provider)
 	if e != nil {
-		return e
+		return "", e
 	}
+	names, bound, path, e := r.DB.ProfileTarget(ctx, id, site.Key)
+	if e != nil {
+		return "", e
+	}
+	var paths []string
+	switch {
+	case entry != "":
+		paths = []string{entry}
+	case bound > 0:
+		paths = []string{path}
+	default:
+		for _, name := range names {
+			if u := site.URL(strings.Join(strings.Fields(name), "")); u != "" {
+				paths = append(paths, u)
+			}
+		}
+	}
+	var found []model.ProfileSource
+	for _, u := range paths {
+		var ok bool
+		found, ok = cache[u]
+		if !ok {
+			found, e = r.Profiles.Lookup(ctx, site, u)
+			if e != nil {
+				return "", e
+			}
+			if len(cache) >= 256 {
+				clear(cache)
+			}
+			cache[u] = found
+		}
+		if len(found) > 0 {
+			break
+		}
+	}
+	return r.DB.ObserveProfiles(ctx, id, site.Key, bound, entry != "", found)
+}
+
+func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 	ids, e := r.DB.ProfileTargets(ctx, run.ID)
 	if e != nil {
 		return e
 	}
-	cache := map[string][]model.ProfileSource{}
-	lookup := func(path string) ([]model.ProfileSource, error) {
-		if result, ok := cache[path]; ok {
-			return result, nil
-		}
-		result, e := r.Profiles.Lookup(ctx, site, path)
-		if e == nil {
-			if len(cache) >= 256 {
-				clear(cache)
-			}
-			cache[path] = result
-		}
-		return result, e
-	}
+	cache := profileCache{}
+	offline := map[string]bool{}
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		names, bound, path, err := r.DB.ProfileTarget(ctx, id, site.Key)
-		if err == nil {
-			var paths []string
-			switch {
-			case run.Entry != "":
-				paths = []string{run.Entry}
-			case bound > 0:
-				paths = []string{path}
-			default:
-				for _, name := range names {
-					if u := site.URL(strings.Join(strings.Fields(name), "")); u != "" {
-						paths = append(paths, u)
-					}
-				}
+		providers := []string{run.Source}
+		switch run.Kind {
+		case "profile_translation":
+			providers = nil
+		case "profile_maintenance":
+			providers = nil
+			due, e := r.due(ctx, id, run.Trigger)
+			if e != nil {
+				return e
 			}
-			var found []model.ProfileSource
-			for _, u := range paths {
-				found, err = lookup(u)
-				if err != nil || len(found) > 0 {
-					break
-				}
-			}
-			if err == nil {
-				var outcome string
-				outcome, err = r.DB.ObserveProfiles(ctx, id, site.Key, bound, run.Entry != "", found)
-				if err == nil {
-					switch outcome {
-					case "bound":
-						run.Updated++
-					case "pending":
-						run.PendingProfiles++
-					default:
-						run.Skipped++
-					}
+			for _, key := range []string{model.AVBase, model.Wikipedia} {
+				if due[key] && !offline[key] {
+					providers = append(providers, key)
 				}
 			}
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if errors.Is(err, profile.ErrUnavailable) {
-			run.Failed++
-			run.Page++
-			return fmt.Errorf("演员 #%d · %w", id, err)
-		}
-		if err != nil {
+		failure := func(label string, err error) {
 			run.Failed++
 			if len(run.Errors) < 10 {
-				run.Errors = append(run.Errors, fmt.Sprintf("演员 #%d · %v", id, err))
+				run.Errors = append(run.Errors, fmt.Sprintf("演员 #%d · %s · %v", id, label, err))
+			}
+		}
+		for _, key := range providers {
+			outcome, err := r.syncOne(ctx, cache, id, key, run.Entry)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if e = r.DB.RecordAttempt(ctx, id, key, outcome, err); e != nil {
+				return e
+			}
+			if err != nil {
+				if errors.Is(err, profile.ErrUnavailable) {
+					if run.Kind == "profile_sync" {
+						run.Failed++
+						run.Page++
+						return fmt.Errorf("演员 #%d · %w", id, err)
+					}
+					offline[key] = true
+				}
+				failure(key, err)
+				continue
+			}
+			switch outcome {
+			case "bound":
+				run.Updated++
+			case "pending":
+				run.PendingProfiles++
+			default:
+				run.Skipped++
+			}
+		}
+		if run.Kind == "profile_translation" || r.TranslationStatus().Enabled {
+			err := r.translate(ctx, id, run)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if run.Kind == "profile_translation" && err != nil && !errors.Is(err, store.ErrNoTranslation) {
+				run.Page++
+				run.Failed++
+				return err
+			}
+			switch {
+			case errors.Is(err, store.ErrNoTranslation):
+				if run.Kind == "profile_translation" {
+					run.Skipped++
+				}
+			case err != nil:
+				failure("中文简介", err)
+			default:
+				run.Translated++
 			}
 		}
 		run.Page++

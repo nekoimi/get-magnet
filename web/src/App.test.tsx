@@ -266,6 +266,38 @@ function setup(
           total: 2,
         },
       });
+    if (path === "/api/translation")
+      return Response.json({
+        data: {
+          enabled: true,
+          base_url: "https://example.test/v1",
+          model: "test-model",
+          timeout_seconds: 60,
+        },
+      });
+    if (path === "/api/translation/test")
+      return Response.json({ data: "你好，世界！" });
+    if (path === "/api/actors/maintenance")
+      return Response.json({
+        data: {
+          translation_enabled: true,
+          settings: {
+            enabled: false,
+            cron: "0 3 * * *",
+            avbase: true,
+            jawiki: false,
+            on_discovery: true,
+            translate: false,
+            favorites_only: false,
+            limit: 100,
+            favorite_days: 7,
+            regular_days: 30,
+            incomplete_days: 14,
+            missing_days: 30,
+            retry_days: 1,
+          },
+        },
+      });
     if (path === "/api/actors/profiles") return Response.json({ data: 16 });
     if (path === "/api/actors/1/profiles") {
       const input = JSON.parse(String(init.body));
@@ -1456,5 +1488,50 @@ test("系列主页建任务可设置定时，收藏批量建任务只提交来�
     category_mode: "auto",
     category_id: 0,
     pages: 3,
+  });
+});
+test("中文简介允许无原文手填并自动上锁", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors/1");
+  const { user, fetcher } = setup();
+  await screen.findByText("没有原文，可手动填写中文简介。");
+  expect(screen.queryByText("翻译为中文")).toBeNull();
+  await user.click(screen.getByText("编辑档案"));
+  await user.type(screen.getByLabelText("中文简介"), "手填介绍");
+  await user.click(screen.getByText("保存演员"));
+  await screen.findByText("手填介绍");
+  const request = fetcher.mock.calls.find(
+    ([path, r]) => path === "/api/actors/1" && r.method === "PUT",
+  );
+  expect(JSON.parse(String(request?.[1].body)).chinese).toEqual({
+    text: "手填介绍",
+    locked: true,
+  });
+  expect(fetcher.mock.calls.some(([path]) => path.endsWith("/translate"))).toBe(
+    false,
+  );
+});
+
+test("平台连接测试与演员自动翻译独立配置", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#translation");
+  const { user, fetcher } = setup();
+  await screen.findByText("test-model");
+  await user.click(screen.getByText("测试连接"));
+  await screen.findByText(/你好，世界/);
+  await user.click(screen.getByText("演员中文简介"));
+  await user.click(await screen.findByLabelText("启用演员档案维护"));
+  await user.click(screen.getByLabelText("自动翻译中文简介"));
+  await user.selectOptions(screen.getByLabelText("维护范围"), "favorites");
+  await user.click(screen.getByText("保存设置"));
+  await screen.findByText("已保存自动维护设置");
+  const req = fetcher.mock.calls.find(
+    ([path, r]) => path === "/api/actors/maintenance" && r.method === "PUT",
+  );
+  expect(JSON.parse(String(req?.[1].body))).toMatchObject({
+    enabled: true,
+    favorites_only: true,
+    translate: true,
+    limit: 100,
   });
 });

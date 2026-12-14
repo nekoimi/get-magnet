@@ -25,6 +25,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/source"
 	"github.com/nekoimi/get-magnet/internal/source/javdb"
 	"github.com/nekoimi/get-magnet/internal/store"
+	"github.com/nekoimi/get-magnet/internal/translation"
 )
 
 func main() {
@@ -84,7 +85,11 @@ func run() error {
 	if *legacy {
 		return data.Import(ctx, os.Stdout, sources)
 	}
-	runner := &collect.Runner{DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.Client{}}
+	translator, err := translation.New(cfg.Translation)
+	if err != nil {
+		return err
+	}
+	runner := &collect.Runner{Translator: translator, DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.Client{}}
 	scheduler := collect.NewScheduler(runner)
 	if err = runner.Resume(); err != nil {
 		return err

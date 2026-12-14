@@ -10,12 +10,12 @@ import (
 )
 
 const runColumns = `id,COALESCE(task_id,0),task_name,source,COALESCE(category_id,0),category_name,category_mode,added_subtitles,added_censored,upgraded,skipped,
- entry,kind,max_pages,trigger_type,status,page,added,updated_items,added_links,duplicates,failed,errors,queued_at,started_at,finished_at,pending_profiles`
+ entry,kind,max_pages,trigger_type,status,page,added,updated_items,added_links,duplicates,failed,errors,queued_at,started_at,finished_at,pending_profiles,translated`
 const active = `status IN ('queued','running','waiting_age')`
 
 func scanRun(row scanner) (r model.Run, err error) {
 	err = row.Scan(&r.ID, &r.TaskID, &r.TaskName, &r.Source, &r.CategoryID, &r.CategoryName, &r.CategoryMode, &r.AddedSubtitles, &r.AddedCensored, &r.Upgraded, &r.Skipped, &r.Entry, &r.Kind, &r.Pages,
-		&r.Trigger, &r.Status, &r.Page, &r.Added, &r.Updated, &r.AddedLinks, &r.Duplicates, &r.Failed, pq.Array(&r.Errors), &r.Queued, &r.Started, &r.Finished, &r.PendingProfiles)
+		&r.Trigger, &r.Status, &r.Page, &r.Added, &r.Updated, &r.AddedLinks, &r.Duplicates, &r.Failed, pq.Array(&r.Errors), &r.Queued, &r.Started, &r.Finished, &r.PendingProfiles, &r.Translated)
 	return
 }
 
@@ -67,7 +67,7 @@ func (s Store) CancelQueued(ctx context.Context, id int64) (bool, error) {
 func (s Store) Progress(ctx context.Context, r model.Run) error {
 	_, err := s.ExecContext(ctx, `UPDATE collection_runs SET page=$2,added=$3,duplicates=$4,failed=$5,errors=$6,status=$7,
  updated_items=$8,added_links=$9,added_subtitles=$10,added_censored=$11,upgraded=$12,skipped=$13,
- pending_profiles=$14,finished_at=CASE WHEN $7 IN ('running','waiting_age') THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status, r.Updated, r.AddedLinks, r.AddedSubtitles, r.AddedCensored, r.Upgraded, r.Skipped, r.PendingProfiles)
+ pending_profiles=$14,translated=$15,finished_at=CASE WHEN $7 IN ('running','waiting_age') THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status, r.Updated, r.AddedLinks, r.AddedSubtitles, r.AddedCensored, r.Upgraded, r.Skipped, r.PendingProfiles, r.Translated)
 	return err
 }
 

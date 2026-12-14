@@ -3,6 +3,7 @@ package model
 import "time"
 
 type Run struct {
+	Translated      int        `json:"translated"`
 	PendingProfiles int        `json:"pending_profiles"`
 	AddedSubtitles  int        `json:"added_subtitles"`
 	AddedCensored   int        `json:"added_censored"`

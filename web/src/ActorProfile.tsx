@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import {
   RiLockLine,
+  RiTranslate2,
   RiLockUnlockLine,
   RiRulerLine,
   RiUser3Line,
@@ -9,10 +10,15 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   profileProviders,
+  api,
+  message,
+  timestamp,
   type Actor,
   type ActorInfo,
   type ActorDetailData,
 } from "@/lib/api";
+import { success } from "@/components/ui/toast";
+import { MaintenanceCard } from "./Maintenance";
 import { measurements } from "./lib/measurements";
 
 const BodyPreview = lazy(() =>
@@ -97,6 +103,8 @@ export function profileFrom(form: FormData) {
 }
 
 export function ProfileEditor({ actor }: { actor?: Actor }) {
+  const [zhLocked, lockZh] = useState(!!actor?.chinese?.locked);
+  const [edited, mark] = useState(false);
   const [locks, set] = useState(() => new Set(actor?.profile?.locked_fields));
   function change(key: string, locked: boolean) {
     set((prev) => {
@@ -196,11 +204,53 @@ export function ProfileEditor({ actor }: { actor?: Actor }) {
           defaultValue={actor?.biography}
         />
       </div>
+      <div className="grid gap-1">
+        <div className="flex items-center justify-between">
+          <label htmlFor="profile-zh">中文简介</label>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className={
+              zhLocked ? "text-link bg-selection" : "text-muted-foreground"
+            }
+            aria-label={zhLocked ? "解锁中文简介" : "锁定中文简介"}
+            disabled={edited}
+            onClick={() => lockZh(!zhLocked)}
+          >
+            {zhLocked ? <RiLockLine /> : <RiLockUnlockLine />}
+          </Button>
+        </div>
+        {zhLocked && <input type="hidden" name="zh_locked" value="1" />}
+        <textarea
+          id="profile-zh"
+          name="biography_zh"
+          className="min-h-24 resize-y border border-input p-3"
+          maxLength={4000}
+          defaultValue={actor?.chinese?.text}
+          onChange={() => {
+            lockZh(true);
+            mark(true);
+          }}
+        />
+        <span className="hint">
+          手动修改后自动锁定。保存后可再次编辑并解锁，允许翻译服务更新内容。
+        </span>
+      </div>
     </>
   );
 }
 
-export function ProfileOverview({ actor }: { actor: ActorDetailData }) {
+export function ProfileOverview({
+  actor,
+  refresh,
+}: {
+  actor: ActorDetailData;
+  refresh?: () => void;
+}) {
+  const [busy, pending] = useState(false),
+    [error, warn] = useState("");
+  const zh = actor.chinese;
   const info = actor.profile;
   const shape = measurements(info);
   function origin(key: string) {
@@ -288,8 +338,80 @@ export function ProfileOverview({ actor }: { actor: ActorDetailData }) {
   );
   const biographyCard = (
     <section className="border bg-popover p-5">
-      <h2 className="flex items-center gap-2 text-base">
-        个人简介{lock("biography")}
+      <div className="flex items-center gap-2 justify-between flex-wrap">
+        <h2 className="flex gap-2 items-center text-base">
+          <RiTranslate2 size={18} />
+          中文简介
+          {zh?.locked && <RiLockLine size={14} aria-label="中文简介已锁定" />}
+        </h2>
+        {actor.translation_enabled &&
+          actor.biography &&
+          !zh?.locked &&
+          (!zh?.text || zh.stale) && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={async () => {
+                pending(true);
+                warn("");
+                try {
+                  const id = await api<number>(
+                    "/actors/" + actor.id + "/translate",
+                    {},
+                  );
+                  success("翻译任务已加入队列 #" + id);
+                  refresh?.();
+                } catch (e) {
+                  warn(message(e));
+                } finally {
+                  pending(false);
+                }
+              }}
+            >
+              {zh?.text ? "更新译文" : "翻译为中文"}
+            </Button>
+          )}
+      </div>
+      <p className="mt-3 whitespace-pre-wrap leading-7 wrap-anywhere">
+        {zh?.text || (
+          <span className="hint">
+            {!actor.biography ? (
+              "没有原文，可手动填写中文简介。"
+            ) : zh?.locked ? (
+              "已锁定，暂不翻译。"
+            ) : actor.translation_enabled ? (
+              "尚未翻译。"
+            ) : (
+              <>
+                可手动填写或启用
+                <a href="#translation" className="text-link">
+                  翻译服务
+                </a>
+                。
+              </>
+            )}
+          </span>
+        )}
+      </p>
+      {zh?.text && (
+        <p className="hint mt-2">
+          {zh.model ? "机器翻译 · " + zh.model : "手动填写"}
+          {zh.updated_at && " · " + timestamp(zh.updated_at)}
+          {zh.stale && (
+            <span className="block text-warning">
+              当前中文简介与原文版本不一致
+            </span>
+          )}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+      <h2 className="mt-4 pt-4 border-t flex items-center gap-2 text-base">
+        个人简介 · 原文{lock("biography")}
       </h2>
       <p className="whitespace-pre-wrap leading-7 mt-3">
         {actor.biography || <span className="hint">暂无简介</span>}
@@ -309,6 +431,7 @@ export function ProfileOverview({ actor }: { actor: ActorDetailData }) {
         <div className="grid grid-cols-1 gap-5 min-w-0">
           {personalCard}
           {typeof shape !== "string" && bodyCard}
+          {refresh && <MaintenanceCard actor={actor} refresh={refresh} />}
         </div>
         <div className="grid grid-cols-1 gap-5 min-w-0">
           {typeof shape === "string" ? (

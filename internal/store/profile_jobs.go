@@ -48,6 +48,6 @@ func (s Store) EnqueueProfiles(ctx context.Context, actor int64, provider, site,
 
 func (s Store) ProfileTargets(ctx context.Context, run int64) ([]int64, error) {
 	var ids []int64
-	e := s.QueryRowContext(ctx, "SELECT profile_targets FROM collection_runs WHERE id=$1 AND kind='profile_sync'", run).Scan(pq.Array(&ids))
+	e := s.QueryRowContext(ctx, "SELECT profile_targets FROM collection_runs WHERE id=$1 AND kind IN ('profile_sync','profile_maintenance','profile_translation')", run).Scan(pq.Array(&ids))
 	return ids, e
 }

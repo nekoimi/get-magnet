@@ -8,3 +8,9 @@ cloak:
   auth_token: ""
 collect:
   auto_confirm_age: false # 仅在本人符合站点要求并授权重复确认的专用 Profile 上开启
+translation:
+  enabled: false
+  base_url: "" # OpenAI 兼容地址，例如 https://api.openai.com/v1
+  model: ""
+  api_key: "" # 通过 TRANSLATION_API_KEY 注入
+  timeout_seconds: 60

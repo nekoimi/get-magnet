@@ -58,6 +58,13 @@ export type ActorInfo = {
 };
 export type Actor = ActorSummary & {
   profile?: ActorInfo;
+  chinese?: {
+    text: string;
+    locked: boolean;
+    model: string;
+    updated_at: string | null;
+    stale: boolean;
+  };
   aliases: string[];
   name_locked: boolean;
   unread: number;
@@ -96,6 +103,19 @@ export type ProfileSource = {
   fetched_at: string;
 };
 export type ActorDetailData = Actor & {
+  translation_enabled?: boolean;
+  maintenance?: {
+    enabled: boolean;
+    paused: boolean;
+    eligible: boolean;
+    attempts: {
+      provider: ProfileProvider | "translation";
+      outcome: string;
+      error: string;
+      last: string | null;
+      next: string | null;
+    }[];
+  };
   profile_origins?: Record<string, ProfileProvider>;
   profile_sources?: ProfileSource[];
   bookmarked_count: number;
@@ -178,6 +198,7 @@ export type Run = {
   max_pages: number;
   kind: string;
   finished: string | null;
+  translated?: number;
   trigger: string;
   page: number;
   added: number;

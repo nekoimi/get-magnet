@@ -33,6 +33,7 @@ import { Avatar, Favorite } from "./ActorActions";
 import { ActorReview } from "./ActorReview";
 import { openActor, actorOrigin, restoreScroll } from "./lib/actorRoute";
 import { Backfill } from "./Backfill";
+import { Maintenance } from "./Maintenance";
 import { ProfileJob } from "./ProfileSync";
 
 export function Actors({
@@ -423,6 +424,17 @@ export function Actors({
       )}
       {modal === "favorites" && (
         <FavoriteTasks catalog={catalog} changed={refresh} close={close} />
+      )}
+      {(modal === "maintenance" ||
+        location.hash === "#actors?maintenance=1") && (
+        <Maintenance
+          refresh={refresh}
+          close={() => {
+            close();
+            if (location.hash === "#actors?maintenance=1")
+              location.hash = "actors";
+          }}
+        />
       )}
       {modal === "profiles" && <ProfileJob close={close} changed={refresh} />}
       {modal === "backfill" && (

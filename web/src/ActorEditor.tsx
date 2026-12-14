@@ -58,6 +58,7 @@ export function ActorEditor({
   close: () => void;
   saved: (actor: ActorSummary) => void;
 }) {
+  const [initialChinese] = useState(actor?.chinese);
   const [locked, lock] = useState(actor?.name_locked ?? true);
   const [busy, pending] = useState(false),
     [error, warn] = useState("");
@@ -76,6 +77,17 @@ export function ActorEditor({
             e.preventDefault();
             const form = new FormData(e.currentTarget);
             const name = String(form.get("name")).trim();
+            const text = String(form.get("biography_zh") ?? "").trim();
+            const zhLocked = form.has("zh_locked");
+            const chinese =
+              text !== (initialChinese?.text ?? "") ||
+              zhLocked !== !!initialChinese?.locked
+                ? {
+                    text,
+                    locked: zhLocked,
+                    updated_at: initialChinese?.updated_at,
+                  }
+                : undefined;
             const aliases = String(form.get("aliases"))
               .split(/[,，、\n]/)
               .map((s) => s.trim())
@@ -89,6 +101,7 @@ export function ActorEditor({
                   name,
                   aliases,
                   name_locked: form.has("lock"),
+                  chinese,
                   biography: form.get("biography"),
                   profile: profileFrom(form),
                   remark: form.get("remark"),

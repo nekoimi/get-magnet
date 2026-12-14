@@ -255,7 +255,9 @@ export function ActorDetail({
               start={() => sync(true)}
             />
           )}
-          {tab === "overview" && <ProfileOverview actor={actor} />}
+          {tab === "overview" && (
+            <ProfileOverview actor={actor} refresh={refresh} />
+          )}
           {tab === "films" && (
             <FilmPage
               target={target}

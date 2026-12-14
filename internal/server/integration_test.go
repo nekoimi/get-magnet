@@ -22,6 +22,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/source"
 	"github.com/nekoimi/get-magnet/internal/source/javdb"
 	"github.com/nekoimi/get-magnet/internal/store"
+	"github.com/nekoimi/get-magnet/internal/translation"
 )
 
 type fakeBrowser struct {
@@ -918,6 +919,121 @@ func TestIntegration(t *testing.T) {
 	if len(a.ProfileSources) != 1 || a.ProfileSources[0].Provider != model.AVBase || a.Info.Birthplace != "大阪" || a.ProfileOrigins["birthplace"] != model.Wikipedia {
 		t.Fatal(a.ProfileSources, a.Info)
 	}
+	testMaintenance(t, runner, call)
+}
+
+func testMaintenance(t *testing.T, runner *collect.Runner, call func(string, string, string) string) {
+	var err error
+	// The same translator supports an operator test, manual translation and
+	// scheduled translation. No actor fields other than the original are sent.
+	var sent []string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Messages []struct{ Content string } }
+		if e := json.NewDecoder(r.Body).Decode(&req); e != nil || len(req.Messages) != 2 {
+			t.Error("bad translation request")
+			http.Error(w, "test", 400)
+			return
+		}
+		text := req.Messages[1].Content
+		sent = append(sent, text)
+		if text == "fail" {
+			http.Error(w, "provider-secret", 503)
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"示例译文"}}]}`)
+	}))
+	defer provider.Close()
+	runner.Translator, err = translation.New(translation.Config{Enabled: true, BaseURL: provider.URL, APIKey: "provider-secret", Model: "mock-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := call("GET", "/api/translation", ""); strings.Contains(v, "provider-secret") || !strings.Contains(v, "mock-model") {
+		t.Fatal(v)
+	}
+	call("POST", "/api/translation/test", "{}")
+	const settings = "/api/actors/maintenance"
+	var config struct {
+		Data struct{ Settings model.Maintenance }
+	}
+	if e := json.Unmarshal([]byte(call("GET", settings, "")), &config); e != nil || config.Data.Settings.Enabled {
+		t.Fatal(e, config)
+	}
+	cfg := config.Data.Settings
+	cfg.Enabled = true
+	cfg.AVBase = false
+	cfg.Translate = true
+	cfg.FavoritesOnly = true
+	body, _ := json.Marshal(cfg)
+	call("PUT", settings, string(body))
+	var created struct{ Data int64 }
+	if e := json.Unmarshal([]byte(call("POST", "/api/actors", `{"name":"示例乙","biography":"first","remark":"private"}`)), &created); e != nil {
+		t.Fatal(e)
+	}
+	path := fmt.Sprintf("/api/actors/%d", created.Data)
+	runner.Wait()
+	if len(sent) != 1 {
+		t.Fatal(sent)
+	}
+	call("POST", path+"/translate", "{}")
+	runner.Wait()
+	if v := call("GET", path, ""); !strings.Contains(v, "示例译文") || !strings.Contains(v, "mock-model") {
+		t.Fatal(v)
+	}
+	call("PATCH", path+"/favorite", `{"favorite":true}`)
+	call("PATCH", path+"/maintenance", `{"paused":true}`)
+	call("PUT", path, `{"name":"示例乙","biography":"second"}`)
+	runner.Wait()
+	if len(sent) != 2 {
+		t.Fatal(sent)
+	}
+	call("PATCH", path+"/maintenance", `{"paused":false}`)
+	call("POST", settings+"/run", "{}")
+	runner.Wait()
+	list, _, err := runner.DB.History(t.Context(), store.RunFilter{Limit: 1})
+	if err != nil || len(list) == 0 || list[0].Kind != "profile_maintenance" || list[0].Translated != 1 || list[0].Status != "completed" {
+		t.Fatal(list, err)
+	}
+	call("PUT", path, `{"name":"示例乙","biography":"second","remark":"updated"}`)
+	call("PUT", path, `{"name":"示例乙","biography":"fail"}`)
+	runner.Wait()
+	if v := call("GET", path, ""); !strings.Contains(v, "示例译文") || !strings.Contains(v, "HTTP 503") || strings.Contains(v, "provider-secret") {
+		t.Fatal(v)
+	}
+	if strings.Join(sent, ",") != "Hello, world!,first,second,fail" {
+		t.Fatal(sent)
+	}
+	cfg.FavoritesOnly = false
+	cfg.Translate = false
+	cfg.AVBase = true
+	cfg.Wiki = true
+	body, _ = json.Marshal(cfg)
+	call("PUT", settings, string(body))
+	// Only the new identity acquired by this collection is checked on discovery.
+	runner.Sources = source.NewRegistry(discoverySource{db: runner.DB})
+	call("POST", "/api/runs", `{"source":"fixture","url":"https://sample.test/list","category_id":1,"max_pages":1}`)
+	runner.Wait()
+	list, _, err = runner.DB.History(t.Context(), store.RunFilter{Limit: 1})
+	if err != nil || len(list) == 0 || list[0].Trigger != "discovery" || list[0].Pages != 1 || list[0].PendingProfiles != 1 || list[0].Skipped != 1 || list[0].Status != "completed" {
+		t.Fatal(list, err)
+	}
+}
+
+type discoverySource struct {
+	fixtureSource
+	db store.Store
+}
+
+func (s discoverySource) Detail(ctx context.Context, _ browser.Page, raw string) (model.Item, error) {
+	// Simulate an operator linking a newly-created actor to an older item
+	// while the collection is running.
+	if _, e := s.db.ExecContext(ctx, `WITH manual AS (INSERT INTO actors(name) VALUES('手动新建') RETURNING id)
+ INSERT INTO item_actors(item_id,actor_id,position) SELECT 1,id,99 FROM manual`); e != nil {
+		return model.Item{}, e
+	}
+	return model.Item{ActorRefs: []model.ActorRef{{Name: "发现", ExternalID: "found", URL: "https://sample.test/actors/found"}}, Number: "NEW-123", Title: "发现", URL: raw, Links: []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"}}, nil
+}
+func (discoverySource) List(_ context.Context, _ browser.Page, _ string) (source.ListResult, error) {
+	return source.ListResult{Details: []string{"https://sample.test/v/discovery"}}, nil
 }
 
 type fixtureProfiles struct{}

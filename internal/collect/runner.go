@@ -13,6 +13,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/source"
 	"github.com/nekoimi/get-magnet/internal/store"
+	"github.com/nekoimi/get-magnet/internal/translation"
 )
 
 type Browser interface {
@@ -20,16 +21,17 @@ type Browser interface {
 }
 
 type Runner struct {
-	Profiles ProfileReader
-	DB       store.Store
-	Sources  source.Registry
-	draining bool
-	Browser  Browser
-	Parent   context.Context
-	mu       sync.Mutex
-	id       int64
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
+	Translator translation.Translator
+	Profiles   ProfileReader
+	DB         store.Store
+	Sources    source.Registry
+	draining   bool
+	Browser    Browser
+	Parent     context.Context
+	mu         sync.Mutex
+	id         int64
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
 }
 
 type Request struct {
@@ -146,10 +148,15 @@ func (r *Runner) drain() {
 		r.id, r.cancel = run.ID, cancel
 		r.mu.Unlock()
 		err = r.execute(ctx, &run)
-		if err == nil && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" && run.Kind != "profile_sync" {
+		if err == nil && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" && !profileJob(run.Kind) {
 			if _, e := r.DB.MatchActors(ctx, false); e != nil {
 				log.Printf("演员增量匹配失败: %v", e)
 				err = errors.New("资料已保存，演员匹配失败，请在智能整理中重新匹配")
+			}
+			if err == nil && run.Started != nil && (run.Added > 0 || run.Updated > 0) {
+				if _, e := r.EnqueueMaintenance(ctx, "discovery", run.ID); e != nil {
+					log.Printf("新演员维护入队失败: %v", e)
+				}
 			}
 		}
 		r.mu.Lock()
@@ -202,7 +209,7 @@ func (r *Runner) Stop(id int64) bool {
 }
 
 func (r *Runner) execute(ctx context.Context, run *model.Run) error {
-	if run.Kind == "profile_sync" {
+	if profileJob(run.Kind) {
 		return r.syncProfiles(ctx, run)
 	}
 	if run.Kind == "actor_match" {

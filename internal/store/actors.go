@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -91,6 +92,20 @@ func (s Store) Actor(ctx context.Context, id int64) (model.ActorDetail, error) {
 		return d, sql.ErrNoRows
 	}
 	d.Actor = actors[0]
+	d.Chinese = &model.ChineseBio{}
+	if err = s.QueryRowContext(ctx, `SELECT biography_zh,zh_locked,zh_model,zh_updated_at,
+ biography_zh<>'' AND zh_original IS DISTINCT FROM sha256(convert_to(biography,'UTF8'))
+ FROM actors WHERE id=$1`, id).Scan(&d.Chinese.Text, &d.Chinese.Locked, &d.Chinese.Model, &d.Chinese.Updated, &d.Chinese.Stale); err != nil {
+		return d, err
+	}
+	c, err := s.Maintenance(ctx)
+	if err != nil {
+		return d, err
+	}
+	d.Maintenance, err = s.MaintenanceStatus(ctx, id, c)
+	if err != nil {
+		return d, err
+	}
 	if err = s.actorInfo(ctx, &d); err != nil {
 		return d, err
 	}
@@ -173,6 +188,30 @@ func (s Store) SaveActor(ctx context.Context, a model.Actor) (int64, error) {
 		}
 		if a.Info != nil {
 			if e := saveActorInfo(ctx, tx, id, a.Info); e != nil {
+				return e
+			}
+		}
+		if v := a.Chinese; v != nil {
+			v.Text = strings.TrimSpace(v.Text)
+			if len([]rune(v.Text)) > 4000 {
+				return errors.New("中文简介最多 4000 字")
+			}
+			// A text change always locks the field. Unlocking a manual entry explicitly
+			// permits a new translation, even if the original text is unchanged.
+			e := tx.QueryRowContext(ctx, `UPDATE actors SET
+ zh_locked=biography_zh<>$2 OR $3,
+ zh_model=CASE WHEN biography_zh<>$2 THEN '' ELSE zh_model END,
+ zh_original=CASE WHEN biography_zh<>$2 THEN sha256(convert_to(biography,'UTF8'))
+  WHEN NOT $3 AND zh_model='' THEN NULL ELSE zh_original END,
+ zh_updated_at=now(),biography_zh=$2
+ WHERE id=$1 AND zh_updated_at IS NOT DISTINCT FROM $4::timestamptz RETURNING id`, id, v.Text, v.Locked, v.Updated).Scan(&id)
+			if e == sql.ErrNoRows {
+				return errors.New("中文简介已更新，请刷新后重新编辑")
+			}
+			if e != nil {
+				return e
+			}
+			if _, e = tx.ExecContext(ctx, "DELETE FROM actor_maintenance_attempts WHERE actor_id=$1 AND provider='translation'", id); e != nil {
 				return e
 			}
 		}

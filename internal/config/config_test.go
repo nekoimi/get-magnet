@@ -28,3 +28,21 @@ func TestConfig(t *testing.T) {
 		t.Fatal("missing age confirmation setting", err)
 	}
 }
+func TestTranslationConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg.yaml")
+	if e := os.WriteFile(path, []byte("translation:\n  model: test-model\n  timeout_seconds: 45\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	t.Setenv("CONFIG_FILE", path)
+	t.Setenv("DB_DSN", "test")
+	t.Setenv("JWT_SECRET", "test")
+	t.Setenv("TRANSLATION_ENABLED", "true")
+	t.Setenv("TRANSLATION_BASE_URL", "https://example.test/v1")
+	t.Setenv("TRANSLATION_MODEL", "")
+	t.Setenv("TRANSLATION_TIMEOUT_SECONDS", "")
+	t.Setenv("TRANSLATION_API_KEY", "sample-key")
+	c, e := Load()
+	if e != nil || !c.Translation.Enabled || c.Translation.BaseURL != "https://example.test/v1" || c.Translation.Model != "test-model" || c.Translation.Timeout != 45 || c.Translation.APIKey != "sample-key" {
+		t.Fatal("translation settings missing", e)
+	}
+}
