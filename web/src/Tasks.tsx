@@ -7,6 +7,7 @@ import {
 } from "@remixicon/react";
 import { Menu } from "@base-ui/react/menu";
 import { Button } from "@/components/ui/button";
+import { success } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -66,6 +67,8 @@ export function Tasks({
     warn("");
     try {
       await api(path, body, undefined, method);
+      if (method === "DELETE" && deleting)
+        success(`已删除任务「${deleting.name}」`);
       remove(undefined);
       refresh();
       if (path.endsWith("/run")) location.hash = "runs";

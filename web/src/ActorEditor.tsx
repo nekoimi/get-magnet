@@ -6,6 +6,7 @@ import {
   RiSearchLine,
 } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
+import { success } from "@/components/ui/toast";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
@@ -92,6 +93,7 @@ export function ActorEditor({
                 undefined,
                 actor ? "PUT" : "POST",
               );
+              success(`已${actor ? "更新" : "新建"}演员「${name}」`);
               saved({ id, name, favorite: actor?.favorite ?? false });
               close();
             } catch (e) {
@@ -348,6 +350,7 @@ export function ActorPicker({
                     undefined,
                     "PUT",
                   );
+                  success(`已更新「${item.number}」的关联演员`);
                   saved?.(selected);
                   close();
                 } catch (e) {

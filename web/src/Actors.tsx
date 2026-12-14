@@ -9,6 +9,7 @@ import {
 } from "@remixicon/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { success } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -443,6 +444,7 @@ export function Actors({
                       undefined,
                       "DELETE",
                     );
+                    success(`已删除演员「${deleting.name}」`);
                     remove(undefined);
                     refresh();
                   } catch (e) {

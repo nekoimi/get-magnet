@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { RiAddLine } from "@remixicon/react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { success } from "@/components/ui/toast";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { api, message, timestamp, type Task, type Catalog } from "@/lib/api";
 import { CategoryEditor } from "./Categories";
@@ -171,6 +172,7 @@ export function TaskEditor({
   configured,
   close,
   refresh,
+  onSaved,
 }: {
   task?: Task;
   temporary: boolean;
@@ -178,6 +180,7 @@ export function TaskEditor({
   configured: boolean;
   close: () => void;
   refresh: () => void;
+  onSaved?: () => void;
 }) {
   const [t, update] = useState<Task>(
     task || {
@@ -258,13 +261,16 @@ export function TaskEditor({
                   pages,
                 });
                 location.hash = "runs";
-              } else
+              } else {
                 await api(
                   t.id ? "/tasks/" + t.id : "/tasks",
                   { ...t, category_mode: mode, max_pages: pages },
                   undefined,
                   t.id ? "PUT" : "POST",
                 );
+                success(`已${t.id ? "更新" : "新建"}任务「${t.name.trim()}」`);
+                onSaved?.();
+              }
               refresh();
               close();
             } catch (e) {

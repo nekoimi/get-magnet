@@ -48,6 +48,9 @@ function setup(
 ) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
+  const categories = [
+    { id: 1, name: "示例分类", items: 1, tasks: 0, updated_at: item.created },
+  ];
   const groups = [
     {
       id: 7,
@@ -306,21 +309,16 @@ function setup(
                 : "list",
         },
       });
-    if (path === "/api/categories")
-      return Response.json({
-        data:
-          init.method === "POST"
-            ? 9
-            : [
-                {
-                  id: 1,
-                  name: "示例分类",
-                  items: 1,
-                  tasks: 0,
-                  updated_at: item.created,
-                },
-              ],
-      });
+    if (path === "/api/categories" && init.method === "POST") {
+      const { name } = JSON.parse(String(init.body));
+      categories.push({ id: 9, name, items: 0, tasks: 0, updated_at: item.created });
+      return Response.json({ data: 9 });
+    }
+    if (path === "/api/categories/9" && init.method === "DELETE") {
+      categories.pop();
+      return Response.json({ data: true });
+    }
+    if (path === "/api/categories") return Response.json({ data: categories });
     if (path === "/api/tasks/cron-preview")
       return Response.json({ data: [item.created] });
     if (path === "/api/tasks")
@@ -702,6 +700,27 @@ test("单条详情不显示页数，提交后进入采集记录", async () => {
   ).toBe(true);
 });
 
+test("分类创建后可关闭提示，删除失败不报成功，重试成功后提示并刷新", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#categories");
+  const { user, fetcher } = setup();
+  await screen.findByText("示例分类");
+  await user.click(screen.getByText("新建分类"));
+  await user.type(screen.getByLabelText("分类名称"), "待整理");
+  await user.click(screen.getByText("保存分类"));
+  await screen.findByText("已新建分类「待整理」");
+  await user.click(screen.getByLabelText("关闭提示"));
+  await waitFor(() => expect(screen.queryByText("已新建分类「待整理」")).toBeNull());
+  await user.click(await screen.findByLabelText("删除 待整理"));
+  fetcher.mockResolvedValueOnce(new Response("删除失败", { status: 500 }));
+  await user.click(screen.getByText("确认删除"));
+  await screen.findByText("删除失败");
+  expect(screen.queryByText("已删除分类「待整理」")).toBeNull();
+  await user.click(screen.getByText("确认删除"));
+  await screen.findByText("已删除分类「待整理」");
+  await waitFor(() => expect(screen.queryByLabelText("删除 待整理")).toBeNull());
+});
+
 test("保存带分类和每日定时的任务", async () => {
   sessionStorage.setItem("token", "sample");
   history.replaceState(null, "", "/#tasks");
@@ -724,6 +743,7 @@ test("保存带分类和每日定时的任务", async () => {
   await screen.findByText("已识别为列表页");
   await screen.findByText("2026-12-13 04:00");
   await user.click(screen.getByText("保存任务"));
+  await screen.findByText("已新建任务「每日更新」");
   await waitFor(() =>
     expect(
       fetcher.mock.calls.some(
@@ -786,6 +806,7 @@ test("演员管理可编辑别名并手动补全身份", async () => {
   await user.click(await screen.findByLabelText("编辑 林夏"));
   await user.type(await screen.findByDisplayValue("Lynn"), "，小夏");
   await user.click(screen.getByText("保存演员"));
+  await screen.findByText("已更新演员「林夏」");
   await waitFor(() =>
     expect(
       fetcher.mock.calls.some(
@@ -817,6 +838,7 @@ test("资料详情可以增减和排序演员", async () => {
   await user.click(await screen.findByText("陈雨"));
   await user.click(screen.getByLabelText("前移 陈雨"));
   await user.click(screen.getByText("保存关联"));
+  await screen.findByText("已更新「ABC-01」的关联演员");
   await waitFor(() =>
     expect(
       fetcher.mock.calls.some(
@@ -836,14 +858,20 @@ test("从演员档案创建定向任务，默认仅手动执行", async () => {
   await user.click(await screen.findByText("林夏"));
   await user.click(await screen.findByText("创建采集任务"));
   await screen.findByText("已识别为演员主页");
-  await user.selectOptions(screen.getByLabelText("归属分类"), "1");
+  await user.click(screen.getByText("新建分类"));
+  await user.type(screen.getByLabelText("分类名称"), "演员精选");
+  await user.click(screen.getByText("保存分类"));
+  await screen.findByText("已新建分类「演员精选」");
+  await screen.findByDisplayValue("演员精选");
+  expect(screen.queryByText("任务列表已更新，前往查看。")).toBeNull();
   await user.click(screen.getByText("保存任务"));
+  await screen.findByText("任务列表已更新，前往查看。");
   const save = fetcher.mock.calls.find(
     ([url, req]) => url === "/api/tasks" && req.method === "POST",
   );
   expect(JSON.parse(String(save?.[1].body))).toMatchObject({
     entry_url: "https://example.test/actors/A1",
-    category_id: 1,
+    category_id: 9,
     source: "sample",
     schedule_enabled: false,
   });
@@ -1045,9 +1073,11 @@ test("新建、编辑系列并提交历史补全", async () => {
   await user.click(screen.getByText("新建系列"));
   await user.type(screen.getByLabelText("系列名称"), "春日");
   await user.click(screen.getByText("保存系列"));
+  await screen.findByText("已新建系列「春日」");
   await user.click(await screen.findByText("编辑"));
   await user.type(screen.getByLabelText("系列别名"), "海岸，风景");
   await user.click(screen.getByText("保存系列"));
+  await screen.findByText("已更新系列「春日」");
   await screen.findByText("海岸、风景");
   await user.keyboard("{Escape}");
   await user.click(await screen.findByRole("button", { name: "补全系列" }));

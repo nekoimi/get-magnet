@@ -3,6 +3,7 @@ import { RiDeleteBinLine, RiEditLine } from "@remixicon/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { success } from "@/components/ui/toast";
 import {
   Table,
   TableBody,
@@ -57,6 +58,8 @@ export function CategoryEditor({
                 undefined,
                 category ? "PUT" : "POST",
               );
+              const name = String(fields.name).trim();
+              success(`已${category ? "更新" : "新建"}分类「${name}」`);
               saved(id);
               close();
             } catch (e) {
@@ -244,6 +247,11 @@ export function Categories({
                   if (removing.items)
                     await api(path + "/move", { category_id: target });
                   else await api(path, undefined, undefined, "DELETE");
+                  success(
+                    removing.items
+                      ? `已迁移资料并删除分类「${removing.name}」`
+                      : `已删除分类「${removing.name}」`,
+                  );
                   remove(undefined);
                   refresh();
                 } catch (e) {

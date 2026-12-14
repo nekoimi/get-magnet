@@ -19,6 +19,7 @@ import {
   RiArrowRightLine,
 } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
+import { Toaster } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -297,6 +298,7 @@ function Console({ logout }: { logout: () => void }) {
   );
   return (
     <>
+      <Toaster />
       <aside
         className={
           "hidden lg:block fixed inset-y-0 left-0 border-r bg-popover " +

@@ -351,10 +351,8 @@ export function ActorDetail({
             catalog={catalog}
             configured={configured}
             close={() => create(undefined)}
-            refresh={() => {
-              say("tasks");
-              changed();
-            }}
+            refresh={changed}
+            onSaved={() => say("tasks")}
           />
         )}
         {editing && actor && (

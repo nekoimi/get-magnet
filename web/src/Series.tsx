@@ -11,6 +11,7 @@ import {
   RiSearchLine,
 } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
+import { success } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -391,10 +392,11 @@ function SeriesEditor({
             pending(true);
             warn("");
             try {
+              const name = String(form.get("name")).trim();
               const id = await api<number>(
                 group ? "/series/" + group.id : "/series",
                 {
-                  name: String(form.get("name")).trim(),
+                  name,
                   studio: form.get("studio"),
                   aliases: String(form.get("aliases"))
                     .split(/[,，、\n]/)
@@ -404,6 +406,7 @@ function SeriesEditor({
                 undefined,
                 group ? "PUT" : "POST",
               );
+              success(`已${group ? "更新" : "新建"}系列「${name}」`);
               saved(id);
               close();
             } catch (e) {
@@ -734,10 +737,8 @@ export function SeriesDetail({
                     configured={configured}
                     catalog={catalog}
                     close={() => createTask(undefined)}
-                    refresh={() => {
-                      showCreated(true);
-                      changed();
-                    }}
+                    refresh={changed}
+                    onSaved={() => showCreated(true)}
                   />
                 )}
               </section>
@@ -901,6 +902,11 @@ export function MembershipEditor({
         auto ? { auto: true } : { ids: selected.map((v) => v.id) },
         undefined,
         "PUT",
+      );
+      success(
+        auto
+          ? `已恢复「${item.number}」的自动系列归属`
+          : `已更新「${item.number}」的系列归属`,
       );
       saved();
       close();
