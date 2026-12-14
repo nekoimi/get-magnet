@@ -8,6 +8,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/collect"
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/pkg/respond"
+	"github.com/nekoimi/get-magnet/internal/profile"
 	"github.com/nekoimi/get-magnet/internal/store"
 )
 
@@ -15,30 +16,33 @@ func (h handler) actors(api *mux.Router) {
 	h.matching(api)
 	const path = "/actors/{id:[1-9][0-9]{0,17}}"
 	api.HandleFunc("/actors/profiles", func(w http.ResponseWriter, r *http.Request) {
-		var input struct{ Scope string }
+		var input struct{ Provider, Scope string }
 		if !parse(w, r, &input) {
 			return
 		}
-		n, e := h.Runner.EnqueueProfiles(r.Context(), 0, input.Scope, "")
+		n, e := h.Runner.EnqueueProfiles(r.Context(), 0, input.Provider, input.Scope, "")
 		result(w, n, e)
 	}).Methods("POST")
 	api.HandleFunc(path+"/profiles", func(w http.ResponseWriter, r *http.Request) {
-		var input struct{ URL string }
+		var input struct{ Provider, URL string }
 		if !parse(w, r, &input) {
 			return
 		}
-		n, e := h.Runner.EnqueueProfiles(r.Context(), id(r), "single", input.URL)
+		n, e := h.Runner.EnqueueProfiles(r.Context(), id(r), input.Provider, "single", input.URL)
 		result(w, n, e)
 	}).Methods("POST")
 	api.HandleFunc(path+"/profiles", func(w http.ResponseWriter, r *http.Request) {
-		var input struct {
-			Action   string
-			External int64 `json:"external_id"`
-		}
+		var input model.ProfileDecision
 		if !parse(w, r, &input) {
 			return
 		}
-		result(w, true, h.db.DecideProfile(r.Context(), id(r), input.External, input.Action))
+		site, e := profile.Resolve(input.Provider)
+		if e != nil {
+			result(w, nil, e)
+			return
+		}
+		input.Provider = site.Key
+		result(w, true, h.db.DecideProfile(r.Context(), id(r), input))
 	}).Methods("PATCH")
 	api.HandleFunc(path+"/favorite", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Favorite *bool }

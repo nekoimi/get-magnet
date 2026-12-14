@@ -142,7 +142,7 @@ export function Actors({
         <>
           {scope === "pending_profile" && (
             <p className="mb-4 hint">
-              点击演员姓名核对 AVBase 候选。确认绑定后才会写入未锁定的资料。
+              点击演员姓名核对来源候选。各来源独立绑定，已锁定的资料会保留。
             </p>
           )}
           {error && !deleting && (

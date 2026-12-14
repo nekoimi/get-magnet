@@ -11,15 +11,19 @@ import (
 )
 
 type ProfileReader interface {
-	Lookup(context.Context, string) ([]model.ProfileSource, error)
+	Lookup(context.Context, profile.Site, string) ([]model.ProfileSource, error)
 }
 
-func (r *Runner) EnqueueProfiles(ctx context.Context, id int64, scope, path string) (int64, error) {
+func (r *Runner) EnqueueProfiles(ctx context.Context, id int64, provider, scope, path string) (int64, error) {
 	if r.Profiles == nil {
 		return 0, errors.New("当前服务未配置档案来源")
 	}
+	site, e := profile.Resolve(provider)
+	if e != nil {
+		return 0, e
+	}
 	if path != "" {
-		v, e := profile.Canonical(path)
+		v, e := site.Canonical(path)
 		if e != nil {
 			return 0, e
 		}
@@ -30,7 +34,7 @@ func (r *Runner) EnqueueProfiles(ctx context.Context, id int64, scope, path stri
 	if e := r.Parent.Err(); e != nil {
 		return 0, e
 	}
-	run, e := r.DB.EnqueueProfiles(ctx, id, scope, path)
+	run, e := r.DB.EnqueueProfiles(ctx, id, site.Key, site.Label, scope, path)
 	if e == nil {
 		r.startLocked()
 	}
@@ -41,6 +45,10 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 	if r.Profiles == nil {
 		return errors.New("未配置档案来源")
 	}
+	site, e := profile.Resolve(run.Source)
+	if e != nil {
+		return e
+	}
 	ids, e := r.DB.ProfileTargets(ctx, run.ID)
 	if e != nil {
 		return e
@@ -50,7 +58,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 		if result, ok := cache[path]; ok {
 			return result, nil
 		}
-		result, e := r.Profiles.Lookup(ctx, path)
+		result, e := r.Profiles.Lookup(ctx, site, path)
 		if e == nil {
 			if len(cache) >= 256 {
 				clear(cache)
@@ -63,7 +71,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		names, bound, path, err := r.DB.ProfileTarget(ctx, id)
+		names, bound, path, err := r.DB.ProfileTarget(ctx, id, site.Key)
 		if err == nil {
 			var paths []string
 			switch {
@@ -73,7 +81,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 				paths = []string{path}
 			default:
 				for _, name := range names {
-					if u := profile.URL(strings.Join(strings.Fields(name), "")); u != "" {
+					if u := site.URL(strings.Join(strings.Fields(name), "")); u != "" {
 						paths = append(paths, u)
 					}
 				}
@@ -87,7 +95,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 			}
 			if err == nil {
 				var outcome string
-				outcome, err = r.DB.ObserveProfiles(ctx, id, bound, run.Entry != "", found)
+				outcome, err = r.DB.ObserveProfiles(ctx, id, site.Key, bound, run.Entry != "", found)
 				if err == nil {
 					switch outcome {
 					case "bound":

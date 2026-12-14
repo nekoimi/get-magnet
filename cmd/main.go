@@ -84,7 +84,7 @@ func run() error {
 	if *legacy {
 		return data.Import(ctx, os.Stdout, sources)
 	}
-	runner := &collect.Runner{DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.AVBase{}}
+	runner := &collect.Runner{DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.Client{}}
 	scheduler := collect.NewScheduler(runner)
 	if err = runner.Resume(); err != nil {
 		return err

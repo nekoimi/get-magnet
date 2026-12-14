@@ -115,12 +115,13 @@ func merge(ctx context.Context, tx *sql.Tx, from, to int64, sameSite bool, metho
 	e = tx.QueryRowContext(ctx, `INSERT INTO actor_merges(from_id,to_id,from_name,to_name,members,method,evidence,before_state,after_state)
  SELECT $1::bigint,$2::bigint,$3,$4,ARRAY(SELECT id FROM actors WHERE coalesce(merged_into,id)=$1),$5,
  coalesce((SELECT to_jsonb(m) FROM actor_matches m WHERE m.lo=least($1,$2) AND m.hi=greatest($1,$2)),'{}'),
- jsonb_build_object('aliases',aliases,'remark',remark,'biography',biography,'favorite',favorite),'{}'
+ jsonb_build_object('aliases',aliases,'remark',remark,'biography',biography,'favorite',favorite,'bio_origin',profile_origins->'biography'),'{}'
  FROM actors WHERE id=$2 RETURNING id`, from, to, old.Name, target.Name, method).Scan(&history)
 	if e != nil {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE actors SET aliases=$2,remark=$3,biography=$4,favorite=$5,
+ profile_origins=CASE WHEN biography<>$4 THEN profile_origins-'biography' ELSE profile_origins END,
  updated_at=now() WHERE id=$1`, to, pq.Array(names), note, bio, target.Favorite || old.Favorite); e != nil {
 		return e
 	}

@@ -77,7 +77,13 @@ export type Actor = ActorSummary & {
     synced_at: string | null;
   }[];
 };
+export const profileProviders = {
+  avbase: "AVBase",
+  jawiki: "日文维基百科",
+} as const;
+export type ProfileProvider = keyof typeof profileProviders;
 export type ProfileSource = {
+  provider: ProfileProvider;
   external_id: number;
   url: string;
   name: string;
@@ -90,6 +96,7 @@ export type ProfileSource = {
   fetched_at: string;
 };
 export type ActorDetailData = Actor & {
+  profile_origins?: Record<string, ProfileProvider>;
   profile_sources?: ProfileSource[];
   bookmarked_count: number;
   series: { id: number; name: string; item_count: number }[];

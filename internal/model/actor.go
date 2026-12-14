@@ -63,10 +63,11 @@ type RecentItem struct {
 }
 
 type ActorDetail struct {
-	ProfileSources []ProfileSource `json:"profile_sources"`
-	Bookmarked     int             `json:"bookmarked_count"`
-	Series         []ActorSeries   `json:"series"`
-	History        json.RawMessage `json:"name_history"`
+	ProfileOrigins map[string]string `json:"profile_origins"`
+	ProfileSources []ProfileSource   `json:"profile_sources"`
+	Bookmarked     int               `json:"bookmarked_count"`
+	Series         []ActorSeries     `json:"series"`
+	History        json.RawMessage   `json:"name_history"`
 	Actor
 	Categories []ActorCategory `json:"categories"`
 	Recent     []RecentItem    `json:"recent"`

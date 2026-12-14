@@ -160,6 +160,9 @@ func (s Store) UndoMerge(ctx context.Context, id int64) error {
 		for _, q := range []string{
 			`UPDATE actors a SET merged_into=CASE WHEN a.id=m.from_id THEN NULL ELSE m.from_id END FROM actor_merges m WHERE m.id=$1 AND a.id=ANY(m.members)`,
 			`UPDATE actors a SET aliases=ARRAY(SELECT jsonb_array_elements_text(m.before_state->'aliases')),remark=m.before_state->>'remark',
+ profile_origins=CASE WHEN a.biography<>(m.before_state->>'biography') THEN
+   (a.profile_origins-'biography') || jsonb_strip_nulls(jsonb_build_object('biography',m.before_state->'bio_origin'))
+   ELSE a.profile_origins END,
  biography=m.before_state->>'biography',updated_at=now(),
  favorite=CASE WHEN a.favorite=(m.after_state->>'favorite')::boolean THEN (m.before_state->>'favorite')::boolean ELSE a.favorite END
  FROM actor_merges m WHERE m.id=$1 AND a.id=m.to_id`,

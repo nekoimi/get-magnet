@@ -12,11 +12,15 @@ import (
 // Fetch these only on the detail route. Use the same visible credits and
 // series memberships as the library, including manual overrides and merges.
 func (s Store) actorInfo(ctx context.Context, d *model.ActorDetail) error {
-	var info []byte
+	var info, origins []byte
 	err := s.QueryRowContext(ctx, `SELECT
+ (SELECT profile_origins FROM actors WHERE id=$1),
  coalesce((SELECT to_jsonb(p)-'actor_id' FROM actor_profiles p WHERE p.actor_id=$1),'{}'),
- (SELECT count(i.bookmarked_at) FROM visible_credits c JOIN items i ON i.id=c.item_id WHERE c.actor_id=$1)`, d.ID).Scan(&info, &d.Bookmarked)
+ (SELECT count(i.bookmarked_at) FROM visible_credits c JOIN items i ON i.id=c.item_id WHERE c.actor_id=$1)`, d.ID).Scan(&origins, &info, &d.Bookmarked)
 	if err != nil {
+		return err
+	}
+	if err = json.Unmarshal(origins, &d.ProfileOrigins); err != nil {
 		return err
 	}
 	d.Info = &model.ActorInfo{Locked: []string{}}

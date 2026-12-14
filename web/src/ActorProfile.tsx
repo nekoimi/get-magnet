@@ -7,7 +7,12 @@ import {
 } from "@remixicon/react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import type { Actor, ActorInfo } from "@/lib/api";
+import {
+  profileProviders,
+  type Actor,
+  type ActorInfo,
+  type ActorDetailData,
+} from "@/lib/api";
 import { measurements } from "./lib/measurements";
 
 const BodyPreview = lazy(() =>
@@ -195,9 +200,15 @@ export function ProfileEditor({ actor }: { actor?: Actor }) {
   );
 }
 
-export function ProfileOverview({ actor }: { actor: Actor }) {
+export function ProfileOverview({ actor }: { actor: ActorDetailData }) {
   const info = actor.profile;
   const shape = measurements(info);
+  function origin(key: string) {
+    const source = actor.profile_origins?.[key];
+    return source ? (
+      <span className="hint block mt-1">{profileProviders[source]}</span>
+    ) : null;
+  }
   function lock(key: string) {
     return info?.locked_fields.includes(key) ? (
       <RiLockLine
@@ -234,6 +245,7 @@ export function ProfileOverview({ actor }: { actor: Actor }) {
                   {key === "birthday" && info?.birthday
                     ? birthdayText(info.birthday)
                     : value || "—"}
+                  {origin(key)}
                 </dd>
               </div>
             );
@@ -263,6 +275,7 @@ export function ProfileOverview({ actor }: { actor: Actor }) {
               <dd className="text-xl font-medium tabular-nums mt-1">
                 {info?.[key] || "—"}{" "}
                 {info?.[key] && unit && <span className="hint">{unit}</span>}
+                {origin(key)}
               </dd>
             </div>
           ))}
@@ -280,6 +293,7 @@ export function ProfileOverview({ actor }: { actor: Actor }) {
       </h2>
       <p className="whitespace-pre-wrap leading-7 mt-3">
         {actor.biography || <span className="hint">暂无简介</span>}
+        {origin("biography")}
       </p>
       {actor.remark && (
         <p className="mt-4 border-t pt-4 whitespace-pre-wrap">

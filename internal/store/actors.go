@@ -150,6 +150,24 @@ func (s Store) SaveActor(ctx context.Context, a model.Actor) (int64, error) {
 	}
 	var id int64
 	err := s.identityTx(ctx, func(tx *sql.Tx) error {
+		if a.ID != 0 {
+			// Remove attribution only for values actually edited, including clears.
+			var raw any
+			if a.Info != nil {
+				b, e := json.Marshal(a.Info)
+				if e != nil {
+					return e
+				}
+				raw = string(b)
+			}
+			if _, e := tx.ExecContext(ctx, `UPDATE actors a SET profile_origins=profile_origins-ARRAY(
+    SELECT k FROM jsonb_object_keys(a.profile_origins) k
+    WHERE CASE WHEN k='biography' THEN a.biography<>$2
+    ELSE $3::jsonb IS NOT NULL AND (SELECT to_jsonb(p)->k FROM actor_profiles p WHERE actor_id=a.id) IS DISTINCT FROM ($3::jsonb->k) END)
+    WHERE a.id=$1 AND profile_origins<>'{}'`, a.ID, a.Biography, raw); e != nil {
+				return e
+			}
+		}
 		if e := tx.QueryRowContext(ctx, q, args...).Scan(&id); e != nil {
 			return e
 		}

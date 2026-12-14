@@ -18,6 +18,7 @@ import (
 	database "github.com/nekoimi/get-magnet/internal/db"
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/pkg/jwt"
+	"github.com/nekoimi/get-magnet/internal/profile"
 	"github.com/nekoimi/get-magnet/internal/source"
 	"github.com/nekoimi/get-magnet/internal/source/javdb"
 	"github.com/nekoimi/get-magnet/internal/store"
@@ -887,11 +888,44 @@ func TestIntegration(t *testing.T) {
 	if v := call("GET", "/api/runs", ""); !strings.Contains(v, `"kind":"profile_sync"`) {
 		t.Fatal(v)
 	}
+	call("POST", "/api/actors/profiles", `{"provider":"jawiki","scope":"missing"}`)
+	runner.Wait()
+	list, err = runs(ctx, 0)
+	if err != nil || len(list) == 0 || list[0].Source != model.Wikipedia || list[0].PendingProfiles < 1 {
+		t.Fatal(list, err)
+	}
+	call("POST", "/api/actors/1/profiles", `{"provider":"jawiki","url":"https://ja.wikipedia.org/wiki/Example"}`)
+	runner.Wait()
+	call("PATCH", "/api/actors/1/profiles", `{"action":"bind","provider":"jawiki","external_id":42}`)
+	detail.Data = model.ActorDetail{}
+	if e := json.Unmarshal([]byte(call("GET", "/api/actors/1", "")), &detail); e != nil {
+		t.Fatal(e)
+	}
+	a := detail.Data
+	if len(a.ProfileSources) != 2 || a.Info.Birthplace != "东京" || a.Info.BloodType != "AB" || a.ProfileOrigins["blood_type"] != model.Wikipedia {
+		t.Fatal(a.ProfileSources, a.Info)
+	}
+	for _, s := range a.ProfileSources {
+		if s.Provider == model.Wikipedia {
+			call("PATCH", "/api/actors/1/profiles", fmt.Sprintf(`{"action":"adopt","provider":"jawiki","external_id":42,"field":"birthplace","fetched_at":"%s"}`, s.Fetched.Format(time.RFC3339Nano)))
+		}
+	}
+	call("PATCH", "/api/actors/1/profiles", `{"action":"unbind","provider":"jawiki","external_id":42}`)
+	if e := json.Unmarshal([]byte(call("GET", "/api/actors/1", "")), &detail); e != nil {
+		t.Fatal(e)
+	}
+	a = detail.Data
+	if len(a.ProfileSources) != 1 || a.ProfileSources[0].Provider != model.AVBase || a.Info.Birthplace != "大阪" || a.ProfileOrigins["birthplace"] != model.Wikipedia {
+		t.Fatal(a.ProfileSources, a.Info)
+	}
 }
 
 type fixtureProfiles struct{}
 
-func (fixtureProfiles) Lookup(_ context.Context, path string) ([]model.ProfileSource, error) {
+func (fixtureProfiles) Lookup(_ context.Context, site profile.Site, path string) ([]model.ProfileSource, error) {
+	if site.Key == model.Wikipedia {
+		return []model.ProfileSource{{ExternalID: 42, Name: "示例", URL: path, Info: model.ActorInfo{Birthplace: "大阪", BloodType: "AB"}}}, nil
+	}
 	if path != "https://www.avbase.net/talents/example" {
 		return nil, nil
 	}

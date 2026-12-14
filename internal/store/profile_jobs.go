@@ -8,7 +8,7 @@ import (
 	"github.com/lib/pq"
 )
 
-func (s Store) EnqueueProfiles(ctx context.Context, actor int64, scope, path string) (int64, error) {
+func (s Store) EnqueueProfiles(ctx context.Context, actor int64, provider, site, scope, path string) (int64, error) {
 	var label, where string
 	switch scope {
 	case "single":
@@ -21,7 +21,7 @@ func (s Store) EnqueueProfiles(ctx context.Context, actor int64, scope, path str
 		where = " AND a.favorite"
 	case "missing":
 		label = "未匹配演员"
-		where = " AND NOT EXISTS(SELECT FROM actor_profile_sources p WHERE p.actor_id=a.id AND p.provider='avbase' AND p.status IN ('bound','pending'))"
+		where = " AND NOT EXISTS(SELECT FROM actor_profile_sources p WHERE p.actor_id=a.id AND p.provider=$4 AND p.status IN ('bound','pending'))"
 	case "all":
 		label = "全部演员"
 	default:
@@ -33,8 +33,8 @@ func (s Store) EnqueueProfiles(ctx context.Context, actor int64, scope, path str
 	var id int64
 	e := s.QueryRowContext(ctx, `WITH targets AS (SELECT a.id,a.favorite FROM actors a WHERE a.merged_into IS NULL AND ($1::bigint=0 OR a.id=$1)`+where+`)
  INSERT INTO collection_runs(kind,source,task_name,entry,max_pages,trigger_type,status,profile_targets)
- SELECT 'profile_sync','avbase',$2,$3,count(*),'manual','queued',array_agg(id ORDER BY favorite DESC,id)
- FROM targets HAVING count(*)>0 ON CONFLICT DO NOTHING RETURNING id`, actor, "补全档案 · "+label, path).Scan(&id)
+ SELECT 'profile_sync',$4,$2,$3,count(*),'manual','queued',array_agg(id ORDER BY favorite DESC,id)
+ FROM targets HAVING count(*)>0 ON CONFLICT DO NOTHING RETURNING id`, actor, site+" · "+label+"档案补全", path, provider).Scan(&id)
 	if e == sql.ErrNoRows {
 		if e = s.QueryRowContext(ctx, "SELECT id FROM collection_runs WHERE kind='profile_sync' AND "+active).Scan(&id); e == nil {
 			return 0, errors.New("已有档案补全任务，请在执行记录中查看")

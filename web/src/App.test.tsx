@@ -74,6 +74,7 @@ function setup(
   let manual: number[] | undefined;
   let editedActor = {};
   let profileStatus = "";
+  let profileProvider = "avbase";
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     const actor = {
       id: 1,
@@ -267,10 +268,18 @@ function setup(
       });
     if (path === "/api/actors/profiles") return Response.json({ data: 16 });
     if (path === "/api/actors/1/profiles") {
-      if (init.method === "POST") profileStatus = "pending";
-      else
-        profileStatus =
-          JSON.parse(String(init.body)).action === "bind" ? "bound" : "";
+      const input = JSON.parse(String(init.body));
+      if (init.method === "POST") {
+        profileProvider = input.provider;
+        profileStatus = "pending";
+        if (profileProvider === "jawiki")
+          editedActor = { profile: { height_cm: 160, locked_fields: [] } };
+      } else if (input.action === "adopt") {
+        editedActor = {
+          profile: { height_cm: 165, locked_fields: ["height_cm"] },
+          profile_origins: { height_cm: "jawiki" },
+        };
+      } else profileStatus = input.action === "bind" ? "bound" : "";
       return Response.json({ data: 15 });
     }
     if (path === "/api/actors/1" && init.method === "PUT")
@@ -285,6 +294,7 @@ function setup(
                   ? [
                       {
                         external_id: 42,
+                        provider: profileProvider,
                         status: profileStatus,
                         name: "候选演员",
                         aliases: [],
@@ -847,6 +857,8 @@ test("独立主页提交 AVBase 地址，核对绑定后可解绑", async () => 
   await screen.findByText("AVBase 已绑定");
   expect(JSON.parse(String(patches()[0][1].body))).toEqual({
     action: "bind",
+    provider: "avbase",
+    fetched_at: item.created,
     external_id: 42,
   });
   await user.click(screen.getByText("解除绑定"));
@@ -857,6 +869,45 @@ test("独立主页提交 AVBase 地址，核对绑定后可解绑", async () => 
     ),
   );
   await waitFor(() => expect(screen.queryByText("AVBase 已绑定")).toBeNull());
+});
+
+test("切换补全来源清空旧地址，核对维基差异后逐字段采纳", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors/1");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("补全档案"));
+  await user.type(
+    screen.getByLabelText(/AVBase 演员主页/),
+    "https://www.avbase.net/talents/a",
+  );
+  await user.selectOptions(screen.getByLabelText("档案来源"), "jawiki");
+  expect(
+    (screen.getByLabelText(/日文维基百科 人物词条/) as HTMLInputElement).value,
+  ).toBe("");
+  await user.click(screen.getByText("加入队列"));
+  await screen.findByText("日文维基百科 待确认");
+  await screen.findByText("1 项与本地不同");
+  expect(screen.queryByText("采纳")).toBeNull();
+  await user.click(screen.getByText("核对并绑定"));
+  await user.click(screen.getByRole("button", { name: "确认绑定" }));
+  await screen.findByText("日文维基百科 已绑定");
+  await user.click(screen.getByText("查看来源资料"));
+  await user.click(
+    screen.getByRole("button", { name: "采纳日文维基百科的身高" }),
+  );
+  await user.click(screen.getByRole("button", { name: "采纳并锁定" }));
+  await screen.findByText("已采纳来源值并锁定字段");
+  await waitFor(() => expect(screen.queryByText("采纳")).toBeNull());
+  const calls = fetcher.mock.calls.filter(
+    ([url]) => url === "/api/actors/1/profiles",
+  );
+  expect(JSON.parse(String(calls[2][1].body))).toEqual({
+    action: "adopt",
+    provider: "jawiki",
+    external_id: 42,
+    field: "height_cm",
+    fetched_at: item.created,
+  });
 });
 
 test("筛选待确认演员并批量补全收藏档案", async () => {
@@ -870,6 +921,7 @@ test("筛选待确认演员并批量补全收藏档案", async () => {
     ).toBe(true),
   );
   await user.click(screen.getByText("补全档案"));
+  await user.selectOptions(screen.getByLabelText("档案来源"), "jawiki");
   await user.selectOptions(screen.getByLabelText("补全范围"), "favorites");
   await user.click(screen.getByText("加入队列"));
   await screen.findByText("历史记录");
@@ -877,6 +929,7 @@ test("筛选待确认演员并批量补全收藏档案", async () => {
     fetcher.mock.calls.some(
       ([u, r]) =>
         u === "/api/actors/profiles" &&
+        JSON.parse(String(r.body)).provider === "jawiki" &&
         JSON.parse(String(r.body)).scope === "favorites",
     ),
   ).toBe(true);

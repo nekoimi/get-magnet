@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ProfileOverview } from "./ActorProfile";
-import type { Actor } from "./lib/api";
+import type { ActorDetailData } from "./lib/api";
 
 const actor = (waist: number | null) =>
   ({
@@ -13,7 +13,7 @@ const actor = (waist: number | null) =>
       hip_cm: 86,
       locked_fields: [],
     },
-  }) as unknown as Actor;
+  }) as unknown as ActorDetailData;
 
 afterEach(() => {
   cleanup();

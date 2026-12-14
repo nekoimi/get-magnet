@@ -14,6 +14,8 @@ import {
 import {
   api,
   isActive,
+  profileProviders,
+  type ProfileProvider,
   message,
   timestamp,
   type Catalog,
@@ -371,7 +373,9 @@ export function Runs({
                 <Status run={r} />
                 <h2>{r.task_name}</h2>
                 <p>
-                  {catalog.sources.find((s) => s.key === r.source)?.name ||
+                  {(r.kind === "profile_sync"
+                    ? profileProviders[r.source as ProfileProvider]
+                    : catalog.sources.find((s) => s.key === r.source)?.name) ||
                     r.source}{" "}
                   ·{" "}
                   {r.kind === "actor_match"

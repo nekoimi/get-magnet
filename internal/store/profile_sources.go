@@ -13,8 +13,8 @@ import (
 )
 
 func (s Store) ProfileSources(ctx context.Context, id int64) ([]model.ProfileSource, error) {
-	rows, e := s.QueryContext(ctx, `SELECT (observation-'solo') || jsonb_build_object('status',status,'fetched_at',fetched_at)
- FROM actor_profile_sources WHERE actor_id=$1 AND provider='avbase' AND status<>'rejected' ORDER BY status,external_id`, id)
+	rows, e := s.QueryContext(ctx, `SELECT (observation-'solo') || jsonb_build_object('provider',provider,'status',status,'fetched_at',fetched_at)
+ FROM actor_profile_sources WHERE actor_id=$1 AND status<>'rejected' ORDER BY status DESC,provider,external_id`, id)
 	if e != nil {
 		return nil, e
 	}
@@ -34,13 +34,13 @@ func (s Store) ProfileSources(ctx context.Context, id int64) ([]model.ProfileSou
 	return out, rows.Err()
 }
 
-func (s Store) ProfileTarget(ctx context.Context, id int64) (names []string, bound int64, path string, err error) {
+func (s Store) ProfileTarget(ctx context.Context, id int64, provider string) (names []string, bound int64, path string, err error) {
 	var name string
 	err = s.QueryRowContext(ctx, `SELECT a.name,ARRAY(SELECT DISTINCT n.name FROM visible_names n
  WHERE n.actor_id=a.id AND n.name<>a.name ORDER BY n.name LIMIT 2),
  coalesce(p.external_id,0),coalesce(p.observation->>'url','')
- FROM actors a LEFT JOIN actor_profile_sources p ON p.actor_id=a.id AND p.provider='avbase' AND p.status='bound'
- WHERE a.id=$1 AND a.merged_into IS NULL`, id).Scan(&name, pq.Array(&names), &bound, &path)
+ FROM actors a LEFT JOIN actor_profile_sources p ON p.actor_id=a.id AND p.provider=$2 AND p.status='bound'
+ WHERE a.id=$1 AND a.merged_into IS NULL`, id, provider).Scan(&name, pq.Array(&names), &bound, &path)
 	names = append([]string{name}, names...)
 	return
 }
@@ -67,6 +67,8 @@ func evidence(ctx context.Context, tx *sql.Tx, id int64, v *model.ProfileSource)
 		v.Reason = "本地存在同名档案"
 	case conflict:
 		v.Reason = "出生日期不一致"
+	case v.Provider == model.Wikipedia:
+		v.Reason = "维基词条需手动核对身份"
 	case len(common) < 2:
 		v.Reason = "共同单人作品不足两部"
 	default:
@@ -76,41 +78,62 @@ func evidence(ctx context.Context, tx *sql.Tx, id int64, v *model.ProfileSource)
 	return false, nil
 }
 
-func lockProfile(ctx context.Context, tx *sql.Tx, id int64) (int64, error) {
+func lockProfile(ctx context.Context, tx *sql.Tx, id int64, provider string) (int64, error) {
 	var bound int64
-	err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT external_id FROM actor_profile_sources WHERE actor_id=a.id AND provider='avbase' AND status='bound'),0)
- FROM actors a WHERE id=$1 AND merged_into IS NULL FOR UPDATE`, id).Scan(&bound)
+	err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT external_id FROM actor_profile_sources WHERE actor_id=a.id AND provider=$2 AND status='bound'),0)
+ FROM actors a WHERE id=$1 AND merged_into IS NULL FOR UPDATE`, id, provider).Scan(&bound)
 	return bound, err
 }
 
-var errBound = errors.New("该 AVBase 身份已绑定其他演员，请先核对原档案")
+var errBound = errors.New("该来源身份已绑定其他演员，请先核对原档案")
 var errChanged = errors.New("演员绑定已变化，请刷新后重试")
 
 func applyProfile(ctx context.Context, tx *sql.Tx, id int64, v model.ProfileSource) error {
 	var taken bool
-	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM actor_profile_sources WHERE provider='avbase' AND external_id=$1 AND actor_id<>$2 AND status='bound')`, v.ExternalID, id).Scan(&taken); e != nil {
+	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM actor_profile_sources WHERE provider=$3 AND external_id=$1 AND actor_id<>$2 AND status='bound')`, v.ExternalID, id, v.Provider).Scan(&taken); e != nil {
 		return e
 	}
 	if taken {
 		return errBound
 	}
+	return writeProfile(ctx, tx, id, v, "")
+}
+
+func writeProfile(ctx context.Context, tx *sql.Tx, id int64, v model.ProfileSource, field string) error {
 	var raw []byte
-	if e := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT to_jsonb(p)-'actor_id' FROM actor_profiles p WHERE actor_id=$1),'{}')`, id).Scan(&raw); e != nil {
+	var biography string
+	if e := tx.QueryRowContext(ctx, `SELECT biography,coalesce((SELECT to_jsonb(p)-'actor_id' FROM actor_profiles p WHERE actor_id=$1),'{}') FROM actors WHERE id=$1`, id).Scan(&biography, &raw); e != nil {
 		return e
 	}
 	var p model.ActorInfo
 	if e := json.Unmarshal(raw, &p); e != nil {
 		return e
 	}
-	// A partial response never clears data, even for unlocked fields.
-	allowed := func(k string) bool { return !slices.Contains(p.Locked, k) }
+	origins := map[string]string{}
+	// The secondary source only fills blanks. AVBase retains its original
+	// refresh policy. Neither path can override a field lock.
+	allowed := func(k string, empty bool) bool {
+		if slices.Contains(p.Locked, k) {
+			return false
+		}
+		if field != "" {
+			return k == field
+		}
+		return empty || v.Provider == model.AVBase
+	}
 	text := func(k string, dst *string, val string) {
-		if allowed(k) && val != "" {
+		if val != "" && allowed(k, *dst == "") {
+			if *dst != val || field != "" {
+				origins[k] = v.Provider
+			}
 			*dst = val
 		}
 	}
 	size := func(k string, dst **float64, val *float64) {
-		if allowed(k) && val != nil {
+		if val != nil && allowed(k, *dst == nil) {
+			if *dst == nil || **dst != *val || field != "" {
+				origins[k] = v.Provider
+			}
 			*dst = val
 		}
 	}
@@ -129,21 +152,35 @@ func applyProfile(ctx context.Context, tx *sql.Tx, id int64, v model.ProfileSour
 	size("bust_cm", &p.Bust, src.Bust)
 	size("waist_cm", &p.Waist, src.Waist)
 	size("hip_cm", &p.Hip, src.Hip)
+	text("biography", &biography, v.Biography)
+	if field != "" {
+		if len(origins) == 0 {
+			return errors.New("字段已锁定或来源无有效值，请刷新后核对")
+		}
+		p.Locked = append(p.Locked, field)
+	}
+	if len(origins) == 0 {
+		return nil
+	}
 	if e := p.Normalize(time.Now().In(time.FixedZone("CST", 8*3600))); e != nil {
 		return e
 	}
 	if e := saveActorInfo(ctx, tx, id, &p); e != nil {
 		return e
 	}
-	_, e := tx.ExecContext(ctx, `UPDATE actors SET biography=CASE WHEN $2 AND $3<>'' THEN $3 ELSE biography END,updated_at=now() WHERE id=$1`, id, allowed("biography"), v.Biography)
+	encoded, e := json.Marshal(origins)
+	if e != nil {
+		return e
+	}
+	_, e = tx.ExecContext(ctx, `UPDATE actors SET biography=$2,profile_origins=profile_origins || $3::jsonb,updated_at=now() WHERE id=$1`, id, biography, string(encoded))
 	return e
 }
 
 // Resolve after the network request under the same identity lock as edits and merges.
-func (s Store) ObserveProfiles(ctx context.Context, id, expected int64, manual bool, found []model.ProfileSource) (string, error) {
+func (s Store) ObserveProfiles(ctx context.Context, id int64, provider string, expected int64, manual bool, found []model.ProfileSource) (string, error) {
 	outcome := "skipped"
 	err := s.identityTx(ctx, func(tx *sql.Tx) error {
-		bound, e := lockProfile(ctx, tx, id)
+		bound, e := lockProfile(ctx, tx, id, provider)
 		if e != nil {
 			return e
 		}
@@ -151,6 +188,7 @@ func (s Store) ObserveProfiles(ctx context.Context, id, expected int64, manual b
 			return errChanged
 		}
 		for _, v := range found {
+			v.Provider = provider
 			if bound != 0 && v.ExternalID != bound {
 				continue
 			}
@@ -159,7 +197,7 @@ func (s Store) ObserveProfiles(ctx context.Context, id, expected int64, manual b
  count(*) FILTER (WHERE external_id=$2 AND status='rejected')>0,
  count(*) FILTER (WHERE external_id=$2 AND status='pending' AND observation->>'manual'='true')>0,
  count(*) FILTER (WHERE external_id<>$2 AND status='pending')>0
- FROM actor_profile_sources WHERE actor_id=$1 AND provider='avbase'`, id, v.ExternalID).Scan(&rejected, &manualPending, &otherPending)
+ FROM actor_profile_sources WHERE actor_id=$1 AND provider=$3`, id, v.ExternalID, provider).Scan(&rejected, &manualPending, &otherPending)
 			if e != nil {
 				return e
 			}
@@ -196,56 +234,70 @@ func (s Store) ObserveProfiles(ctx context.Context, id, expected int64, manual b
 				return e
 			}
 			_, e = tx.ExecContext(ctx, `INSERT INTO actor_profile_sources(actor_id,provider,external_id,status,observation)
- VALUES($1,'avbase',$2,$3,$4) ON CONFLICT(actor_id,provider,external_id) DO UPDATE SET
- status=excluded.status,observation=excluded.observation,fetched_at=now()`, id, v.ExternalID, status, string(b))
+ VALUES($1,$5,$2,$3,$4) ON CONFLICT(actor_id,provider,external_id) DO UPDATE SET
+ status=excluded.status,observation=excluded.observation,fetched_at=now()`, id, v.ExternalID, status, string(b), provider)
 			if e != nil {
 				return e
 			}
 			outcome = status
 			if status == "bound" {
-				_, e = tx.ExecContext(ctx, "DELETE FROM actor_profile_sources WHERE actor_id=$1 AND provider='avbase' AND status='pending'", id)
+				_, e = tx.ExecContext(ctx, "DELETE FROM actor_profile_sources WHERE actor_id=$1 AND provider=$2 AND status='pending'", id, provider)
 				return e
 			}
 		}
 		if bound != 0 {
-			return errors.New("AVBase 页面未返回已绑定的演员 ID，已保留原档案")
+			return errors.New("来源页面未返回已绑定的演员 ID，已保留原档案")
 		}
 		return nil
 	})
 	return outcome, err
 }
 
-func (s Store) DecideProfile(ctx context.Context, id, external int64, action string) error {
+func (s Store) DecideProfile(ctx context.Context, id int64, decision model.ProfileDecision) error {
+	provider, external, action := decision.Provider, decision.ExternalID, decision.Action
+	if action == "adopt" && (decision.Field == "" || decision.Fetched.IsZero()) {
+		return errors.New("请指定来源版本和字段")
+	}
 	return s.identityTx(ctx, func(tx *sql.Tx) error {
-		bound, e := lockProfile(ctx, tx, id)
+		bound, e := lockProfile(ctx, tx, id, provider)
 		if e != nil {
 			return e
 		}
 		var data []byte
 		var status string
-		if e = tx.QueryRowContext(ctx, `SELECT observation,status FROM actor_profile_sources WHERE actor_id=$1 AND provider='avbase' AND external_id=$2 FOR UPDATE`, id, external).Scan(&data, &status); e != nil {
+		var fetched time.Time
+		if e = tx.QueryRowContext(ctx, `SELECT observation,status,fetched_at FROM actor_profile_sources WHERE actor_id=$1 AND provider=$3 AND external_id=$2 FOR UPDATE`, id, external, provider).Scan(&data, &status, &fetched); e != nil {
 			return e
 		}
+		// Old AVBase clients did not send a timestamp. New decisions refer to the exact version reviewed.
+		if !decision.Fetched.IsZero() && !fetched.Equal(decision.Fetched) {
+			return errors.New("来源资料已更新，请刷新后重新核对")
+		}
 		switch action {
-		case "bind":
-			if status != "pending" || bound != 0 {
+		case "bind", "adopt":
+			if (action == "bind" && (status != "pending" || bound != 0)) || (action == "adopt" && (status != "bound" || bound != external)) {
 				return errChanged
 			}
 			var v model.ProfileSource
 			if e = json.Unmarshal(data, &v); e != nil {
 				return e
 			}
+			v.Provider = provider
+			if action == "adopt" {
+				// Use the stored observation. Clients choose a key, never a replacement value.
+				return writeProfile(ctx, tx, id, v, decision.Field)
+			}
 			if e = applyProfile(ctx, tx, id, v); e != nil {
 				return e
 			}
 			_, e = tx.ExecContext(ctx, `UPDATE actor_profile_sources SET status=CASE WHEN external_id=$2 THEN 'bound' ELSE 'rejected' END,
  observation=CASE WHEN external_id=$2 THEN observation||'{"reason":"手动确认"}'::jsonb ELSE observation END
- WHERE actor_id=$1 AND provider='avbase' AND status='pending'`, id, external)
+ WHERE actor_id=$1 AND provider=$3 AND status='pending'`, id, external, provider)
 		case "reject", "unbind":
 			if (action == "reject" && status != "pending") || (action == "unbind" && status != "bound") {
 				return errChanged
 			}
-			_, e = tx.ExecContext(ctx, `UPDATE actor_profile_sources SET status='rejected' WHERE actor_id=$1 AND provider='avbase' AND external_id=$2`, id, external)
+			_, e = tx.ExecContext(ctx, `UPDATE actor_profile_sources SET status='rejected' WHERE actor_id=$1 AND provider=$3 AND external_id=$2`, id, external, provider)
 		default:
 			return errors.New("未知档案操作")
 		}
