@@ -122,6 +122,23 @@
 [data-slot="dialog-content"] {
   @apply sm:max-w-[504px] max-h-[92dvh] overflow-auto;
 }
+[data-slot="dialog-content"].image-viewer {
+  @apply bg-[#111318] text-white border-white/10 grid-cols-1 grid-rows-1 overflow-hidden;
+  width: min(96vw, 1600px);
+  max-width: none;
+  height: 92dvh;
+}
+[data-slot="dialog-content"].image-viewer [data-slot="dialog-title"] {
+  @apply p-0 border-0;
+}
+@media (max-width: 720px) {
+  [data-slot="dialog-content"].image-viewer {
+    width: 100%;
+    max-height: none;
+    height: 100dvh;
+    padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  }
+}
 [data-slot="dialog-content"].actor-editor {
   @apply flex flex-col sm:max-w-3xl overflow-hidden;
 }

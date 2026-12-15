@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -19,21 +20,34 @@ type ImageInfo struct {
 	Legacy   bool   `json:"legacy,omitempty"`
 }
 
+type Candidate struct {
+	ImageInfo
+	Key     string     `json:"key"`
+	Fetched *time.Time `json:"fetched"`
+	Error   string     `json:"error,omitempty"`
+	Hash    string     `json:"-"`
+}
 type ImageSelection struct {
-	Current   ImageInfo  `json:"current"`
-	Automatic ImageInfo  `json:"automatic"`
-	PinnedAt  *time.Time `json:"pinned_at"`
-	Revision  string     `json:"revision"`
+	Candidates []Candidate `json:"candidates,omitempty"`
+	Current    ImageInfo   `json:"current"`
+	Automatic  ImageInfo   `json:"automatic"`
+	PinnedAt   *time.Time  `json:"pinned_at"`
+	Revision   string      `json:"revision"`
 }
 
 var ErrImageChanged = errors.New("图片已变化，请重新打开管理窗口")
 
 type imageQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 func (s Store) ImageSelection(ctx context.Context, id int64, avatar bool) (ImageSelection, error) {
-	return imageSelection(ctx, s.DB, id, avatar)
+	state, e := imageSelection(ctx, s.DB, id, avatar)
+	if e == nil {
+		state.Candidates, e = imageCandidates(ctx, s.DB, id, avatar)
+	}
+	return state, e
 }
 
 // Use the same source ordering for previews, the served bytes and the list version.
@@ -72,6 +86,9 @@ func imageSelection(ctx context.Context, db imageQuerier, id int64, avatar bool)
 // Pins are snapshots, never writes to a source row. A delayed collector result can
 // update the automatic candidate but cannot replace a user's chosen image.
 func (s Store) ChangeImage(ctx context.Context, id int64, avatar bool, revision, action string, asset media.Asset) error {
+	return s.SelectImage(ctx, id, avatar, revision, action, "", asset)
+}
+func (s Store) SelectImage(ctx context.Context, id int64, avatar bool, revision, action, key string, asset media.Asset) error {
 	tx, e := s.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -110,6 +127,20 @@ func (s Store) ChangeImage(ctx context.Context, id int64, avatar bool, revision,
 			}
 			pin, e = registerAsset(ctx, tx, asset)
 		}
+	case "candidate":
+		choices, err := imageCandidates(ctx, tx, id, avatar)
+		if err != nil {
+			return err
+		}
+		for _, v := range choices {
+			if v.Key == key {
+				pin, provider, url = v.Version, v.Provider, v.URL
+				break
+			}
+		}
+		if pin == 0 {
+			return ErrImageChanged
+		}
 	case "upload":
 		if asset.Hash == "" {
 			return errors.New("请选择图片")
@@ -128,4 +159,45 @@ func (s Store) ChangeImage(ctx context.Context, id int64, avatar bool, revision,
 		return e
 	}
 	return tx.Commit()
+}
+
+// Only offer observations that still belong to the current visible identity.
+// The key binds the source and content, so a stale picker cannot pin another asset.
+func imageCandidates(ctx context.Context, db imageQuerier, id int64, avatar bool) ([]Candidate, error) {
+	source, owner := "visible_covers v", "v.source_id::text"
+	where := "v.item_id=$1"
+	if avatar {
+		source, owner = "visible_avatars v", "v.owner_id::text||'/'||v.external_id"
+		where = "v.actor_id=$1"
+	}
+	rows, err := db.QueryContext(ctx, "SELECT "+owner+`,m.id,v.provider,v.source_url,m.width,m.height,v.succeeded_at,v.error,m.sha256
+ FROM `+source+` JOIN media_assets m ON m.id=v.asset_id WHERE `+where+`
+ ORDER BY (v.provider='avbase') DESC,v.succeeded_at DESC NULLS LAST,m.id DESC,1`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Candidate
+	for rows.Next() {
+		var v Candidate
+		var physical string
+		if err = rows.Scan(&physical, &v.Version, &v.Provider, &v.URL, &v.Width, &v.Height, &v.Fetched, &v.Error, &v.Hash); err != nil {
+			return nil, err
+		}
+		v.Key = fmt.Sprintf("%x", sha256.Sum256([]byte(physical+"|"+v.Provider+"|"+v.Hash+"|"+v.URL)))
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+func (s Store) CandidateHash(ctx context.Context, id int64, avatar bool, key string) (string, error) {
+	choices, e := imageCandidates(ctx, s.DB, id, avatar)
+	if e != nil {
+		return "", e
+	}
+	for _, c := range choices {
+		if c.Key == key {
+			return c.Hash, nil
+		}
+	}
+	return "", sql.ErrNoRows
 }

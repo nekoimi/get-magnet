@@ -51,7 +51,20 @@ func TestAvatarIdentity(t *testing.T) {
 	}
 	second := first
 	second.Hash = strings.Repeat("b", 64)
-	must(s.RecordImage(ctx, refs[0], second, "test", nil))
+	must(s.RecordImages(ctx, []ImageObservation{
+		{Source: refs[0], Asset: second, URL: "test"},
+		{Source: refs[1], Failure: errors.New("offline")},
+	}))
+	reason, next, e := s.ImageRetry(ctx, 1, true)
+	must(e)
+	if reason != "ok" || next != nil {
+		t.Fatal(reason, next)
+	}
+	_, n, err = s.Actors(ctx, ActorFilter{Avatar: "failed", Limit: 10})
+	must(err)
+	if n != 0 {
+		t.Fatal("successful candidate should suppress target retry")
+	}
 	check := func(id int64, want string) {
 		t.Helper()
 		h, e := s.ImageHash(ctx, id, true)
@@ -86,6 +99,9 @@ func TestAvatarIdentity(t *testing.T) {
 
 	state, e := s.ImageSelection(ctx, 1, true)
 	must(e)
+	if len(state.Candidates) != 1 || state.Candidates[0].Provider != "javdb" {
+		t.Fatal("rejected binding offered for selection", state)
+	}
 	must(s.ChangeImage(ctx, 1, true, state.Revision, "pin", media.Asset{}))
 	// Simulate an old queue job finishing after a manual edit.
 	must(s.RecordImage(ctx, refs[1], second, "new", nil))
@@ -101,6 +117,11 @@ func TestAvatarIdentity(t *testing.T) {
 	check(2, second.Hash)
 	if err := s.ChangeImage(ctx, 1, true, state.Revision, "auto", media.Asset{}); err != sql.ErrNoRows {
 		t.Fatal(err)
+	}
+	files, e := s.ImageReferences(ctx)
+	must(e)
+	if !files[media.FileKey{Hash: first.Hash, Avatar: true}] || !files[media.FileKey{Hash: second.Hash, Avatar: true}] {
+		t.Fatal("merged actor lost pinned image or candidate", files)
 	}
 	must(s.UndoMerge(ctx, 2))
 	check(1, first.Hash)

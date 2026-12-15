@@ -14,6 +14,7 @@ import (
 )
 
 func (h handler) images(api *mux.Router) {
+	h.imageSettings(api)
 	for path, kind := range map[string]string{"/actors/avatars": store.AvatarJob, "/items/covers": store.CoverJob} {
 		api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			var req store.ImageRequest
@@ -52,8 +53,9 @@ func (h handler) changeImage(avatar bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, key := r.Context(), id(r)
 		var req struct {
-			Action   string `json:"action"`
-			Revision string `json:"revision"`
+			Candidate string `json:"candidate"`
+			Action    string `json:"action"`
+			Revision  string `json:"revision"`
 		}
 		upload := r.Method == http.MethodPut
 		if upload {
@@ -62,11 +64,17 @@ func (h handler) changeImage(avatar bool) http.HandlerFunc {
 			if !parse(w, r, &req) {
 				return
 			}
-			if req.Action != "auto" && req.Action != "pin" {
+			if req.Action != "auto" && req.Action != "pin" && req.Action != "candidate" {
 				http.Error(w, "无效的图片操作", 400)
 				return
 			}
 		}
+		if h.Runner.Media == nil {
+			http.Error(w, "图片存储未配置", 503)
+			return
+		}
+		h.Runner.Media.Files.RLock()
+		defer h.Runner.Media.Files.RUnlock()
 		state, e := h.db.ImageSelection(ctx, key, avatar)
 		if e != nil {
 			result(w, nil, e)
@@ -78,10 +86,6 @@ func (h handler) changeImage(avatar bool) http.HandlerFunc {
 		}
 		var asset media.Asset
 		if upload || (req.Action == "pin" && state.Current.Legacy) {
-			if h.Runner.Media == nil {
-				http.Error(w, "图片存储未配置", 503)
-				return
-			}
 			var data []byte
 			if upload {
 				data, e = io.ReadAll(r.Body)
@@ -108,7 +112,14 @@ func (h handler) changeImage(avatar bool) http.HandlerFunc {
 				return
 			}
 		}
-		e = h.db.ChangeImage(ctx, key, avatar, req.Revision, req.Action, asset)
+		if req.Action == "candidate" {
+			hash, err := h.db.CandidateHash(ctx, key, avatar, req.Candidate)
+			if err != nil || !h.Runner.Media.HasOriginal(media.FileKey{Hash: hash, Avatar: avatar}) {
+				http.Error(w, "候选图片已失效，请重新获取", 409)
+				return
+			}
+		}
+		e = h.db.SelectImage(ctx, key, avatar, req.Revision, req.Action, req.Candidate, asset)
 		if errors.Is(e, store.ErrImageChanged) {
 			http.Error(w, e.Error(), 409)
 			return
@@ -125,7 +136,15 @@ func (h handler) serveImage(avatar bool) http.HandlerFunc {
 			w.Header().Set("Cache-Control", "private, max-age=86400")
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		hash, e := h.db.ImageFile(r.Context(), id(r), avatar, r.URL.Query().Get("auto") == "1")
+		var hash string
+		var e error
+		candidate := r.URL.Query().Get("candidate")
+		if candidate != "" {
+			w.Header().Set("Cache-Control", "private, no-cache")
+			hash, e = h.db.CandidateHash(r.Context(), id(r), avatar, candidate)
+		} else {
+			hash, e = h.db.ImageFile(r.Context(), id(r), avatar, r.URL.Query().Get("auto") == "1")
+		}
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			fail(w, e)
 			return
@@ -144,7 +163,7 @@ func (h handler) serveImage(avatar bool) http.HandlerFunc {
 				return
 			}
 		}
-		if avatar && hash == "" {
+		if avatar && hash == "" && candidate == "" {
 			png, err := h.db.ActorAvatar(r.Context(), id(r))
 			if err == nil {
 				w.Header().Set("Content-Type", "image/png")

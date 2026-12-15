@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import {
   RiImageLine,
+  RiExpandDiagonalLine,
   RiImageAddLine,
   RiLayoutGridLine,
   RiListCheck,
 } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { success } from "@/components/ui/toast";
-import { api, message, request, type Item, type Filter } from "./lib/api";
+import { useImage } from "./lib/useImage";
+import { api, message, type Item, type Filter } from "./lib/api";
 
 // Authenticated images are fetched only as their cards approach the viewport.
 export function Picture({
@@ -23,42 +30,7 @@ export function Picture({
   children: ReactNode;
 }) {
   const element = useRef<HTMLSpanElement>(null);
-  const [image, set] = useState<{ path: string; url: string }>();
-  useEffect(() => {
-    const node = element.current;
-    if (!node || !path) return;
-    set(undefined);
-    const ac = new AbortController();
-    let url = "";
-    const load = () =>
-      request(path, undefined, ac.signal)
-        .then((r) => r.blob())
-        .then((blob) => {
-          if (ac.signal.aborted) return;
-          url = URL.createObjectURL(blob);
-          set({ path, url });
-        })
-        .catch(() => {});
-    let observer: IntersectionObserver | undefined;
-    if (typeof IntersectionObserver === "undefined") void load();
-    else {
-      observer = new IntersectionObserver(
-        (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            observer?.disconnect();
-            void load();
-          }
-        },
-        { rootMargin: "200px" },
-      );
-      observer.observe(node);
-    }
-    return () => {
-      observer?.disconnect();
-      ac.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [path]);
+  const { url, failed } = useImage(path, element);
   return (
     <span
       className={
@@ -66,12 +38,12 @@ export function Picture({
       }
       ref={element}
     >
-      {image && image.path === path ? (
+      {url ? (
         <img
           className="size-full object-contain"
           alt={alt}
-          src={image.url}
-          onError={() => set(undefined)}
+          src={url}
+          onError={failed}
         />
       ) : (
         children
@@ -79,22 +51,97 @@ export function Picture({
     </span>
   );
 }
+const Viewer = lazy(() => import("./ImageViewer"));
+type CoverItem = Pick<Item, "id" | "number" | "cover_version">;
+
+function coverPath(item: CoverItem) {
+  return item.cover_version
+    ? "/items/" + item.id + "/cover?v=" + item.cover_version
+    : undefined;
+}
+export function Preview({
+  path,
+  label,
+  children,
+  className,
+}: {
+  path?: string;
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  if (!path) return <>{children}</>;
+  return (
+    <Dialog>
+      <DialogTrigger
+        type="button"
+        aria-label={"预览" + label}
+        title={"预览" + label}
+        className={className || "relative block cursor-zoom-in!"}
+      >
+        {children}
+      </DialogTrigger>
+      <DialogContent className="image-viewer" showCloseButton={false}>
+        <DialogTitle className="sr-only">{label}大图预览</DialogTitle>
+        <Suspense fallback={<p className="m-auto">正在加载…</p>}>
+          <Viewer key={path} path={path} label={label} />
+        </Suspense>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function CoverPreview({
+  item,
+  full = false,
+  small = false,
+  shortcut = false,
+}: {
+  item: CoverItem;
+  full?: boolean;
+  small?: boolean;
+  shortcut?: boolean;
+}) {
+  const path = coverPath(item);
+  if (shortcut && !path) return null;
+  return (
+    <Preview
+      path={path}
+      label={item.number + " 封面"}
+      className={
+        shortcut
+          ? "absolute top-2 right-2 grid size-9 place-items-center bg-black/60 text-white hover:bg-black/80 transition-opacity [@media(hover:hover)]:opacity-0 group-hover/cover:opacity-100 focus-visible:opacity-100"
+          : small
+            ? "block shrink-0 cursor-zoom-in!"
+            : "relative block w-full cursor-zoom-in!"
+      }
+    >
+      {shortcut ? (
+        <RiExpandDiagonalLine size={18} />
+      ) : (
+        <>
+          <Cover item={item} full={full} small={small} />
+          {full && path && (
+            <span className="absolute bottom-2 right-2 grid size-8 place-items-center bg-black/60 text-white">
+              <RiExpandDiagonalLine size={18} />
+            </span>
+          )}
+        </>
+      )}
+    </Preview>
+  );
+}
 export function Cover({
   item,
   full = false,
   small = false,
 }: {
-  item: Item;
+  item: CoverItem;
   full?: boolean;
   small?: boolean;
 }) {
-  const path = item.cover_version
-    ? "/items/" +
-      item.id +
-      "/cover?v=" +
-      item.cover_version +
-      (full ? "" : "&size=thumb")
-    : undefined;
+  const original = coverPath(item);
+  const path = original && !full ? original + "&size=thumb" : original;
   return (
     <Picture
       path={path}
@@ -169,7 +216,7 @@ export function ImageJob({
         avatar ? "/actors/avatars" : "/items/covers",
         {
           scope,
-          ...(scope === "selected"
+          ...(scope === "selected" || scope === "candidates"
             ? { ids }
             : scope === "current"
               ? { filter, actors }
@@ -226,10 +273,24 @@ export function ImageJob({
                 </select>
               </label>
             )}
+            {single && (
+              <label className="flex gap-2 items-center">
+                <input
+                  type="checkbox"
+                  checked={scope === "candidates"}
+                  onChange={(e) =>
+                    choose(e.target.checked ? "candidates" : "selected")
+                  }
+                />
+                获取所有可用来源的候选图
+              </label>
+            )}
             <p className="hint">
-              {avatar
-                ? "优先使用已绑定的 AVBase 档案，其次读取 JavDB 演员主页。"
-                : "通过 JavDB 详情页核对编号，只更新封面，保留已有磁力和分类。"}
+              {scope === "candidates"
+                ? "任务完成后，重新打开图片管理即可选择来源并锁定。"
+                : avatar
+                  ? "优先使用已绑定的 AVBase 档案，其次读取 JavDB 演员主页。"
+                  : "通过 JavDB 详情页核对编号，只更新封面，保留已有磁力和分类。"}
               已锁定的图片不会被覆盖。获取失败保留原图，可在执行记录中查看进度或停止。
             </p>
             {!configured && (

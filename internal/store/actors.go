@@ -148,15 +148,15 @@ func (s Store) Actor(ctx context.Context, id int64) (model.ActorDetail, error) {
 	if err = rows.Err(); err != nil {
 		return d, err
 	}
-	recent, err := s.QueryContext(ctx, `SELECT i.id,i.number,i.title,i.created_at,i.bookmarked_at FROM visible_credits ia
- JOIN items i ON i.id=ia.item_id WHERE ia.actor_id=$1 ORDER BY i.created_at DESC,i.id DESC LIMIT 5`, id)
+	recent, err := s.QueryContext(ctx, `SELECT items.id,items.number,items.title,items.created_at,items.bookmarked_at, `+coverVersion+` FROM visible_credits ia
+ JOIN items ON items.id=ia.item_id WHERE ia.actor_id=$1 ORDER BY items.created_at DESC,items.id DESC LIMIT 5`, id)
 	if err != nil {
 		return d, err
 	}
 	defer recent.Close()
 	for recent.Next() {
 		var it model.RecentItem
-		if err = recent.Scan(&it.ID, &it.Number, &it.Title, &it.Created, &it.BookmarkedAt); err != nil {
+		if err = recent.Scan(&it.ID, &it.Number, &it.Title, &it.Created, &it.BookmarkedAt, &it.CoverVersion); err != nil {
 			return d, err
 		}
 		d.Recent = append(d.Recent, it)

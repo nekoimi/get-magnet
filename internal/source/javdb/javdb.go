@@ -134,7 +134,7 @@ func metadataPage(ctx context.Context, page browser.Page, raw, number string) (*
 		return nil, err
 	}
 	if model.NormalizeNumber(number) == "" || model.NormalizeNumber(doc.Find(".movie-panel-info>div.first-block>span.value").First().Text()) != model.NormalizeNumber(number) {
-		return nil, errors.New("详情编号变化，已保留原关联")
+		return nil, model.ErrImageIdentity
 	}
 	return doc, nil
 }

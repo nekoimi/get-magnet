@@ -45,6 +45,7 @@ function setup(
   cast = item.actors,
   bookmarked_at: string | null = null,
   seriesUnread = false,
+  images = false,
 ) {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const user = userEvent.setup();
@@ -74,10 +75,77 @@ function setup(
   let manual: number[] | undefined;
   let editedActor = {};
   let pinned = false;
+  let imagePolicy = {
+    discover_avatars: true,
+    discover_covers: true,
+    enabled: false,
+    cron: "0 3 * * *",
+    avatars: true,
+    covers: true,
+    favorites_only: false,
+    limit: 50,
+    avatar_days: 30,
+    cover_days: 90,
+    retry_days: [1, 3, 7],
+  };
   let profileStatus = "";
   let profileProvider = "avbase";
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
+    if (
+      images &&
+      /^\/api\/(actors\/1\/avatar|items\/5\/cover)\?v=/.test(path)
+    ) {
+      return new Response("image", {
+        headers: { "Content-Type": "image/jpeg" },
+      });
+    }
+    if (path === "/api/images/settings") {
+      if (init.method === "PUT") imagePolicy = JSON.parse(String(init.body));
+      return Response.json({
+        data: {
+          settings: imagePolicy,
+          directory: "data/images",
+          browser: true,
+          latest: [],
+          stats: null,
+        },
+      });
+    }
+    if (path === "/api/images/maintenance")
+      return Response.json({ data: [25] });
+    if (path === "/api/images/stats") {
+      const coverage = {
+        available: 3,
+        total: 4,
+        missing: 0,
+        never: 1,
+        no_source_image: 0,
+      };
+      const size = { files: 4, bytes: 1024 };
+      return Response.json({
+        data: {
+          checked: item.created,
+          actors: coverage,
+          items: coverage,
+          blocked: 1,
+          due: 0,
+          retries: 1,
+          missing_thumbs: 0,
+          storage: { avatars: size, covers: size, thumbs: size },
+        },
+      });
+    }
+    if (path === "/api/images/cleanup")
+      return Response.json({
+        data: {
+          revision: "checked",
+          unused: { files: 2, bytes: 4096 },
+          removed: { files: 2, bytes: 4096 },
+        },
+      });
+    if (path.includes("?candidate=")) return new Response("jpeg");
     const actor = {
+      avatar_version: images ? 8 : 0,
       id: 1,
       name: "林夏",
       favorite: cast.find((a) => a.id === 1)?.favorite,
@@ -132,6 +200,7 @@ function setup(
     const series = summaries.filter((g) => (manual ?? [7]).includes(g.id));
     const film = {
       ...item,
+      cover_version: images ? 9 : 0,
       actors: cast,
       bookmarked_at,
       series,
@@ -211,6 +280,18 @@ function setup(
       return Response.json({
         data: {
           automatic,
+          candidates: images
+            ? [
+                { ...automatic, key: "j1", fetched: item.created },
+                {
+                  ...automatic,
+                  provider: "avbase",
+                  version: 10,
+                  key: "a1",
+                  fetched: item.created,
+                },
+              ]
+            : [],
           current: pinned ? { version: 5, provider: "upload" } : automatic,
           revision: pinned ? "pinned" : "free",
           pinned_at: pinned ? item.created : null,
@@ -1687,5 +1768,144 @@ test("演员头像可以直接锁定，错误格式不会提交", async () => {
   expect(JSON.parse(String(lock?.[1].body))).toEqual({
     action: "pin",
     revision: "free",
+  });
+});
+
+function imageSetup(route: string) {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/" + route);
+  URL.createObjectURL = vi.fn(() => "blob:preview");
+  URL.revokeObjectURL = vi.fn();
+  return setup([], true, item.actors, null, false, true);
+}
+test("演员最近新增和出演影片共用封面，预览按需请求原图并支持缩放和关闭", async () => {
+  const { user, fetcher } = imageSetup("#actors/1");
+  await screen.findByAltText("ABC-01 封面");
+  const original = "/api/items/5/cover?v=9";
+  expect(
+    fetcher.mock.calls.some(([path]) => path === original + "&size=thumb"),
+  ).toBe(true);
+  expect(fetcher.mock.calls.some(([path]) => path === original)).toBe(false);
+  await user.click(screen.getByLabelText("预览ABC-01 封面"));
+  const img = await screen.findByAltText("ABC-01 封面大图");
+  Object.defineProperties(img, {
+    naturalWidth: { value: 800 },
+    naturalHeight: { value: 600 },
+  });
+  fireEvent.load(img);
+  expect(
+    fetcher.mock.calls.find(([path]) => path === original)?.[1].headers,
+  ).toMatchObject({ Authorization: "sample" });
+  await user.click(screen.getByLabelText("放大"));
+  expect(screen.getByLabelText("缩小").hasAttribute("disabled")).toBe(false);
+  await user.click(screen.getByText("适应窗口"));
+  expect(screen.getByLabelText("缩小").hasAttribute("disabled")).toBe(true);
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByAltText("ABC-01 封面大图")).toBeNull(),
+  );
+  await user.click(screen.getByLabelText("预览林夏 头像"));
+  await screen.findByAltText("林夏 头像大图");
+  await user.click(screen.getByLabelText("关闭大图预览"));
+  await user.click(screen.getByText("出演影片"));
+  await screen.findByText("在资料库中筛选和导出 ↗");
+  await screen.findByAltText("ABC-01 封面");
+  expect(location.hash).toContain("tab=films");
+});
+test("系列详情内预览封面，关闭后仍可收藏同系列影片", async () => {
+  const { user } = imageSetup("#series");
+  await user.click(await screen.findByText("沿途风景"));
+  await user.click(await screen.findByLabelText("预览ABC-01 封面"));
+  await screen.findByAltText("ABC-01 封面大图");
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByLabelText("收藏影片 ABC-01"));
+  await screen.findByText("库内 1 部 · 已收藏 1 部影片");
+  expect(location.hash).toBe("#series");
+});
+test("网格大图预览不跳转，详情内重试坏图时保留勾选和详情", async () => {
+  const { user } = imageSetup("#library");
+  await user.click(await screen.findByLabelText("选择 ABC-01"));
+  await user.click(await screen.findByLabelText("预览ABC-01 封面"));
+  await screen.findByAltText("ABC-01 封面大图");
+  expect(screen.queryByText("资料详情")).toBeNull();
+  await user.click(screen.getByLabelText("关闭大图预览"));
+  await user.click(screen.getByLabelText("查看封面和详情 ABC-01"));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "资料详情" }),
+  );
+  await user.click(dialog.getByLabelText("预览ABC-01 封面"));
+  fireEvent.error(await screen.findByAltText("ABC-01 封面大图"));
+  await user.click(await screen.findByText("重新加载"));
+  await screen.findByAltText("ABC-01 封面大图");
+  await user.keyboard("{Escape}");
+  await screen.findByText("资料详情");
+  await user.keyboard("{Escape}");
+  await screen.findByText("导出所选");
+});
+
+test("图片设置保存定时计划和退避间隔，清理必须确认预览版本", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#settings");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("图片管理"));
+  await screen.findByText("3 KB");
+  await user.click(screen.getByLabelText("定时执行"));
+  await user.click(screen.getByRole("checkbox", { name: "仅收藏" }));
+  const delays = screen.getByLabelText("失败重试间隔（天）");
+  await user.clear(delays);
+  await user.type(delays, "2，5");
+  expect(screen.getByText("立即维护").hasAttribute("disabled")).toBe(true);
+  await user.click(screen.getByRole("button", { name: "保存设置" }));
+  await screen.findByText("图片设置已保存，立即生效");
+  const save = fetcher.mock.calls.find(
+    ([p, r]) => p === "/api/images/settings" && r.method === "PUT",
+  );
+  expect(JSON.parse(String(save?.[1].body))).toMatchObject({
+    enabled: true,
+    favorites_only: true,
+    retry_days: [2, 5],
+  });
+  await user.click(screen.getByText("立即维护"));
+  await screen.findAllByText(/图片维护已加入队列/);
+  const deletion = () =>
+    fetcher.mock.calls.find(
+      ([p, r]) => p === "/api/images/cleanup" && r.method === "POST",
+    );
+  await user.click(screen.getByText("预览清理"));
+  await screen.findByText("确认删除");
+  expect(deletion()).toBeUndefined();
+  await user.click(screen.getByText("取消"));
+  expect(deletion()).toBeUndefined();
+  await user.click(screen.getByText("预览清理"));
+  await user.click(await screen.findByText("确认删除"));
+  await screen.findByText("已清理 2 个文件，释放 4 KB");
+  expect(JSON.parse(String(deletion()?.[1].body))).toEqual({
+    revision: "checked",
+  });
+});
+test("从绑定来源切换头像并锁定，只提交当前记录的候选标识", async () => {
+  const { user, fetcher } = imageSetup("#actors/1");
+  await user.click(await screen.findByText("管理头像"));
+  await user.click(await screen.findByText("使用此图"));
+  await screen.findByText("头像来源已切换并锁定");
+  const save = fetcher.mock.calls.find(
+    ([p, r]) => p === "/api/actors/1/avatar/selection" && r.method === "PATCH",
+  );
+  expect(JSON.parse(String(save?.[1].body))).toEqual({
+    action: "candidate",
+    candidate: "a1",
+    revision: "free",
+  });
+});
+test("刷新全部候选图片限定当前记录", async () => {
+  const { user, fetcher } = imageSetup("#actors/1");
+  await user.click(await screen.findByText("管理头像"));
+  await user.click(await screen.findByText("重新获取头像"));
+  await user.click(await screen.findByLabelText("获取所有可用来源的候选图"));
+  await user.click(screen.getByText("加入队列"));
+  const req = fetcher.mock.calls.find(([p]) => p === "/api/actors/avatars");
+  expect(JSON.parse(String(req?.[1].body))).toEqual({
+    scope: "candidates",
+    ids: [1],
   });
 });

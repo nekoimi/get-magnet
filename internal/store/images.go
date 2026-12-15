@@ -8,10 +8,11 @@ import (
 
 	"github.com/lib/pq"
 	"github.com/nekoimi/get-magnet/internal/media"
+	"github.com/nekoimi/get-magnet/internal/model"
 )
 
 const avatarChoice = ` FROM visible_avatars v WHERE v.actor_id=a.id AND asset_id IS NOT NULL
- ORDER BY (provider='avbase') DESC,checked_at DESC,asset_id DESC,provider,source_url LIMIT 1`
+ ORDER BY (provider='avbase') DESC,succeeded_at DESC NULLS LAST,asset_id DESC,provider,source_url LIMIT 1`
 const avatarSelect = "SELECT asset_id" + avatarChoice
 const legacyChoice = ` FROM visible_sources src WHERE src.actor_id=a.id AND src.avatar IS NOT NULL
  ORDER BY synced_at DESC NULLS LAST,id LIMIT 1`
@@ -19,7 +20,7 @@ const legacyVersion = `coalesce((extract(epoch from synced_at)*1000)::bigint,id)
 const avatarVersion = `coalesce(a.pinned_image,(` + avatarSelect + `),
  (SELECT ` + legacyVersion + legacyChoice + `),0)`
 const coverChoice = ` FROM visible_covers v WHERE v.item_id=items.id AND asset_id IS NOT NULL
- ORDER BY checked_at DESC,asset_id DESC,source_id DESC LIMIT 1`
+ ORDER BY succeeded_at DESC NULLS LAST,asset_id DESC,source_id DESC LIMIT 1`
 const coverSelect = "SELECT asset_id" + coverChoice
 const coverVersion = `coalesce(items.pinned_image,(` + coverSelect + `),0)`
 
@@ -108,9 +109,17 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 		}
 		targets += ")"
 		version = coverVersion
-		failed = "EXISTS(SELECT FROM visible_covers v WHERE v.item_id=items.id AND v.error<>'')"
+		failed = "EXISTS(SELECT FROM image_status st WHERE NOT st.avatar AND st.target=items.id AND st.outcome<>'ok')"
 	} else {
 		return 0, errors.New("图片类型无效")
+	}
+	if req.FromBinding || discovery > 0 {
+		field := "items.id"
+		if kind == AvatarJob {
+			field = "a.id"
+			targets += " AND NOT a.maintenance_paused AND a.pinned_image IS NULL"
+		}
+		targets += " AND NOT EXISTS (SELECT FROM collection_runs q WHERE q.kind='" + kind + "' AND q." + active + " AND " + field + "=ANY(q.image_targets))"
 	}
 	if discovery > 0 {
 		trigger = "discovery"
@@ -130,7 +139,14 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 	case "failed":
 		targets += " AND " + failed
 		refresh = true
-	case "selected":
+	case "selected", "candidates":
+		if req.Scope == "candidates" {
+			if len(req.IDs) != 1 {
+				return 0, errors.New("每次仅可获取一条记录的候选图片")
+			}
+			trigger = "candidates"
+			label = "获取候选图片"
+		}
 		if len(req.IDs) == 0 || len(req.IDs) > 100 {
 			return 0, errors.New("请选择本页记录")
 		}
@@ -165,7 +181,10 @@ func (s Store) ImageTargets(ctx context.Context, run int64) (ids []int64, refres
 }
 
 type ImageSource struct {
+	Hash                    string
 	Cover                   bool
+	Cooling                 bool
+	AssetID                 int64
 	Owner                   int64
 	Provider, External, URL string
 	URLs                    []string
@@ -175,16 +194,18 @@ func (s Store) ImageSources(ctx context.Context, id int64, avatar, refresh bool)
 	var rows *sql.Rows
 	var err error
 	if avatar {
-		rows, err = s.QueryContext(ctx, `SELECT owner,provider,external_id,url,urls FROM (
+		rows, err = s.QueryContext(ctx, `SELECT t.owner,t.provider,t.external_id,t.url,t.urls, coalesce(v.asset_id,0),coalesce(m.sha256,''),
+ coalesce(v.outcome<>'ok' AND (v.retry_at IS NULL OR v.retry_at>now()),false) FROM (
  SELECT a.id owner,p.provider,p.external_id::text,p.observation->>'url' url,ARRAY[coalesce(p.observation->>'avatar_url','')] urls
  FROM actor_profile_sources p JOIN actors a ON a.id=p.actor_id
  WHERE p.provider='avbase' AND p.status='bound' AND coalesce(a.merged_into,a.id)=$1
  UNION ALL SELECT s.actor_id,s.source,s.external_id,s.url,'{}'::text[] FROM actor_sources s JOIN actors a ON s.actor_id=a.id
- WHERE s.source='javdb' AND coalesce(a.merged_into,a.id)=$1) t
+ WHERE s.source='javdb' AND coalesce(a.merged_into,a.id)=$1) t LEFT JOIN actor_avatars v ON v.actor_id=t.owner AND v.provider=t.provider AND v.external_id=t.external_id LEFT JOIN media_assets m ON m.id=v.asset_id
  WHERE $2 OR EXISTS(SELECT FROM actors a WHERE a.id=$1 AND `+avatarVersion+`=0)
- ORDER BY (provider='avbase') DESC,owner,external_id`, id, refresh)
+ ORDER BY (t.provider='avbase') DESC,t.owner,t.external_id`, id, refresh)
 	} else {
-		rows, err = s.QueryContext(ctx, `SELECT s.id,s.origin,items.normalized_number,s.url,s.cover_urls FROM item_sources s
+		rows, err = s.QueryContext(ctx, `SELECT s.id,s.origin,items.normalized_number,s.url,s.cover_urls,coalesce(c.asset_id,0),coalesce(m.sha256,''),coalesce(c.outcome<>'ok' AND (c.retry_at IS NULL OR c.retry_at>now()),false) FROM item_sources s
+ LEFT JOIN item_covers c ON c.source_id=s.id LEFT JOIN media_assets m ON m.id=c.asset_id
  JOIN items ON s.item_id=items.id WHERE s.item_id=$1 AND s.origin='JavDB' AND ($2 OR `+coverVersion+`=0) ORDER BY s.id DESC`, id, refresh)
 	}
 	if err != nil {
@@ -194,7 +215,7 @@ func (s Store) ImageSources(ctx context.Context, id int64, avatar, refresh bool)
 	var out []ImageSource
 	for rows.Next() {
 		v := ImageSource{Cover: !avatar}
-		if e := rows.Scan(&v.Owner, &v.Provider, &v.External, &v.URL, pq.Array(&v.URLs)); e != nil {
+		if e := rows.Scan(&v.Owner, &v.Provider, &v.External, &v.URL, pq.Array(&v.URLs), &v.AssetID, &v.Hash, &v.Cooling); e != nil {
 			return nil, e
 		}
 
@@ -203,13 +224,41 @@ func (s Store) ImageSources(ctx context.Context, id int64, avatar, refresh bool)
 	return out, rows.Err()
 }
 
-// A failed observation never clears a previously usable image.
+type ImageObservation struct {
+	Source  ImageSource
+	Asset   media.Asset
+	URL     string
+	Failure error
+}
+
 func (s Store) RecordImage(ctx context.Context, v ImageSource, asset media.Asset, raw string, failure error) error {
+	return s.RecordImages(ctx, []ImageObservation{{Source: v, Asset: asset, URL: raw, Failure: failure}})
+}
+
+// One target's observations share the same checked_at, even when a later
+// candidate fails. No database locks are held while fetching the images.
+func (s Store) RecordImages(ctx context.Context, observations []ImageObservation) error {
 	tx, e := s.BeginTx(ctx, nil)
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
+	var delays []byte
+	if e = tx.QueryRowContext(ctx, "SELECT settings->'retry_days' FROM image_settings FOR SHARE").Scan(&delays); e != nil {
+		return e
+	}
+	for _, o := range observations {
+		if e = recordObservation(ctx, tx, o, delays); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+
+// A failed observation never clears a previously usable image.
+func recordObservation(ctx context.Context, tx *sql.Tx, o ImageObservation, delays []byte) error {
+	v, asset, raw, failure := o.Source, o.Asset, o.URL, o.Failure
+	var e error
 	var assetID int64
 	var msg string
 	if failure == nil {
@@ -220,20 +269,34 @@ func (s Store) RecordImage(ctx context.Context, v ImageSource, asset media.Asset
 	} else {
 		msg = failure.Error()
 	}
-	if v.Cover {
-		_, e = tx.ExecContext(ctx, `INSERT INTO item_covers(source_id,asset_id,source_url,error) VALUES($1,nullif($2::bigint,0),$3,$4)
- ON CONFLICT(source_id) DO UPDATE SET asset_id=coalesce(excluded.asset_id,item_covers.asset_id),
- source_url=CASE WHEN excluded.asset_id IS NULL THEN item_covers.source_url ELSE excluded.source_url END,error=excluded.error,checked_at=now()`, v.Owner, assetID, raw, msg)
-	} else {
-		_, e = tx.ExecContext(ctx, `INSERT INTO actor_avatars(actor_id,provider,external_id,asset_id,source_url,error)
- VALUES($1,$2,$3,nullif($4::bigint,0),$5,$6)
- ON CONFLICT(actor_id,provider,external_id) DO UPDATE SET asset_id=coalesce(excluded.asset_id,actor_avatars.asset_id),
- source_url=CASE WHEN excluded.asset_id IS NULL THEN actor_avatars.source_url ELSE excluded.source_url END,error=excluded.error,checked_at=now()`, v.Owner, v.Provider, v.External, assetID, raw, msg)
+	reason := "ok"
+	switch {
+	case failure == nil:
+	case errors.Is(failure, model.ErrImageMissing):
+		reason = "missing"
+	case errors.Is(failure, model.ErrImageIdentity):
+		reason = "conflict"
+	default:
+		reason = "retry"
 	}
-	if e != nil {
-		return e
+	// Keep the last successful timestamp and asset when the next fetch fails.
+	// The settings row lock serializes changes to retry intervals with observations.
+	table, cols, vals, keys := "item_covers", "source_id", "$6", "source_id"
+	args := []any{assetID, raw, msg, reason, string(delays), v.Owner}
+	if !v.Cover {
+		table, cols, vals, keys = "actor_avatars", "actor_id,provider,external_id", "$6,$7,$8", "actor_id,provider,external_id"
+		args = append(args, v.Provider, v.External)
 	}
-	return tx.Commit()
+	attempts := "CASE WHEN $4='retry' THEN " + table + ".failures+1 ELSE 0 END"
+	_, e = tx.ExecContext(ctx, `INSERT INTO `+table+"("+cols+`,asset_id,source_url,error,outcome,succeeded_at,failures,retry_at)
+ VALUES(`+vals+`,nullif($1::bigint,0),$2,$3,$4,CASE WHEN $4='ok' THEN now() END,($4='retry')::int,image_retry_time($4,1,now(),$5::jsonb))
+ ON CONFLICT(`+keys+`) DO UPDATE SET
+ asset_id=coalesce(excluded.asset_id,`+table+`.asset_id),
+ source_url=CASE WHEN excluded.asset_id IS NULL THEN `+table+`.source_url ELSE excluded.source_url END,
+ succeeded_at=coalesce(excluded.succeeded_at,`+table+`.succeeded_at),
+ error=$3,outcome=$4,checked_at=now(),failures=`+attempts+`,
+ retry_at=image_retry_time($4,`+attempts+`,now(),$5::jsonb)`, args...)
+	return e
 }
 
 func registerAsset(ctx context.Context, tx *sql.Tx, asset media.Asset) (int64, error) {

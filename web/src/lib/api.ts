@@ -133,7 +133,10 @@ export type ActorDetailData = Actor & {
     seen: string;
   }[];
   categories: { id: number; name: string; item_count: number }[];
-  recent: Pick<Item, "id" | "number" | "title" | "created" | "bookmarked_at">[];
+  recent: Pick<
+    Item,
+    "id" | "number" | "title" | "created" | "bookmarked_at" | "cover_version"
+  >[];
 };
 export type SeriesSummary = {
   id: number;

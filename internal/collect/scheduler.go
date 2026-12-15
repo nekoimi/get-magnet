@@ -16,6 +16,7 @@ type Scheduler struct {
 	Runner      *Runner
 	clock       *cron.Cron
 	maintenance cron.EntryID
+	images      cron.EntryID
 	mu          sync.Mutex
 	entries     map[int64]cron.EntryID
 }
@@ -59,6 +60,13 @@ func (s *Scheduler) Start() error {
 		return e
 	}
 	if e = s.scheduleMaintenance(c); e != nil {
+		return e
+	}
+	images, e := s.Runner.DB.ImageSettings(s.Runner.Parent)
+	if e != nil {
+		return e
+	}
+	if e = s.scheduleImages(images); e != nil {
 		return e
 	}
 	s.clock.Start()

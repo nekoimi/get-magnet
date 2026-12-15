@@ -24,6 +24,7 @@ import {
   type Catalog,
   type Task,
 } from "@/lib/api";
+import { CoverPreview } from "./Images";
 import { FavoriteTasks } from "./FavoriteTasks";
 import { TaskEditor } from "./TaskEditor";
 import { Backfill } from "./Backfill";
@@ -767,8 +768,8 @@ export function SeriesDetail({
                       </p>
                     )}
                     {films.items.map((f) => (
-                      <div key={f.id} className="flex items-center gap-2 py-1">
-                        {bookmarks.button(f)}
+                      <div key={f.id} className="flex items-center gap-3 py-2">
+                        <CoverPreview item={f} small />
                         <a
                           href={target + "&q=" + encodeURIComponent(f.number)}
                           onClick={(e) => {
@@ -786,6 +787,7 @@ export function SeriesDetail({
                             {f.title}
                           </span>
                         </a>
+                        {bookmarks.button(f)}
                       </div>
                     ))}
                     <Pages page={page} size={10} total={films.total} go={go} />

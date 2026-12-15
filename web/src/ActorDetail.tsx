@@ -19,6 +19,7 @@ import {
 } from "@/lib/api";
 import { useBookmarks } from "./Bookmarks";
 import { Favorite, Avatar, MergeActor } from "./ActorActions";
+import { CoverPreview, Preview } from "./Images";
 import { ImageManager } from "./ImageManager";
 import { TaskEditor } from "./TaskEditor";
 import { ActorEditor } from "./ActorEditor";
@@ -141,7 +142,19 @@ export function ActorDetail({
           <div className="border bg-popover min-w-0">
             <div className="flex gap-4 sm:gap-6 items-center p-5 sm:p-6">
               <div className="shrink-0 grid justify-items-center gap-1">
-                <Avatar actor={actor} size="size-20 sm:size-28 text-4xl" />
+                <Preview
+                  label={actor.name + " 头像"}
+                  path={
+                    actor.avatar_version
+                      ? "/actors/" +
+                        actor.id +
+                        "/avatar?v=" +
+                        actor.avatar_version
+                      : undefined
+                  }
+                >
+                  <Avatar actor={actor} size="size-20 sm:size-28 text-4xl" />
+                </Preview>
                 <ImageManager
                   avatar
                   configured={configured}
@@ -492,23 +505,33 @@ function Films({
 }: FilmListProps & Pick<FilmResult, "items">) {
   if (!items.length) return <p className="hint">暂无关联资料</p>;
   return (
-    <div className="grid grid-cols-1 gap-3 min-w-0">
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,205px),1fr))] gap-3 min-w-0">
       {items.map((it) => (
-        <div key={it.id} className="flex items-center gap-2 min-w-0">
-          {bookmarks.button(it)}
-          <a
-            href={target + "&q=" + encodeURIComponent(it.number)}
-            className="flex flex-1 gap-3 items-center hover:text-link min-w-0"
-          >
-            <div className="truncate flex-1">
-              <span className="font-mono text-link">{it.number}</span>
-              <div className="hint truncate">{it.title}</div>
-            </div>
-            <time className="hint">{timestamp(it.created).slice(0, 10)}</time>
-          </a>
-        </div>
+        <li
+          key={it.id}
+          className="min-w-0 bg-popover border hover:border-primary/50"
+        >
+          <CoverPreview item={it} />
+          <div className="flex gap-1 items-start pl-3 pr-1 pb-3 pt-1 border-t">
+            <a
+              href={target + "&q=" + encodeURIComponent(it.number)}
+              className="flex-1 min-w-0 pt-2 grid gap-1 hover:text-link"
+            >
+              <span className="font-mono font-semibold text-link truncate">
+                {it.number}
+              </span>
+              <span className="line-clamp-2" title={it.title}>
+                {it.title}
+              </span>
+              <time className="hint" dateTime={it.created}>
+                {timestamp(it.created).slice(0, 10)}
+              </time>
+            </a>
+            {bookmarks.button(it)}
+          </div>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 

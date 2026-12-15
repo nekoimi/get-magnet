@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { RiTranslate2, RiCheckLine, RiPlugLine } from "@remixicon/react";
 import { api, message } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,58 @@ type Status = {
   revision: number;
 };
 
+const ImageSettings = lazy(() => import("./ImageSettings"));
 export default function Settings() {
+  const [tab, select] = useState(
+    location.hash === "#settings?tab=images" ? "images" : "translation",
+  );
+  const [visited, visit] = useState(tab === "images");
+  return (
+    <div className="max-w-4xl min-w-0">
+      <nav aria-label="设置分区" className="flex gap-6 mb-5 border-b">
+        {(
+          [
+            ["translation", "翻译服务"],
+            ["images", "图片管理"],
+          ] as const
+        ).map(([key, title]) => (
+          <button
+            key={key}
+            aria-current={tab === key ? "page" : undefined}
+            className={
+              "py-3 border-b-2 " +
+              (tab === key
+                ? "border-primary text-link font-medium"
+                : "border-transparent text-muted-foreground hover:text-link")
+            }
+            onClick={() => {
+              select(key);
+              if (key === "images") visit(true);
+              history.replaceState(
+                history.state,
+                "",
+                key === "images" ? "#settings?tab=images" : "#settings",
+              );
+            }}
+          >
+            {title}
+          </button>
+        ))}
+      </nav>
+      <div hidden={tab !== "translation"}>
+        <TranslationSettings />
+      </div>
+      {visited && (
+        <div hidden={tab !== "images"}>
+          <Suspense fallback={<p className="hint">正在加载图片设置…</p>}>
+            <ImageSettings />
+          </Suspense>
+        </div>
+      )}
+    </div>
+  );
+}
+function TranslationSettings() {
   const [status, set] = useState<Status>(),
     [error, warn] = useState("");
   useEffect(() => {

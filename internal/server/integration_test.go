@@ -1047,6 +1047,9 @@ func (fixtureProfiles) Lookup(_ context.Context, site profile.Site, path string)
 	if site.Key == model.Wikipedia {
 		return []model.ProfileSource{{ExternalID: 42, Name: "示例", URL: path, Info: model.ActorInfo{Birthplace: "大阪", BloodType: "AB"}}}, nil
 	}
+	if path == "https://www.avbase.net/talents/qa" {
+		return []model.ProfileSource{{ExternalID: 876522, URL: path, AvatarURL: "https://pics.dmm.co.jp/current.jpg"}}, nil
+	}
 	if path != "https://www.avbase.net/talents/example" {
 		return nil, nil
 	}

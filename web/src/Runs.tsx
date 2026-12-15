@@ -59,6 +59,8 @@ const triggers: Record<string, string> = {
   manual: "手动",
   discovery: "新发现",
   change: "档案更新",
+  candidates: "候选图片",
+  maintenance: "立即维护",
   schedule: "定时",
 };
 const triggerLabel = (r: Run) => triggers[r.trigger] || r.trigger;
@@ -78,7 +80,15 @@ function Counts({ run: r }: { run: Run }) {
   if (isImage(r))
     return (
       <p>
-        已保存 {r.updated_items} 张　跳过 {r.skipped}　失败 {r.failed}
+        已检查 {r.page}　
+        {r.trigger === "maintenance" || r.trigger === "schedule" ? (
+          <>
+            更新 {r.updated_items}　未变化 {r.duplicates}
+          </>
+        ) : (
+          <>已保存 {r.updated_items} 张</>
+        )}
+        　跳过 {r.skipped}　失败 {r.failed}
       </p>
     );
   if (r.kind === "profile_translation")

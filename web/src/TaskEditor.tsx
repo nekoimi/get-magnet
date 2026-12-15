@@ -22,12 +22,12 @@ export function scheduleName(cron: string) {
     ? "每天 " + parts[2].padStart(2, "0") + ":" + parts[1].padStart(2, "0")
     : presets.find((p) => p[1] === cron)?.[0] || cron;
 }
-function Schedule({
+export function Schedule({
   task,
   set,
 }: {
-  task: Task;
-  set: (patch: Partial<Task>) => void;
+  task: Pick<Task, "cron" | "schedule_enabled">;
+  set: (patch: Partial<Pick<Task, "cron" | "schedule_enabled">>) => void;
 }) {
   const [mode, choose] = useState(
     !task.cron || daily.test(task.cron)

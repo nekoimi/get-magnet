@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -25,11 +26,14 @@ import (
 
 const MaxBytes = 8 << 20
 
+var ErrRestricted = errors.New("图片来源限制访问，请稍后重试")
 var ErrInvalid = errors.New("图片无效、过小或超出限制")
 var cdn = regexp.MustCompile(`^c[0-9]+\.jdbstatic\.com$`)
 var digest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type Service struct {
+	// Hold a read lock from the first write until its database reference is committed.
+	Files     sync.RWMutex
 	Root      string
 	Transport http.RoundTripper
 }
@@ -72,6 +76,9 @@ func (s *Service) Fetch(ctx context.Context, raw string, avatar bool) (Asset, er
 		return Asset{}, errors.New("无法连接图片来源")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 429 || resp.StatusCode == 403 {
+		return Asset{}, ErrRestricted
+	}
 	if resp.StatusCode != 200 {
 		return Asset{}, fmt.Errorf("图片来源返回 HTTP %d", resp.StatusCode)
 	}

@@ -57,6 +57,7 @@ type ActorCategory struct {
 }
 
 type RecentItem struct {
+	CoverVersion int64      `json:"cover_version"`
 	BookmarkedAt *time.Time `json:"bookmarked_at"`
 	ID           int64      `json:"id"`
 	Number       string     `json:"number"`

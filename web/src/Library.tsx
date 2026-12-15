@@ -51,7 +51,7 @@ import {
   MembershipEditor,
 } from "./Series";
 import { CollectionViews, useBookmarks } from "./Bookmarks";
-import { Cover, ImageJob, useCards } from "./Images";
+import { Cover, CoverPreview, ImageJob, useCards } from "./Images";
 import { Favorite, Avatar } from "./ActorActions";
 import { openActor, actorOrigin, restoreScroll } from "./lib/actorRoute";
 import { ActorPicker } from "./ActorEditor";
@@ -809,13 +809,16 @@ export function Library({
                           : "")
                       }
                     >
-                      <button
-                        aria-label={"查看封面和详情 " + it.number}
-                        onClick={() => details(it)}
-                        className="w-full border-b"
-                      >
-                        <Cover item={it} />
-                      </button>
+                      <div className="group/cover relative">
+                        <button
+                          aria-label={"查看封面和详情 " + it.number}
+                          onClick={() => details(it)}
+                          className="w-full border-b"
+                        >
+                          <Cover item={it} />
+                        </button>
+                        <CoverPreview item={it} shortcut />
+                      </div>
                       <div className="px-3 pt-1.5 flex items-center gap-2">
                         {chooseItem(it)}
                         <button
@@ -1089,7 +1092,7 @@ export function Library({
                 </div>
                 <h2>{item.title}</h2>
                 <div className="grid justify-items-end gap-1">
-                  <Cover item={item} full />
+                  <CoverPreview item={item} full />
                   <Suspense fallback={null}>
                     <ImageManager
                       key={item.id}

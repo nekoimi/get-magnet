@@ -60,7 +60,7 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 	if err := jpeg.Encode(&buf, img, nil); err != nil {
 		t.Fatal(err)
 	}
-	f := &imageFixture{data: buf.Bytes()}
+	f := &imageFixture{data: bytes.Clone(buf.Bytes())}
 	r.Browser = f
 	r.Media = &media.Service{Root: t.TempDir(), Transport: f}
 	r.Sources = source.NewRegistry(javdb.Source{})
@@ -81,6 +81,19 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 	if it.CoverVersion == 0 || len(it.Actors) != 1 || it.Actors[0].AvatarVersion == 0 {
 		t.Fatal(it)
 	}
+	checkRecentCover := func(version int64) {
+		t.Helper()
+		var detail struct{ Data model.ActorDetail }
+		path := fmt.Sprintf("/api/actors/%d", it.Actors[0].ID)
+		if err := json.Unmarshal([]byte(call("GET", path, "")), &detail); err != nil {
+			t.Fatal(err)
+		}
+		recent := detail.Data.Recent
+		if len(recent) != 1 || recent[0].ID != it.ID || recent[0].CoverVersion != version {
+			t.Fatalf("recent: %+v want cover %d", recent, version)
+		}
+	}
+	checkRecentCover(it.CoverVersion)
 	for path, width := range map[string]int{fmt.Sprintf("/api/items/%d/cover", it.ID): 640, fmt.Sprintf("/api/items/%d/cover?size=thumb", it.ID): 360, fmt.Sprintf("/api/actors/%d/avatar", it.Actors[0].ID): 320} {
 		cfg, e := jpeg.DecodeConfig(strings.NewReader(call("GET", path, "")))
 		if e != nil || cfg.Width != width {
@@ -199,6 +212,7 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 				t.Fatal(detail, err)
 			}
 		} else {
+			checkRecentCover(custom.Current.Version)
 			raw := call("GET", fmt.Sprintf("/api/items/%d", it.ID), "")
 			if !strings.Contains(raw, `"cover_locked":true`) {
 				t.Fatal(raw)
@@ -219,6 +233,7 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 			t.Fatal(now)
 		}
 	}
+	checkRecentCover(it.CoverVersion)
 	// Existing PNG avatars remain lockable after the migration.
 	buf.Reset()
 	if err := png.Encode(&buf, img.SubImage(image.Rect(0, 0, 200, 200))); err != nil {
@@ -240,4 +255,125 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 	if err != nil || next.Current.Legacy || !next.Automatic.Legacy || next.PinnedAt == nil || next.Current.Width != 200 {
 		t.Fatal(next, err)
 	}
+
+	// Exercise real authenticated settings, maintenance, image switching and cleanup.
+	settings := func() model.ImageSettings {
+		var payload struct {
+			Data struct{ Settings model.ImageSettings }
+		}
+		if e := json.Unmarshal([]byte(call("GET", "/api/images/settings", "")), &payload); e != nil {
+			t.Fatal(e)
+		}
+		return payload.Data.Settings
+	}
+	cfg := settings()
+	if !cfg.DiscoverAvatars || !cfg.DiscoverCovers || cfg.Enabled {
+		t.Fatal(cfg)
+	}
+	cfg.FavoritesOnly = true
+	if _, err := r.DB.Exec("UPDATE items SET bookmarked_at=CASE WHEN id=$1 THEN now() END", it.ID); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Avatars = false
+	cfg.Enabled = true
+	cfg.DiscoverCovers = false
+	cfg.Cron = "0 3 1 1 *"
+	b, _ := json.Marshal(cfg)
+	call("PUT", "/api/images/settings", string(b))
+	if settings().DiscoverCovers || !settings().Enabled {
+		t.Fatal(settings())
+	}
+	request("PUT", "/api/images/settings", []byte(`{"cron":"invalid"}`), token, 400)
+	if id, e := r.EnqueueImages(ctx, store.CoverJob, store.ImageRequest{Scope: "missing"}, runID); e != nil || id != 0 {
+		t.Fatal(id, e)
+	}
+	if _, err := r.DB.Exec("UPDATE item_covers SET succeeded_at=now()-interval '91 days',checked_at=now()-interval '91 days'"); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/images/maintenance", "{}")
+	r.Wait()
+	jobs, err := r.DB.LatestImageRuns(ctx)
+	if err != nil || len(jobs) != 1 || jobs[0].Duplicates != 1 || jobs[0].Updated != 0 || jobs[0].Trigger != "maintenance" {
+		t.Fatal(jobs, err)
+	}
+	call("POST", "/api/images/maintenance", "{}")
+	r.Wait()
+	if jobs, e := r.DB.LatestImageRuns(ctx); e != nil || len(jobs) != 1 {
+		t.Fatal(jobs, e)
+	}
+	base := fmt.Sprintf("/api/actors/%d/avatar", it.Actors[0].ID)
+	key := it.Actors[0].ID
+	_, err = r.DB.Exec(`INSERT INTO actor_profile_sources(actor_id,provider,external_id,status,observation)
+ VALUES($1,'avbase',876522,'bound','{"url":"https://www.avbase.net/talents/qa","avatar_url":"https://pics.dmm.co.jp/sample.jpg"}')`, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.data = buf.Bytes()
+	call("POST", "/api/actors/avatars", fmt.Sprintf(`{"scope":"candidates","ids":[%d]}`, key))
+	r.Wait()
+	var pick struct{ Data store.ImageSelection }
+	if err = json.Unmarshal([]byte(call("GET", base+"/selection", "")), &pick); err != nil {
+		t.Fatal(err)
+	}
+	if len(pick.Data.Candidates) != 2 || pick.Data.Automatic.Provider != "avbase" || pick.Data.Automatic.URL != "https://pics.dmm.co.jp/current.jpg" {
+		t.Fatal(pick)
+	}
+	candidate := pick.Data.Candidates[1]
+	if candidate.Provider != "javdb" || candidate.Fetched == nil {
+		t.Fatal(candidate)
+	}
+	chosen := call("GET", base+"?candidate="+candidate.Key, "")
+	request("GET", fmt.Sprintf("/api/actors/%d/avatar?candidate=%s", legacy, candidate.Key), nil, token, 404)
+	call("PATCH", base+"/selection", fmt.Sprintf(`{"action":"candidate","candidate":"%s","revision":"%s"}`, candidate.Key, pick.Data.Revision))
+	selection, err := r.DB.ImageSelection(ctx, key, true)
+	if err != nil || selection.PinnedAt == nil || selection.Current.Provider != "javdb" || call("GET", base, "") != chosen {
+		t.Fatal(err, selection)
+	}
+	// Stats count physical bytes, while coverage only counts visible records.
+	call("POST", "/api/images/stats", "{}")
+	if !strings.Contains(call("GET", "/api/images/settings", ""), `"available"`) {
+		t.Fatal("stats missing")
+	}
+	request("GET", "/api/images/cleanup", nil, "", 401)
+	var preview struct{ Data media.Storage }
+	inspect := func() {
+		t.Helper()
+		preview.Data = media.Storage{}
+		if err = json.Unmarshal([]byte(call("GET", "/api/images/cleanup", "")), &preview); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inspect()
+	if preview.Data.Unused.Files == 0 || preview.Data.Revision == "" {
+		t.Fatal(preview)
+	}
+	confirm := []byte(fmt.Sprintf(`{"revision":"%s"}`, preview.Data.Revision))
+	r.Media.Files.RLock()
+	request("POST", "/api/images/cleanup", confirm, token, 400)
+	r.Media.Files.RUnlock()
+	// Changing references between preview and execution invalidates the preview.
+	other, err := r.Media.SaveUpload(buf.Bytes(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "/api/images/cleanup", confirm, token, 409)
+	inspect()
+	before := preview.Data.Revision
+	target, err := r.DB.ImageSelection(ctx, it.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.DB.ChangeImage(ctx, it.ID, false, target.Revision, "upload", other); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "/api/images/cleanup", []byte(fmt.Sprintf(`{"revision":"%s"}`, before)), token, 409)
+	inspect()
+	call("POST", "/api/images/cleanup", fmt.Sprintf(`{"revision":"%s"}`, preview.Data.Revision))
+	inspect()
+	if preview.Data.Unused.Files != 0 {
+		t.Fatal(preview)
+	}
+	call("GET", fmt.Sprintf("/api/items/%d/cover?size=thumb", it.ID), "")
+	call("GET", fmt.Sprintf("/api/items/%d/cover?auto=1", it.ID), "")
+	call("GET", base+"?candidate="+candidate.Key, "")
 }

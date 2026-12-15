@@ -52,7 +52,7 @@ func (Source) ReadImage(ctx context.Context, page browser.Page, raw, identity st
 	var out model.ImageHints
 	entry, e := (Source{}).Validate(raw)
 	if e != nil || (avatar && (entry.Kind != "actor" || actorRef("", raw).ExternalID != identity)) || (!avatar && entry.Kind != "detail") {
-		return out, errors.New("图片来源身份不一致")
+		return out, model.ErrImageIdentity
 	}
 	capture := browser.ElementImage{Selector: coverSelector, MaxBytes: 2 << 20, MetadataOnly: true}
 	if avatar {

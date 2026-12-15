@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/nekoimi/get-magnet/internal/browser"
 	"github.com/nekoimi/get-magnet/internal/media"
@@ -31,6 +33,16 @@ func (r *Runner) EnqueueImages(ctx context.Context, kind string, req store.Image
 	defer r.mu.Unlock()
 	if e := r.Parent.Err(); e != nil {
 		return 0, e
+	}
+	if discovery > 0 || req.FromBinding {
+		c, e := r.DB.ImageSettings(ctx)
+		if e != nil {
+			return 0, e
+		}
+		if (kind == store.AvatarJob && !c.DiscoverAvatars) || (kind == store.CoverJob && !c.DiscoverCovers) {
+			return 0, nil
+		}
+		req.AVBaseOnly = r.NoImageBrowser
 	}
 	id, e := r.DB.EnqueueImages(ctx, kind, req, discovery)
 	if e == nil && id > 0 {
@@ -62,6 +74,8 @@ func (r *Runner) updateProfile(ctx context.Context, key string, p *model.ActorPr
 	var v store.ImageSource
 	v.Provider, v.External = key, p.ExternalID
 	if err := r.DB.QueryRowContext(ctx, "SELECT actor_id FROM actor_sources WHERE source=$1 AND external_id=$2", key, p.ExternalID).Scan(&v.Owner); err == nil {
+		r.Media.Files.RLock()
+		defer r.Media.Files.RUnlock()
 		a, err := r.Media.Save(p.Avatar, true)
 		if err == nil {
 			err = r.DB.RecordImage(ctx, v, a, p.URL, nil)
@@ -90,10 +104,33 @@ func (r *Runner) avbaseImage(ctx context.Context, v store.ImageSource) (model.Im
 			return model.ImageHints{URLs: []string{p.AvatarURL}}, nil
 		}
 	}
-	return model.ImageHints{}, errors.New("已绑定的档案没有可用头像")
+	if len(found) > 0 {
+		for _, p := range found {
+			if strconv.FormatInt(p.ExternalID, 10) == v.External {
+				return model.ImageHints{}, model.ErrImageMissing
+			}
+		}
+		return model.ImageHints{}, model.ErrImageIdentity
+	}
+	return model.ImageHints{}, model.ErrImageMissing
 }
 
 func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
+	if r.Media == nil {
+		return errors.New("图片存储未配置")
+	}
+	if run.Trigger == "manual" || run.Trigger == "candidates" {
+		// An explicit refetch can restore even the last missing original.
+		if e := r.Media.CheckVolume(false); e != nil {
+			return e
+		}
+	} else if e := r.checkImageVolume(ctx); e != nil {
+		return e
+	}
+	r.Media.Files.RLock()
+	defer r.Media.Files.RUnlock()
+	maintenance := run.Trigger == "schedule" || run.Trigger == "maintenance"
+	candidates := run.Trigger == "candidates"
 	ids, refresh, e := r.DB.ImageTargets(ctx, run.ID)
 	if e != nil {
 		return e
@@ -106,8 +143,14 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 			closeTab()
 		}
 	}()
+	var unavailable error
 	read := func(v store.ImageSource) (model.ImageHints, error) {
 		if v.Provider == model.AVBase {
+			// A refresh must pick up URL changes since the last profile sync.
+			// Binding jobs already have a freshly observed URL.
+			if refresh && run.Trigger != "change" && r.Profiles != nil {
+				v.URLs = nil
+			}
 			return r.avbaseImage(ctx, v)
 		}
 		src, e := r.Sources.Get(run.Source)
@@ -116,11 +159,13 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		}
 		reader, ok := src.(imageReader)
 		if !ok || r.Browser == nil {
-			return model.ImageHints{}, errors.New("未配置图片来源或浏览器")
+			unavailable = errors.New("未配置图片来源或浏览器")
+			return model.ImageHints{}, unavailable
 		}
 		if page == nil {
 			page, closeTab, e = r.openPage(ctx, run)
 			if e != nil {
+				unavailable = e
 				return model.ImageHints{}, e
 			}
 		}
@@ -137,7 +182,17 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		if e != nil {
 			return e
 		}
-		var last error
+		if maintenance {
+			due, err := r.DB.ImageDue(ctx, avatar, id, !r.NoImageBrowser)
+			if err != nil {
+				return err
+			}
+			if !due {
+				sources = nil
+			}
+			sources = slices.DeleteFunc(sources, func(v store.ImageSource) bool { return v.Cooling })
+		}
+		var observations []store.ImageObservation
 		if run.Source == model.AVBase {
 			sources = slices.DeleteFunc(sources, func(v store.ImageSource) bool { return v.Provider != model.AVBase })
 		}
@@ -151,10 +206,13 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 			if direct {
 				asset, raw, err = r.downloadImage(ctx, model.ImageHints{URLs: v.URLs}, false, v.URL)
 			}
+			if errors.Is(err, media.ErrRestricted) {
+				return err
+			}
 			if !direct || (err != nil && ctx.Err() == nil) {
 				var hints model.ImageHints
 				hints, err = read(v)
-				if terminal(err) {
+				if terminal(err) || unavailable != nil || errors.Is(err, profile.ErrUnavailable) {
 					return err
 				}
 				if err == nil {
@@ -167,26 +225,73 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if err == nil {
-				if e = r.DB.RecordImage(ctx, v, asset, raw, nil); e != nil {
-					return e
-				}
-				last = nil
+			var disk *os.PathError
+			if errors.As(err, &disk) {
+				return errors.New("图片目录写入失败，请检查挂载和权限")
+			}
+			if errors.Is(err, media.ErrRestricted) {
+				return err
+			}
+			observations = append(observations, store.ImageObservation{Source: v, Asset: asset, URL: raw, Failure: err})
+			if err == nil && !candidates {
 				break
 			}
-			last = err
-			if e = r.DB.RecordImage(ctx, v, media.Asset{}, "", err); e != nil {
+		}
+		// Recheck all source identities after the last slow network operation.
+		if len(observations) > 0 {
+			live, err := r.DB.ImageSources(ctx, id, avatar, true)
+			if err != nil {
+				return err
+			}
+			observations = slices.DeleteFunc(observations, func(o store.ImageObservation) bool {
+				v := o.Source
+				return !slices.ContainsFunc(live, func(x store.ImageSource) bool {
+					return x.Owner == v.Owner && x.External == v.External && x.Provider == v.Provider && x.URL == v.URL && x.AssetID == v.AssetID
+				})
+			})
+			if maintenance {
+				eligible, err := r.DB.ImageDue(ctx, avatar, id, !r.NoImageBrowser)
+				if err != nil {
+					return err
+				}
+				if !eligible {
+					observations = nil
+				}
+			}
+		}
+		var last error
+		var saved, changed bool
+		if len(observations) > 0 {
+			if e := r.DB.RecordImages(ctx, observations); e != nil {
 				return e
+			}
+			for _, o := range observations {
+				if o.Failure != nil {
+					last = o.Failure
+					continue
+				}
+				saved = true
+				changed = changed || o.Source.Hash != o.Asset.Hash
 			}
 		}
 		switch {
-		case len(sources) == 0:
+		case !saved && last == nil:
 			run.Skipped++
-		case last != nil:
+		case last != nil && !saved:
 			run.Failed++
 			if len(run.Errors) < 10 {
-				run.Errors = append(run.Errors, fmt.Sprintf("#%d · %v", id, last))
+				_, next, e := r.DB.ImageRetry(ctx, id, avatar)
+				if e != nil {
+					return e
+				}
+				note := " · 请手动核对或重试"
+				if next != nil {
+					note = " · 可重试时间 " + next.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04")
+				}
+				run.Errors = append(run.Errors, fmt.Sprintf("#%d · %v%s", id, last, note))
 			}
+		case maintenance && !changed:
+			run.Duplicates++
 		default:
 			run.Updated++
 		}
@@ -209,7 +314,7 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 }
 
 func (r *Runner) downloadImage(ctx context.Context, hints model.ImageHints, avatar bool, pageURL string) (media.Asset, string, error) {
-	err := errors.New("来源暂无可用图片")
+	err := model.ErrImageMissing
 	for _, raw := range hints.URLs {
 		if ctx.Err() != nil {
 			return media.Asset{}, "", ctx.Err()
@@ -219,6 +324,9 @@ func (r *Runner) downloadImage(ctx context.Context, hints model.ImageHints, avat
 			return asset, raw, nil
 		}
 		err = e
+		if errors.Is(e, media.ErrRestricted) {
+			return media.Asset{}, "", e
+		}
 	}
 	if len(hints.PNG) > 0 {
 		asset, e := r.Media.Save(hints.PNG, avatar)

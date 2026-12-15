@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { success } from "@/components/ui/toast";
 import { api, message, timestamp } from "./lib/api";
-import { ImageJob, Picture } from "./Images";
+import { ImageJob, Picture, Preview } from "./Images";
 
 type ImageInfo = {
   version: number;
@@ -21,7 +21,9 @@ type ImageInfo = {
   height?: number;
   legacy?: boolean;
 };
+type Candidate = ImageInfo & { key: string; fetched?: string; error?: string };
 type Selection = {
+  candidates?: Candidate[];
   current: ImageInfo;
   automatic: ImageInfo;
   pinned_at: string | null;
@@ -121,7 +123,10 @@ export function ImageManager({
     display("");
     confirmRestore(false);
   }
-  async function save(action: "upload" | "auto" | "pin") {
+  async function save(
+    action: "upload" | "auto" | "pin" | "candidate",
+    candidate?: string,
+  ) {
     if (!state || busy) return;
     warn("");
     pending(true);
@@ -138,7 +143,7 @@ export function ImageManager({
       } else {
         await api(
           path + "/selection",
-          { action, revision },
+          { action, revision, candidate },
           undefined,
           "PATCH",
         );
@@ -148,7 +153,9 @@ export function ImageManager({
           ? noun + "已恢复自动选图"
           : action === "pin"
             ? "已锁定当前" + noun
-            : noun + "已上传并锁定",
+            : action === "candidate"
+              ? noun + "来源已切换并锁定"
+              : noun + "已上传并锁定",
       );
       close();
       refresh();
@@ -301,6 +308,73 @@ export function ImageManager({
                         上传后自动锁定，采集不会覆盖。
                       </p>
                     </div>
+                    {!file && !!state.candidates?.length && (
+                      <section
+                        className="grid gap-3 border-t pt-4"
+                        aria-label="候选图片"
+                      >
+                        <div className="flex justify-between gap-2 items-baseline">
+                          <strong>候选图片 · {state.candidates.length}</strong>
+                          <span className="hint">选择后锁定此图</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          {state.candidates.map((c, i) => {
+                            const src = path + "?candidate=" + c.key;
+                            const current =
+                              state.current.version === c.version &&
+                              state.current.provider === c.provider &&
+                              state.current.url === c.url;
+                            return (
+                              <div
+                                key={c.key}
+                                className={
+                                  "border p-2 grid grid-cols-1 content-start gap-2 " +
+                                  (current ? "border-primary" : "")
+                                }
+                              >
+                                <Preview
+                                  path={src}
+                                  label={noun + "候选图 " + (i + 1)}
+                                  className="w-full block cursor-zoom-in!"
+                                >
+                                  <Picture
+                                    path={src + (avatar ? "" : "&size=thumb")}
+                                    alt={noun + "候选图 " + (i + 1)}
+                                    className="w-full aspect-[3/2] bg-muted text-muted-foreground grid-rows-1 grid-cols-1"
+                                  >
+                                    <RiImageLine size={22} />
+                                  </Picture>
+                                </Preview>
+                                <Source info={c} />
+                                {c.fetched && (
+                                  <time className="hint text-center">
+                                    {timestamp(c.fetched)}
+                                  </time>
+                                )}
+                                {c.error && (
+                                  <span className="text-warning text-xs break-words">
+                                    上次刷新失败 · {c.error}
+                                  </span>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy || current}
+                                  onClick={() => save("candidate", c.key)}
+                                >
+                                  {current ? "当前使用" : "使用此图"}
+                                </Button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
+                    {!file && (
+                      <p className="hint">
+                        在「重新获取{noun}」中勾选所有可用来源，可补充候选图。
+                      </p>
+                    )}
                     {!file && (
                       <div className="border-t pt-3 flex justify-between items-center flex-wrap gap-1">
                         <ImageJob
