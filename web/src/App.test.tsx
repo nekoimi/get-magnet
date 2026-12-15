@@ -73,6 +73,7 @@ function setup(
   const followed = new Set<number>(seriesUnread ? [7] : []);
   let manual: number[] | undefined;
   let editedActor = {};
+  let pinned = false;
   let profileStatus = "";
   let profileProvider = "avbase";
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
@@ -193,6 +194,35 @@ function setup(
         : null;
       return Response.json({ data: { bookmarked_at } });
     }
+    if (
+      path === "/api/items/5/cover/selection" ||
+      path === "/api/actors/1/avatar/selection"
+    ) {
+      if (init.method === "PATCH") {
+        pinned = JSON.parse(String(init.body)).action === "pin";
+        return Response.json({ data: true });
+      }
+      const automatic = {
+        version: 2,
+        provider: "javdb",
+        width: 320,
+        height: 300,
+      };
+      return Response.json({
+        data: {
+          automatic,
+          current: pinned ? { version: 5, provider: "upload" } : automatic,
+          revision: pinned ? "pinned" : "free",
+          pinned_at: pinned ? item.created : null,
+        },
+      });
+    }
+    if (path === "/api/items/5/cover?revision=free" && init.method === "PUT") {
+      pinned = true;
+      return Response.json({ data: true });
+    }
+    if (path === "/api/items/covers" || path === "/api/actors/avatars")
+      return Response.json({ data: 77 });
     if (path === "/api/items/5") return Response.json({ data: film });
     if (path.startsWith("/api/items?")) {
       const liked = cast.some((a) => a.favorite);
@@ -673,6 +703,7 @@ test("收藏演员优先显示，展开后保留出演顺序，详情与列表�
     { id: 1, name: "林夏", favorite: true },
     { id: 4, name: "沈青", favorite: true },
   ]);
+  await user.click(await screen.findByLabelText("列表视图"));
   const more = await screen.findByLabelText("另有 2 位演员，查看资料详情");
   const cell = within(more.closest("td")!);
   expect(cell.getAllByRole("button").map((b) => b.textContent)).toEqual([
@@ -1147,7 +1178,7 @@ test("卡片收藏与批量创建收藏任务", async () => {
   sessionStorage.setItem("token", "sample");
   history.replaceState(null, "", "/#actors");
   const { user, fetcher } = setup();
-  await user.click(await screen.findByLabelText("卡片视图"));
+  expect(await screen.findByLabelText("列表视图")).toBeTruthy();
   await user.click(await screen.findByLabelText("收藏 林夏"));
   expect(
     fetcher.mock.calls.some(
@@ -1562,5 +1593,99 @@ test("平台连接测试与演员自动翻译独立配置", async () => {
     favorites_only: true,
     translate: true,
     limit: 100,
+  });
+});
+
+test("资料默认显示卡片，选择和视图偏好保留，可批量刷新所选封面", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user, fetcher } = setup([], true);
+  const title = await screen.findByText("沿海公路");
+  expect(title.closest("article")).toBeTruthy();
+  await user.click(await screen.findByLabelText("选择 ABC-01"));
+  await user.click(screen.getByLabelText("列表视图"));
+  expect(localStorage.libraryView).toBe("list");
+  expect(screen.getByText("沿海公路").closest("td")).toBeTruthy();
+  await user.click(screen.getByText("刷新所选封面"));
+  await user.click(await screen.findByText("加入队列"));
+  await screen.findByText("封面补全任务 #77 已加入队列");
+  const req = fetcher.mock.calls.find(([path]) => path === "/api/items/covers");
+  expect(JSON.parse(String(req?.[1].body))).toEqual({
+    scope: "selected",
+    ids: [5],
+  });
+});
+test("演员默认卡片展示，补全头像只提交当前筛选条件", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  expect((await screen.findByText("林夏")).closest("article")).toBeTruthy();
+  await user.click(screen.getByText("我的收藏"));
+  await user.click(screen.getByText("补全头像"));
+  await user.selectOptions(await screen.findByLabelText("补全范围"), "current");
+  await user.click(screen.getByText("加入队列"));
+  await screen.findByText("头像补全任务 #77 已加入队列");
+  const req = fetcher.mock.calls.find(
+    ([path]) => path === "/api/actors/avatars",
+  );
+  expect(JSON.parse(String(req?.[1].body))).toMatchObject({
+    scope: "current",
+    actors: { favorite: true },
+  });
+});
+
+test("封面上传先预览再锁定，恢复自动选图需要确认", async () => {
+  sessionStorage.setItem("token", "sample");
+  URL.createObjectURL = vi.fn(() => "blob:sample");
+  URL.revokeObjectURL = vi.fn();
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("沿海公路"));
+  await user.click(await screen.findByText("管理封面"));
+  const input = await screen.findByLabelText("上传封面");
+  const f = new File(["bytes"], "new.png", { type: "image/png" });
+  await user.upload(input, f);
+  await screen.findByAltText("新封面预览");
+  expect(fetcher.mock.calls.some(([p]) => p.includes("revision="))).toBe(false);
+  await user.click(screen.getByText("上传并锁定"));
+  await screen.findByText("封面已上传并锁定");
+  const call = fetcher.mock.calls.find(
+    ([p]) => p === "/api/items/5/cover?revision=free",
+  );
+  expect(call?.[1].method).toBe("PUT");
+  expect(call?.[1].body).toBe(f);
+  await user.click(await screen.findByRole("button", { name: "管理封面" }));
+  await screen.findByText("手动上传");
+  await user.click(screen.getByText("恢复自动选图"));
+  await screen.findByText("恢复后");
+  await user.click(screen.getByText("确认恢复"));
+  await screen.findByText("封面已恢复自动选图");
+  const reset = fetcher.mock.calls.find(
+    ([p, r]) => p.endsWith("/cover/selection") && r.method === "PATCH",
+  );
+  expect(JSON.parse(String(reset?.[1].body))).toEqual({
+    action: "auto",
+    revision: "pinned",
+  });
+});
+test("演员头像可以直接锁定，错误格式不会提交", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors/1");
+  URL.createObjectURL = vi.fn(() => "blob:sample");
+  URL.revokeObjectURL = vi.fn();
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("管理头像"));
+  const input = await screen.findByLabelText("上传头像");
+  fireEvent.change(input, {
+    target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
+  });
+  await screen.findByText("请选择 JPG、PNG 或 WebP 图片");
+  expect(fetcher.mock.calls.some(([p]) => p.includes("revision="))).toBe(false);
+  await user.click(screen.getByText("锁定当前头像"));
+  await screen.findByText("已锁定当前头像");
+  const lock = fetcher.mock.calls.find(
+    ([p, r]) => p.endsWith("/avatar/selection") && r.method === "PATCH",
+  );
+  expect(JSON.parse(String(lock?.[1].body))).toEqual({
+    action: "pin",
+    revision: "free",
   });
 });

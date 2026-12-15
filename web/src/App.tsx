@@ -51,6 +51,8 @@ const runLabels: Record<string, string> = {
   profile_sync: "补全档案",
   actor_match: "自动合并",
   actor_profile: "刷新档案",
+  avatar_backfill: "补全头像",
+  cover_backfill: "补全封面",
   actor_backfill: "补全演员",
   series_backfill: "补全系列",
   magnet_refresh: "更新磁力",
@@ -161,7 +163,11 @@ function Console({ logout }: { logout: () => void }) {
     title = nav.find((i) => i[1] === section)?.[0] || "资料库",
     last = history?.active?.find(isActive) || history?.runs[0],
     active = isActive(last),
-    profileActive = active && last?.kind?.startsWith("profile_"),
+    profileActive =
+      active &&
+      (last?.kind?.startsWith("profile_") ||
+        last?.kind === "cover_backfill" ||
+        last?.kind === "avatar_backfill"),
     activeLabel =
       last?.status === "waiting_age"
         ? "等待年龄确认"

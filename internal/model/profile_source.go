@@ -10,6 +10,7 @@ const (
 // ProfileSource is kept separate from film-site identities. A candidate is
 // evidence only and must never participate in cast matching or task creation.
 type ProfileSource struct {
+	AvatarURL  string    `json:"avatar_url,omitempty"`
 	Provider   string    `json:"provider"`
 	ExternalID int64     `json:"external_id"`
 	URL        string    `json:"url"`

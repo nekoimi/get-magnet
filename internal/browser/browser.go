@@ -29,8 +29,10 @@ type Rules struct {
 
 // Optional snapshot of an element on the rendered page. No arbitrary URL fetch.
 type ElementImage struct {
-	Selector string
-	PNG      []byte
+	MetadataOnly bool
+	MaxBytes     int
+	Selector     string
+	PNG          []byte
 }
 type Page func(string, Rules) (string, string, error)
 
@@ -99,8 +101,24 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(),
 			}
 			return errors.New("页面加载失败或超时，请检查浏览器及页面结构")
 		}
-		if err := chromedp.Do(page, chromedp.Navigate(raw)); err != nil {
-			return "", "", pageError()
+		// Image backfill needs only the identity block. Slow unrelated posters
+		// on an actor page must not hold up the entire queue. The source still
+		// validates the final URL and identity before accepting any picture.
+		nav := page
+		metadata := rules.Image != nil && rules.Image.MetadataOnly
+		if metadata {
+			var cancelNav context.CancelFunc
+			nav, cancelNav = context.WithTimeout(page, 6*time.Second)
+			defer cancelNav()
+		}
+		if err := chromedp.Do(nav, chromedp.Navigate(raw)); err != nil {
+			if !metadata || nav.Err() != context.DeadlineExceeded {
+				return "", "", pageError()
+			}
+			current, e := chromedp.Run(page, chromedp.Evaluate[string]("location.href"))
+			if e != nil || current != raw {
+				return "", "", pageError()
+			}
 		}
 		state, err := chromedp.Run(page, chromedp.PollFunction[string](rules.State,
 			chromedp.WithPollingArgs(rules.Selector), chromedp.WithPollingTimeout(0)))
@@ -128,7 +146,7 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(),
 			imgCtx, stop := context.WithTimeout(read, 2*time.Second)
 			defer stop()
 			png, e := chromedp.Run(imgCtx, chromedp.Screenshot(im.Selector))
-			if e == nil && len(png) <= 256<<10 {
+			if e == nil && len(png) <= max(im.MaxBytes, 256<<10) {
 				im.PNG = png
 			}
 		}

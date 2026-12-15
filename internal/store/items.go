@@ -122,6 +122,11 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 			return result, e
 		}
 	}
+	if len(it.CoverURLs) > 0 {
+		if _, e = tx.ExecContext(ctx, "UPDATE item_sources SET cover_urls=$2 WHERE id=$1", sourceID, pq.Array(it.CoverURLs)); e != nil {
+			return result, e
+		}
+	}
 	if newSource {
 		if e = saveCast(ctx, tx, it, nil, added && runID > 0, sourceID, locked); e != nil {
 			return result, e
@@ -279,8 +284,8 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	if err != nil {
 		return counts, err
 	}
-	query := `SELECT id,origin,number,title,
- COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name,'favorite',a.favorite) ORDER BY ia.position,a.id)
+	query := `SELECT id,origin,number,title, ` + coverVersion + `, items.pinned_image IS NOT NULL,
+ COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name,'favorite',a.favorite,'avatar_version',` + avatarVersion + `) ORDER BY ia.position,a.id)
  FROM visible_credits ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id),'[]'),source_url,
  ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.magnet_rank,l.id),
  (SELECT json_agg(json_build_object('origin',s.origin,'name',l.name,'size',l.size_label,'hd',l.magnet_rank<40 AND l.hd,'subtitle',l.magnet_rank<40 AND l.subtitle) ORDER BY l.magnet_rank,l.id)
@@ -332,7 +337,7 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	for rows.Next() {
 		var it model.Item
 		var cast, links, sources, groups []byte
-		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.SeriesLocked, &groups, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
+		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &it.CoverVersion, &it.CoverLocked, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.SeriesLocked, &groups, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
 			return counts, err
 		}
 		if err = json.Unmarshal(groups, &it.Series); err != nil {

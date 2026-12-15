@@ -30,6 +30,10 @@ func NormalizeNumber(raw string) string {
 	return series.ReplaceAllString(v, "$1-$2")
 }
 
+type ImageHints struct {
+	URLs []string
+	PNG  []byte
+}
 type ItemSource struct {
 	Origin  string    `json:"origin"`
 	Number  string    `json:"number"`
@@ -49,6 +53,9 @@ type LinkInfo struct {
 	Size       string `json:"size"`
 }
 type Item struct {
+	CoverLocked     bool                `json:"cover_locked"`
+	CoverVersion    int64               `json:"cover_version"`
+	CoverURLs       []string            `json:"-"`
 	Series          []SeriesSummary     `json:"series"`
 	SeriesLocked    bool                `json:"series_locked"`
 	SeriesRefs      []SeriesRef         `json:"-"`

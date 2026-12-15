@@ -68,7 +68,7 @@ func parseListWithHints(doc *goquery.Document, raw string, hints map[string]bool
 }
 
 func parseDetail(doc *goquery.Document, raw string) (model.Item, error) {
-	it := model.Item{URL: raw}
+	it := model.Item{URL: raw, CoverURLs: covers(doc)}
 	it.Title = strings.Join(strings.Fields(doc.Find("div.video-detail > h2").First().Text()), " ")
 	it.RawNumber = strings.TrimSpace(doc.Find(".movie-panel-info>div.first-block>span.value").First().Text())
 	it.Number = strings.ToUpper(it.RawNumber)

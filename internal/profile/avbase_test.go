@@ -10,7 +10,7 @@ func TestAVBase(t *testing.T) {
 	site, _ := Resolve("avbase")
 	base := site.base
 	fixture := `<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{
- "talent":{"id":21,"primary":{"name":"甲","ruby":"かな"},"actors":[{"name":"旧名"}],"profile":"简介","meta":{"basic_info":{"birthday":"1990-08-09","height":"162.5","bust":84,"waist":"?","hip":"88cm","blood_type":"A型","cup":"c","prefectures":"大阪","hobby":"旅行"}}},
+ "talent":{"id":21,"primary":{"name":"甲","ruby":"かな","image_url":"https://pics.dmm.co.jp/test.jpg"},"actors":[{"name":"旧名"}],"profile":"简介","meta":{"basic_info":{"birthday":"1990-08-09","height":"162.5","bust":84,"waist":"?","hip":"88cm","blood_type":"A型","cup":"c","prefectures":"大阪","hobby":"旅行"}}},
  "talents":[{"id":21,"primary":{"name":"甲"}},{"id":22,"primary":{"name":"甲"}}],
  "works":[{"work_id":"abc01","actors":[{"talent":{"id":21}}]},{"work_id":"ABC-01","actors":[{"talent":{"id":21}}]},
  {"work_id":"X-1","actors":[{"talent":{"id":21}},{"talent":{"id":22}}]}]}}}</script>`
@@ -19,7 +19,7 @@ func TestAVBase(t *testing.T) {
 		t.Fatal(result, e)
 	}
 	a := result[0]
-	if a.Biography != "简介" || a.Info.Height == nil || *a.Info.Height != 162.5 || a.Info.BloodType != "A" || a.Info.Hip == nil || *a.Info.Hip != 88 || a.Info.Waist != nil || a.Info.Birthplace != "大阪" || a.Aliases[0] != "旧名" {
+	if a.AvatarURL != "https://pics.dmm.co.jp/test.jpg" || a.Biography != "简介" || a.Info.Height == nil || *a.Info.Height != 162.5 || a.Info.BloodType != "A" || a.Info.Hip == nil || *a.Info.Hip != 88 || a.Info.Waist != nil || a.Info.Birthplace != "大阪" || a.Aliases[0] != "旧名" {
 		t.Fatal(a)
 	}
 	if _, e = parse(strings.NewReader("<html></html>"), site.URL("甲")); e == nil {

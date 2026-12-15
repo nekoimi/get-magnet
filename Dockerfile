@@ -20,6 +20,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/scrapio ./cmd
 FROM alpine:3.23
 RUN apk add --no-cache ca-certificates tzdata && adduser -D scrapio
 WORKDIR /workspace
+RUN mkdir -p /workspace/data/images && chown scrapio /workspace/data/images
 COPY --from=builder /out/scrapio /usr/local/bin/scrapio
 USER scrapio
 ENV TZ=Asia/Shanghai

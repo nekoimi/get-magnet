@@ -9,6 +9,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/api/middleware"
 	"github.com/nekoimi/get-magnet/internal/api/user"
 	"github.com/nekoimi/get-magnet/internal/collect"
+	"github.com/nekoimi/get-magnet/internal/media"
 	"github.com/nekoimi/get-magnet/web"
 )
 
@@ -23,5 +24,17 @@ func Router(scheduler *collect.Scheduler, configured bool) http.Handler {
 	api.Register(protected, scheduler, configured)
 	root.PathPrefix("/api/").Handler(http.NotFoundHandler())
 	root.PathPrefix("/").Handler(web.Handler()).Methods("GET", "HEAD")
-	return http.MaxBytesHandler(root, 1<<20)
+	// Only binary image uploads need more than the normal JSON request limit.
+	root.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			limit := int64(1 << 20)
+			switch mux.CurrentRoute(r).GetName() {
+			case "upload-avatar", "upload-cover":
+				limit = media.MaxBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			next.ServeHTTP(w, r)
+		})
+	})
+	return root
 }

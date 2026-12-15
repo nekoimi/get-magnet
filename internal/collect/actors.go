@@ -129,7 +129,7 @@ func (r *Runner) syncProfile(ctx context.Context, run *model.Run, src source.Sou
 	if e != nil {
 		return e
 	}
-	ok, e := r.DB.UpdateProfile(ctx, run.Source, list.Profile)
+	ok, e := r.updateProfile(ctx, run.Source, list.Profile)
 	if e != nil {
 		return e
 	}

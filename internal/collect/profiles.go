@@ -100,6 +100,17 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 		return e
 	}
 	cache := profileCache{}
+	var portraits []int64
+	defer func() {
+		if ctx.Err() != nil {
+			return
+		}
+		for len(portraits) > 0 {
+			n := min(100, len(portraits))
+			r.BoundAvatar(ctx, portraits[:n]...)
+			portraits = portraits[n:]
+		}
+	}()
 	offline := map[string]bool{}
 	for _, id := range ids {
 		if ctx.Err() != nil {
@@ -150,6 +161,9 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 			switch outcome {
 			case "bound":
 				run.Updated++
+				if key == model.AVBase {
+					portraits = append(portraits, id)
+				}
 			case "pending":
 				run.PendingProfiles++
 			default:

@@ -28,6 +28,7 @@ func Register(api *mux.Router, s *collect.Scheduler, configured bool) {
 	h.categories(api)
 	h.runs(api)
 	h.items(api)
+	h.images(api)
 	h.translation(api)
 	h.actors(api)
 	h.series(api)

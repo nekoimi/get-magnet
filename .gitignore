@@ -25,3 +25,4 @@ local
 # Config files (keep examples)
 config/*.yaml
 !config/*.yaml.example
+/data/images/

@@ -920,6 +920,7 @@ func TestIntegration(t *testing.T) {
 		t.Fatal(a.ProfileSources, a.Info)
 	}
 	testMaintenance(t, runner, call)
+	testImages(t, runner, call, handler, token.Token)
 }
 
 func testMaintenance(t *testing.T, runner *collect.Runner, call func(string, string, string) string) {

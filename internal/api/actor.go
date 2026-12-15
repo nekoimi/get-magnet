@@ -44,6 +44,9 @@ func (h handler) actors(api *mux.Router) {
 		}
 		input.Provider = site.Key
 		e = h.db.DecideProfile(r.Context(), id(r), input)
+		if e == nil && input.Action == "bind" && input.Provider == model.AVBase {
+			h.Runner.BoundAvatar(r.Context(), id(r))
+		}
 		if e == nil && (input.Action == "bind" || input.Field == "biography") {
 			h.Runner.AfterBiography(r.Context(), id(r))
 		}
@@ -70,17 +73,6 @@ func (h handler) actors(api *mux.Router) {
 		}
 		result(w, body.Target, h.db.ConfirmMerge(r.Context(), id(r), body.Target, body.SameSite))
 	}).Methods("POST")
-	api.HandleFunc(path+"/avatar", func(w http.ResponseWriter, r *http.Request) {
-		png, e := h.db.ActorAvatar(r.Context(), id(r))
-		if e != nil {
-			result(w, nil, e)
-			return
-		}
-		w.Header().Set("Content-Type", "image/png")
-		w.Header().Set("Cache-Control", "private, max-age=86400")
-		w.Header().Set("Vary", "Authorization")
-		w.Write(png)
-	}).Methods("GET")
 	api.HandleFunc(path+"/profile", func(w http.ResponseWriter, r *http.Request) {
 		if !h.configured {
 			http.Error(w, "请先配置远程浏览器", 400)
@@ -109,7 +101,7 @@ func (h handler) actors(api *mux.Router) {
 	}).Methods("POST")
 	api.HandleFunc("/actors", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		f := store.ActorFilter{Favorite: q.Get("favorite") == "1", Unread: q.Get("unread") == "1", SuggestFor: number(q.Get("suggest_for")), Query: q.Get("q"), Source: q.Get("source"), Sort: q.Get("sort"), Missing: q.Get("missing") == "1"}
+		f := store.ActorFilter{Avatar: q.Get("avatar"), Favorite: q.Get("favorite") == "1", Unread: q.Get("unread") == "1", SuggestFor: number(q.Get("suggest_for")), Query: q.Get("q"), Source: q.Get("source"), Sort: q.Get("sort"), Missing: q.Get("missing") == "1"}
 		f.Limit, f.Offset = pagination(r)
 		f.PendingProfile = q.Get("pending_profile") == "1"
 		actors, total, err := h.db.Actors(r.Context(), f)

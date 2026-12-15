@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  RiLayoutGridLine,
-  RiListCheck,
   RiDeleteBinLine,
   RiEditLine,
   RiSearchLine,
@@ -32,6 +30,7 @@ import { FavoriteTasks } from "./FavoriteTasks";
 import { Avatar, Favorite } from "./ActorActions";
 import { ActorReview } from "./ActorReview";
 import { openActor, actorOrigin, restoreScroll } from "./lib/actorRoute";
+import { ImageJob, useCards } from "./Images";
 import { Backfill } from "./Backfill";
 import { Maintenance } from "./Maintenance";
 import { ProfileJob } from "./ProfileSync";
@@ -61,13 +60,14 @@ export function Actors({
           ? "pending_profile"
           : ""),
     ),
-    [cards, view] = useState(localStorage.actorView === "cards");
+    { cards, toggle } = useCards("actorView");
   const [query, search] = useState(saved?.query ?? ""),
     [source, filter] = useState(saved?.source ?? ""),
     [sort, order] = useState(saved?.sort ?? "count"),
     [page, go] = useState(saved?.page ?? 1);
+  const [avatar, setAvatar] = useState(saved?.avatar ?? "");
   const open = (id: number) =>
-    openActor(id, { directory: { scope, query, source, sort, page } });
+    openActor(id, { directory: { scope, query, source, sort, page, avatar } });
   const [editing, edit] = useState<ActorDetailData>(),
     [deleting, remove] = useState<Actor>(),
     [error, warn] = useState(""),
@@ -81,6 +81,7 @@ export function Actors({
   if (scope && scope !== "review") params.set(scope, "1");
   if (source === "missing") params.set("missing", "1");
   else if (source) params.set("source", source);
+  if (avatar) params.set("avatar", avatar);
   const result = useActors(params, version);
   const data = result.data,
     pages = Math.max(1, Math.ceil((data?.total || 0) / 20));
@@ -187,6 +188,20 @@ export function Actors({
               <option value="missing">无站点身份</option>
             </select>
             <select
+              aria-label="头像状态"
+              className="max-sm:flex-1 max-sm:min-w-0 max-sm:px-1.5"
+              value={avatar}
+              onChange={(e) => {
+                setAvatar(e.target.value);
+                go(1);
+              }}
+            >
+              <option value="">全部头像</option>
+              <option value="present">已有头像</option>
+              <option value="missing">缺少头像</option>
+              <option value="failed">获取失败</option>
+            </select>
+            <select
               className="max-sm:flex-1 max-sm:min-w-0 max-sm:px-1.5"
               aria-label="排序"
               value={sort}
@@ -201,18 +216,21 @@ export function Actors({
               <option value="name">演员名称</option>
             </select>
             <div className="flex gap-2 ml-auto">
-              <Button
-                size="icon"
-                variant="outline"
-                aria-label={cards ? "列表视图" : "卡片视图"}
-                title={cards ? "列表视图" : "卡片视图"}
-                onClick={() => {
-                  localStorage.actorView = cards ? "list" : "cards";
-                  view(!cards);
+              <ImageJob
+                avatar
+                configured={configured}
+                refresh={refresh}
+                actors={{
+                  query,
+                  avatar,
+                  source: source === "missing" ? "" : source,
+                  missing: source === "missing",
+                  favorite: scope === "favorite",
+                  unread: scope === "unread",
+                  pendingProfile: scope === "pending_profile",
                 }}
-              >
-                {cards ? <RiListCheck /> : <RiLayoutGridLine />}
-              </Button>
+              />
+              {toggle}
               <Button
                 size="icon"
                 variant="outline"
@@ -236,7 +254,7 @@ export function Actors({
                         onClick={() => open(a.id)}
                         className="flex items-center gap-3 min-w-0 flex-1 text-left group"
                       >
-                        <Avatar actor={a} size="size-14 text-xl" />
+                        <Avatar actor={a} size="size-20 text-2xl" />
                         <div className="min-w-0">
                           <div className="truncate text-link font-medium group-hover:underline">
                             {a.name}
@@ -246,7 +264,18 @@ export function Actors({
                           </div>
                         </div>
                       </button>
-                      <Favorite actor={a} changed={refresh} warn={warn} />
+                      <div className="flex flex-col items-center">
+                        <Favorite actor={a} changed={refresh} warn={warn} />
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={"编辑 " + a.name}
+                          disabled={busy}
+                          onClick={() => editActor(a.id)}
+                        >
+                          <RiEditLine />
+                        </Button>
+                      </div>
                     </div>
                     <div className="flex gap-2 items-center mt-4 text-xs">
                       <span className="truncate text-muted-foreground mr-auto">

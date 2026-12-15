@@ -62,7 +62,10 @@ const triggers: Record<string, string> = {
   schedule: "定时",
 };
 const triggerLabel = (r: Run) => triggers[r.trigger] || r.trigger;
+const isImage = (r: Run) =>
+  r.kind === "avatar_backfill" || r.kind === "cover_backfill";
 const isMaintenance = (r: Run) =>
+  isImage(r) ||
   r.kind === "profile_sync" ||
   r.kind === "profile_translation" ||
   r.kind === "profile_maintenance" ||
@@ -72,6 +75,12 @@ const isMaintenance = (r: Run) =>
   r.kind === "actor_profile" ||
   r.kind === "actor_match";
 function Counts({ run: r }: { run: Run }) {
+  if (isImage(r))
+    return (
+      <p>
+        已保存 {r.updated_items} 张　跳过 {r.skipped}　失败 {r.failed}
+      </p>
+    );
   if (r.kind === "profile_translation")
     return (
       <p>
@@ -390,10 +399,12 @@ export function Runs({
                 <Status run={r} />
                 <h2>{r.task_name}</h2>
                 <p>
-                  {(r.kind === "profile_sync"
-                    ? profileProviders[r.source as ProfileProvider]
-                    : catalog.sources.find((s) => s.key === r.source)?.name) ||
-                    r.source}{" "}
+                  {(r.kind === "avatar_backfill"
+                    ? "AVBase / JavDB"
+                    : r.kind === "profile_sync"
+                      ? profileProviders[r.source as ProfileProvider]
+                      : catalog.sources.find((s) => s.key === r.source)
+                          ?.name) || r.source}{" "}
                   ·{" "}
                   {r.kind === "actor_match"
                     ? "身份匹配"

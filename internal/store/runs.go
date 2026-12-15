@@ -50,7 +50,7 @@ func (s Store) EnqueueActorBackfill(ctx context.Context, key, origin string) (in
 }
 
 func (s Store) Claim(ctx context.Context) (model.Run, error) {
-	return scanRun(s.QueryRowContext(ctx, `UPDATE collection_runs SET status='running',started_at=now()
+	return scanRun(s.QueryRowContext(ctx, `UPDATE collection_runs SET status='running',started_at=coalesce(started_at,now())
  WHERE id=(SELECT id FROM collection_runs WHERE status='queued' ORDER BY queued_at,id LIMIT 1 FOR UPDATE)
  RETURNING `+runColumns))
 }
@@ -67,7 +67,7 @@ func (s Store) CancelQueued(ctx context.Context, id int64) (bool, error) {
 func (s Store) Progress(ctx context.Context, r model.Run) error {
 	_, err := s.ExecContext(ctx, `UPDATE collection_runs SET page=$2,added=$3,duplicates=$4,failed=$5,errors=$6,status=$7,
  updated_items=$8,added_links=$9,added_subtitles=$10,added_censored=$11,upgraded=$12,skipped=$13,
- pending_profiles=$14,translated=$15,finished_at=CASE WHEN $7 IN ('running','waiting_age') THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status, r.Updated, r.AddedLinks, r.AddedSubtitles, r.AddedCensored, r.Upgraded, r.Skipped, r.PendingProfiles, r.Translated)
+ pending_profiles=$14,translated=$15,queued_at=CASE WHEN $7='queued' THEN now() ELSE queued_at END,finished_at=CASE WHEN $7 IN ('running','waiting_age','queued') THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status, r.Updated, r.AddedLinks, r.AddedSubtitles, r.AddedCensored, r.Upgraded, r.Skipped, r.PendingProfiles, r.Translated)
 	return err
 }
 

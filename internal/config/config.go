@@ -10,6 +10,7 @@ import (
 )
 
 type Config struct {
+	ImageDir                                         string
 	LegacyTranslation                                translation.Config
 	Port                                             int
 	DSN, Secret, Manager, Profile, Token, LegacyCron string
@@ -19,6 +20,7 @@ type Config struct {
 func Load() (Config, error) {
 	v := viper.New()
 	v.SetDefault("port", 8093)
+	v.SetDefault("image_dir", "data/images")
 	v.SetDefault("translation.timeout_seconds", 60)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
@@ -38,7 +40,7 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 	}
-	c := Config{
+	c := Config{ImageDir: v.GetString("image_dir"),
 		LegacyTranslation: translation.Config{
 			Enabled: v.GetBool("translation.enabled"),
 			BaseURL: v.GetString("translation.base_url"),

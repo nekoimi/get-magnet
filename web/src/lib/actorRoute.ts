@@ -1,4 +1,5 @@
 export type DirectoryState = {
+  avatar?: string;
   query: string;
   scope: string;
   page: number;

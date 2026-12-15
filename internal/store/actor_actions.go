@@ -156,7 +156,7 @@ func (s Store) UpdateProfile(ctx context.Context, key string, p *model.ActorProf
 func (s Store) ActorAvatar(ctx context.Context, id int64) ([]byte, error) {
 	var png []byte
 	err := s.QueryRowContext(ctx, `SELECT avatar FROM visible_sources WHERE actor_id=$1 AND avatar IS NOT NULL
- ORDER BY synced_at DESC,id LIMIT 1`, id).Scan(&png)
+ ORDER BY synced_at DESC NULLS LAST,id LIMIT 1`, id).Scan(&png)
 	return png, err
 }
 

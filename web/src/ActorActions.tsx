@@ -1,59 +1,30 @@
-import { useEffect, useState } from "react";
+import { Picture } from "./Images";
+import { useState } from "react";
 import { RiStarFill, RiStarLine, RiArrowRightLine } from "@remixicon/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  api,
-  request,
-  message,
-  type Actor,
-  type ActorSummary,
-} from "@/lib/api";
+import { api, message, type Actor, type ActorSummary } from "@/lib/api";
 import { useActors } from "./ActorEditor";
 
 export function Avatar({
   actor,
   size = "size-8",
 }: {
-  actor: Actor;
+  actor: ActorSummary;
   size?: string;
 }) {
-  const [src, set] = useState("");
   const { id, avatar_version: v } = actor;
-  useEffect(() => {
-    set("");
-    if (!v) return;
-    const ac = new AbortController();
-    let url = "";
-    request("/actors/" + id + "/avatar?v=" + v, undefined, ac.signal)
-      .then((r) => r.blob())
-      .then((blob) => {
-        if (!ac.signal.aborted) {
-          url = URL.createObjectURL(blob);
-          set(url);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      ac.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [id, v]);
   return (
-    <span
-      aria-hidden
+    <Picture
+      path={v ? "/actors/" + id + "/avatar?v=" + v : undefined}
+      alt=""
       className={
-        size +
-        " grid place-items-center bg-selection text-link shrink-0 font-semibold"
+        size + " bg-selection text-link font-semibold [&_img]:object-cover"
       }
     >
-      {src ? (
-        <img src={src} className="size-full object-cover" alt="" />
-      ) : (
-        Array.from(actor.name)[0]
-      )}
-    </span>
+      <span aria-hidden>{Array.from(actor.name)[0]}</span>
+    </Picture>
   );
 }
 

@@ -13,7 +13,7 @@ import (
 )
 
 func (s Store) ProfileSources(ctx context.Context, id int64) ([]model.ProfileSource, error) {
-	rows, e := s.QueryContext(ctx, `SELECT (observation-'solo') || jsonb_build_object('provider',provider,'status',status,'fetched_at',fetched_at)
+	rows, e := s.QueryContext(ctx, `SELECT (observation-'solo'-'avatar_url') || jsonb_build_object('provider',provider,'status',status,'fetched_at',fetched_at)
  FROM actor_profile_sources WHERE actor_id=$1 AND status<>'rejected' ORDER BY status DESC,provider,external_id`, id)
 	if e != nil {
 		return nil, e

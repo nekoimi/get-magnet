@@ -14,6 +14,7 @@ import (
 )
 
 type ActorFilter struct {
+	Avatar                    string
 	PendingProfile            bool
 	ID                        int64
 	Query, Source, Sort       string
@@ -22,7 +23,7 @@ type ActorFilter struct {
 	Limit, Offset             int
 }
 
-func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, error) {
+func actorWhere(f ActorFilter) (string, []any) {
 	const where = `FROM actors a WHERE a.merged_into IS NULL AND ($1::bigint=0 OR a.id=$1)
  AND ($2='' OR EXISTS(SELECT 1 FROM visible_names n WHERE n.actor_id=a.id AND strpos(n.normalized_name,actor_key($2))>0))
  AND ($3='' OR EXISTS(SELECT 1 FROM visible_sources src WHERE src.actor_id=a.id AND src.source=$3))
@@ -31,6 +32,14 @@ func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, e
  AND (NOT $6 OR EXISTS(SELECT 1 FROM visible_credits ia WHERE ia.actor_id=a.id AND ia.unread))`
 	args := []any{f.ID, strings.TrimSpace(f.Query), f.Source, f.Missing, f.Favorite, f.Unread}
 	clause := where
+	switch f.Avatar {
+	case "missing":
+		clause += " AND " + avatarVersion + "=0"
+	case "present":
+		clause += " AND " + avatarVersion + ">0"
+	case "failed":
+		clause += " AND " + avatarFailed
+	}
 	if f.PendingProfile {
 		clause += " AND EXISTS(SELECT FROM actor_profile_sources p WHERE p.actor_id=a.id AND p.status='pending')"
 	}
@@ -40,6 +49,10 @@ func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, e
  AND NOT EXISTS(SELECT 1 FROM excluded_roots x WHERE x.lo=least(a.id,$7) AND x.hi=greatest(a.id,$7))`
 		args = append(args, f.SuggestFor)
 	}
+	return clause, args
+}
+func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, error) {
+	clause, args := actorWhere(f)
 	var total int
 	if err := s.QueryRowContext(ctx, "SELECT count(*) "+clause, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -56,7 +69,7 @@ func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, e
 	const columns = `SELECT a.id,a.name,a.aliases,a.remark,a.created_at,a.favorite,a.biography,a.name_locked,
  (SELECT count(*) FROM visible_credits ia WHERE ia.actor_id=a.id AND ia.unread),
  COALESCE((SELECT max(item_id) FROM visible_credits ia WHERE ia.actor_id=a.id AND ia.unread),0),
- COALESCE((SELECT (extract(epoch from max(synced_at))*1000)::bigint FROM visible_sources src WHERE src.actor_id=a.id AND src.avatar IS NOT NULL),0),
+ ` + avatarVersion + `, a.pinned_image IS NOT NULL,
  COALESCE((SELECT json_agg(json_build_object('source',src.source,'external_id',src.external_id,'name',src.name,'url',src.url,'profile_aliases',src.profile_aliases,'synced_at',src.synced_at) ORDER BY src.id)
  FROM visible_sources src WHERE src.actor_id=a.id),'[]'),
  (SELECT count(*) FROM visible_credits ia WHERE ia.actor_id=a.id) AS item_count,
@@ -71,7 +84,7 @@ func (s Store) Actors(ctx context.Context, f ActorFilter) ([]model.Actor, int, e
 	for rows.Next() {
 		var a model.Actor
 		var sources []byte
-		if err = rows.Scan(&a.ID, &a.Name, pq.Array(&a.Aliases), &a.Remark, &a.Created, &a.Favorite, &a.Biography, &a.NameLocked, &a.Unread, &a.LastUnreadID, &a.AvatarVersion, &sources, &a.Count, &a.Latest); err != nil {
+		if err = rows.Scan(&a.ID, &a.Name, pq.Array(&a.Aliases), &a.Remark, &a.Created, &a.Favorite, &a.Biography, &a.NameLocked, &a.Unread, &a.LastUnreadID, &a.AvatarVersion, &a.AvatarLocked, &sources, &a.Count, &a.Latest); err != nil {
 			return nil, 0, err
 		}
 		if err = json.Unmarshal(sources, &a.Sources); err != nil {

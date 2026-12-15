@@ -13,3 +13,4 @@ local
 **/dist
 *.log
 *.exe
+data/images

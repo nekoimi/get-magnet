@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   RiStackFill,
+  RiFilter3Line,
   RiArrowDownLine,
   RiBookmarkLine,
   RiBookmarkFill,
@@ -50,9 +51,14 @@ import {
   MembershipEditor,
 } from "./Series";
 import { CollectionViews, useBookmarks } from "./Bookmarks";
-import { Favorite } from "./ActorActions";
+import { Cover, ImageJob, useCards } from "./Images";
+import { Favorite, Avatar } from "./ActorActions";
 import { openActor, actorOrigin, restoreScroll } from "./lib/actorRoute";
 import { ActorPicker } from "./ActorEditor";
+
+const ImageManager = lazy(() =>
+  import("./ImageManager").then((m) => ({ default: m.ImageManager })),
+);
 
 function origins(it: Item) {
   const others = new Set(it.sources?.map((s) => s.origin));
@@ -82,7 +88,7 @@ function SeriesPreview({
   if (!item.series?.length) return null;
   const group = item.series.find((g) => g.favorited_at) ?? item.series[0];
   return (
-    <div className="flex gap-2 items-center text-xs mt-0.5 text-muted-foreground">
+    <div className="flex min-w-0 gap-2 items-center text-xs mt-0.5 text-muted-foreground">
       <button
         className={
           "min-w-0 flex items-center gap-1 hover:text-link " +
@@ -237,6 +243,8 @@ export function Library({
   version: string;
   start: () => void;
 }) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const { cards, toggle } = useCards("libraryView");
   const [query, set] = useState(() => initial(route)),
     [result, setResult] = useState<Result>(),
     [error, setError] = useState(""),
@@ -366,6 +374,15 @@ export function Library({
           if (page > lastPage) change({ page: lastPage });
           else {
             setResult(r);
+            details((prev) => {
+              if (!prev) return prev;
+              const updated = r.items.find((it) => it.id === prev.id);
+              return updated &&
+                (updated.cover_version !== prev.cover_version ||
+                  updated.cover_locked !== prev.cover_locked)
+                ? updated
+                : prev;
+            });
             select((prev) =>
               prev.filter((id) => r.items.some((it) => it.id === id)),
             );
@@ -440,6 +457,23 @@ export function Library({
     filter.favorite_actor ||
     filter.category_id ||
     filter.task_id
+  );
+  const allBox = (
+    <Checkbox
+      aria-label="全选本页"
+      checked={chosen.length === rows.length}
+      indeterminate={chosen.length > 0 && chosen.length !== rows.length}
+      onCheckedChange={(v) => select(v ? rows.map((it) => it.id) : [])}
+    />
+  );
+  const chooseItem = (it: Item) => (
+    <Checkbox
+      aria-label={"选择 " + it.number}
+      checked={selected.includes(it.id)}
+      onCheckedChange={(v) =>
+        select(v ? [...selected, it.id] : selected.filter((id) => id !== it.id))
+      }
+    />
   );
   function open(name: string) {
     warn("");
@@ -520,107 +554,122 @@ export function Library({
             </kbd>
           )}
         </div>
-        <div className="flex items-center">
+        <Button
+          variant="outline"
+          className="sm:hidden"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen(!filtersOpen)}
+        >
+          <RiFilter3Line />
+          {filtersOpen ? "收起筛选" : filtered ? "已筛选" : "筛选"}
+        </Button>
+        <div className={filtersOpen ? "contents" : "hidden sm:contents"}>
+          <div className="flex items-center">
+            <Button
+              variant="outline"
+              className={
+                currentActor ? "text-link border-primary max-w-56" : " "
+              }
+              onClick={() => pick(true)}
+            >
+              <span className="truncate">
+                {currentActor
+                  ? actorName || "演员 #" + currentActor
+                  : "全部演员"}
+              </span>
+              <RiArrowDownSLine />
+            </Button>
+            {currentActor > 0 && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="清除演员筛选"
+                onClick={() => change({ unread: false, actor_id: 0 })}
+              >
+                <RiCloseLine />
+              </Button>
+            )}
+          </div>
           <Button
             variant="outline"
-            className={currentActor ? "text-link border-primary max-w-56" : " "}
-            onClick={() => pick(true)}
+            aria-pressed={filter.favorite_actor}
+            title="只看至少有一位已收藏演员出演的影片"
+            className={
+              filter.favorite_actor
+                ? "bg-selection border-primary text-link hover:bg-selection"
+                : ""
+            }
+            onClick={() => change({ favorite_actor: !filter.favorite_actor })}
           >
-            <span className="truncate">
-              {currentActor ? actorName || "演员 #" + currentActor : "全部演员"}
+            {filter.favorite_actor ? (
+              <RiStarFill className="text-amber-500" aria-hidden />
+            ) : (
+              <RiStarLine className="text-muted-foreground" aria-hidden />
+            )}
+            含收藏演员
+            <span className="font-mono tabular-nums text-xs">
+              · {result?.favorite_total ?? "—"}
             </span>
+          </Button>
+          <select
+            aria-label="资料分类"
+            value={filter.category_id}
+            onChange={(e) => change({ category_id: +e.target.value })}
+          >
+            <option value={0}>全部分类</option>
+            {catalog.categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <SeriesFilter
+            id={filter.series_id}
+            version={version}
+            favorite={filter.favorite_series}
+            change={(series_id, favorite_series) =>
+              change({ series_id, favorite_series, series_unread: false })
+            }
+          />
+          <select
+            aria-label="资料来源"
+            value={filter.source}
+            onChange={(e) => change({ source: e.target.value })}
+          >
+            <option value="">全部来源</option>
+            {catalog.sources.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="首次采集任务"
+            value={filter.task_id}
+            onChange={(e) => change({ task_id: +e.target.value })}
+          >
+            <option value={0}>全部任务</option>
+            {catalog.tasks.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="outline"
+            onClick={() => open("dates")}
+            className={
+              filter.from || filter.until ? "text-link border-primary" : ""
+            }
+          >
+            <RiCalendarLine />
+            {filter.from || filter.until
+              ? [filter.from || "不限", filter.until || "不限"].join(" – ")
+              : "采集日期"}
             <RiArrowDownSLine />
           </Button>
-          {currentActor > 0 && (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="清除演员筛选"
-              onClick={() => change({ unread: false, actor_id: 0 })}
-            >
-              <RiCloseLine />
-            </Button>
-          )}
         </div>
-        <Button
-          variant="outline"
-          aria-pressed={filter.favorite_actor}
-          title="只看至少有一位已收藏演员出演的影片"
-          className={
-            filter.favorite_actor
-              ? "bg-selection border-primary text-link hover:bg-selection"
-              : ""
-          }
-          onClick={() => change({ favorite_actor: !filter.favorite_actor })}
-        >
-          {filter.favorite_actor ? (
-            <RiStarFill className="text-amber-500" aria-hidden />
-          ) : (
-            <RiStarLine className="text-muted-foreground" aria-hidden />
-          )}
-          含收藏演员
-          <span className="font-mono tabular-nums text-xs">
-            · {result?.favorite_total ?? "—"}
-          </span>
-        </Button>
-        <select
-          aria-label="资料分类"
-          value={filter.category_id}
-          onChange={(e) => change({ category_id: +e.target.value })}
-        >
-          <option value={0}>全部分类</option>
-          {catalog.categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <SeriesFilter
-          id={filter.series_id}
-          version={version}
-          favorite={filter.favorite_series}
-          change={(series_id, favorite_series) =>
-            change({ series_id, favorite_series, series_unread: false })
-          }
-        />
-        <select
-          aria-label="资料来源"
-          value={filter.source}
-          onChange={(e) => change({ source: e.target.value })}
-        >
-          <option value="">全部来源</option>
-          {catalog.sources.map((s) => (
-            <option key={s.key} value={s.key}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="首次采集任务"
-          value={filter.task_id}
-          onChange={(e) => change({ task_id: +e.target.value })}
-        >
-          <option value={0}>全部任务</option>
-          {catalog.tasks.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-        <Button
-          variant="outline"
-          onClick={() => open("dates")}
-          className={
-            filter.from || filter.until ? "text-link border-primary" : ""
-          }
-        >
-          <RiCalendarLine />
-          {filter.from || filter.until
-            ? [filter.from || "不限", filter.until || "不限"].join(" – ")
-            : "采集日期"}
-          <RiArrowDownSLine />
-        </Button>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2 max-sm:contents">
           {chosen.length > 0 && (
             <>
               <Button
@@ -648,6 +697,12 @@ export function Library({
               </Button>
             </>
           )}
+          <ImageJob
+            configured={configured}
+            filter={filter}
+            refresh={refresh}
+            ids={chosen.map((it) => it.id)}
+          />
           {magnetSource && (
             <Button
               variant="outline"
@@ -667,6 +722,7 @@ export function Library({
             {chosen.length ? "导出所选" : "导出"}
             <RiArrowDownSLine />
           </Button>
+          {toggle}
         </div>
       </div>
       {error && (
@@ -677,7 +733,7 @@ export function Library({
           </Button>
         </p>
       )}
-      <div className="bg-popover border">
+      <div className={cards && total ? "" : "bg-popover border"}>
         {!result ? (
           <p className="py-14 text-center text-muted-foreground">
             {error ? "读取失败" : "正在读取…"}
@@ -733,145 +789,229 @@ export function Library({
           </div>
         ) : (
           <>
-            <Table className="table-fixed">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-9 sm:w-12">
-                    <Checkbox
-                      aria-label="全选本页"
-                      checked={chosen.length === rows.length}
-                      indeterminate={
-                        chosen.length > 0 && chosen.length !== rows.length
+            {cards ? (
+              <div>
+                <div className="flex items-center gap-2 mb-3 text-xs text-muted-foreground">
+                  {allBox}全选本页{" "}
+                  <span className="ml-auto">
+                    {filter.bookmarked ? "收藏时间" : "采集时间"}
+                  </span>
+                  <RiArrowDownLine size={14} />
+                </div>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,265px),1fr))] gap-4">
+                  {rows.map((it) => (
+                    <article
+                      key={it.id}
+                      className={
+                        "min-w-0 flex flex-col bg-popover border hover:border-primary/50 transition-colors " +
+                        (selected.includes(it.id)
+                          ? "border-primary ring-1 ring-primary"
+                          : "")
                       }
-                      onCheckedChange={(v) =>
-                        select(v ? rows.map((it) => it.id) : [])
-                      }
-                    />
-                  </TableHead>
-                  <TableHead className="w-10" aria-label="影片收藏" />
-                  <TableHead className="hidden md:table-cell w-[13%]">
-                    编号
-                  </TableHead>
-                  <TableHead>标题</TableHead>
-                  <TableHead className="hidden xl:table-cell w-[19%]">
-                    演员
-                  </TableHead>
-                  <TableHead className="hidden md:table-cell w-32">
-                    分类 / 来源
-                  </TableHead>
-                  <TableHead className="hidden md:table-cell w-22 text-right">
-                    磁力
-                  </TableHead>
-                  <TableHead className="hidden min-[1100px]:table-cell w-48">
-                    {filter.bookmarked ? "收藏时间" : "采集时间"}{" "}
-                    <RiArrowDownLine size={15} className="inline" />
-                  </TableHead>
-                  <TableHead className="w-20 sm:w-26">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((it) => (
-                  <TableRow
-                    key={it.id}
-                    data-state={selected.includes(it.id) ? "selected" : ""}
-                  >
-                    <TableCell>
-                      <Checkbox
-                        aria-label={"选择 " + it.number}
-                        checked={selected.includes(it.id)}
-                        onCheckedChange={(v) =>
-                          select(
-                            v
-                              ? [...selected, it.id]
-                              : selected.filter((id) => id !== it.id),
-                          )
-                        }
-                      />
-                    </TableCell>
-                    <TableCell className="px-0!">
-                      {bookmarks.button(it)}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <button
-                        className="block truncate max-w-full text-link text-[13px] font-mono font-semibold hover:underline"
-                        onClick={() => details(it)}
-                        title={it.number}
-                      >
-                        {it.number}
-                      </button>
-                    </TableCell>
-                    <TableCell>
-                      <button
-                        className="w-full text-left block truncate hover:text-link"
-                        title={it.title}
-                        onClick={() => details(it)}
-                      >
-                        <span className="block md:hidden font-mono text-link text-xs">
-                          {it.number} · {it.category_name} · {origins(it)}
-                        </span>
-                        {it.title}
-                      </button>
-                      <SeriesPreview
-                        item={it}
-                        viewSeries={viewSeries}
-                        showItem={() => details(it)}
-                      />
-                      <CastPreview
-                        item={it}
-                        compact
-                        viewActor={viewActor}
-                        showItem={() => details(it)}
-                      />
-                    </TableCell>
-                    <TableCell
-                      className="hidden xl:table-cell truncate"
-                      title={it.actors.map((a) => a.name).join("、")}
                     >
-                      <CastPreview
-                        item={it}
-                        viewActor={viewActor}
-                        showItem={() => details(it)}
-                      />
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell truncate">
-                      {it.category_name}
-                      <div className="hint">{origins(it)}</div>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell text-right font-mono">
-                      {it.links.length}
-                      <div className="text-xs font-sans flex gap-1 justify-end">
-                        {it.link_info?.[0]?.hd && (
-                          <span className="text-success">HD</span>
-                        )}
-                        {it.link_info?.[0]?.subtitle && (
-                          <span className="text-link">中字</span>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden min-[1100px]:table-cell text-[13px] font-mono">
-                      {timestamp(
-                        filter.bookmarked && it.bookmarked_at
-                          ? it.bookmarked_at
-                          : it.created,
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="px-1"
-                        onClick={() => copy([it.links[0]])}
-                        title="复制优选链接"
+                      <button
+                        aria-label={"查看封面和详情 " + it.number}
+                        onClick={() => details(it)}
+                        className="w-full border-b"
                       >
-                        <RiFileCopyLine />
-                        复制
-                      </Button>
-                    </TableCell>
+                        <Cover item={it} />
+                      </button>
+                      <div className="px-3 pt-1.5 flex items-center gap-2">
+                        {chooseItem(it)}
+                        <button
+                          className="font-mono font-semibold text-link hover:underline truncate"
+                          onClick={() => details(it)}
+                          title={it.number}
+                        >
+                          {it.number}
+                        </button>
+                        <span
+                          className="text-xs bg-muted px-1.5 py-1 truncate max-w-[42%] ml-auto"
+                          title={it.category_name}
+                        >
+                          {it.category_name}
+                        </span>
+                        {bookmarks.button(it)}
+                      </div>
+                      <div className="px-3 pb-3 grid grid-cols-1 gap-2">
+                        <button
+                          className="text-left hover:text-link font-medium line-clamp-2 break-words"
+                          title={it.title}
+                          onClick={() => details(it)}
+                        >
+                          {it.title}
+                        </button>
+                        <CastPreview
+                          item={it}
+                          viewActor={viewActor}
+                          showItem={() => details(it)}
+                        />
+                        <SeriesPreview
+                          item={it}
+                          viewSeries={viewSeries}
+                          showItem={() => details(it)}
+                        />
+                      </div>
+                      <div className="mt-auto px-3 py-1.5 border-t flex items-center gap-2 text-xs text-muted-foreground">
+                        <time className="font-mono truncate">
+                          {timestamp(
+                            filter.bookmarked && it.bookmarked_at
+                              ? it.bookmarked_at
+                              : it.created,
+                          )}
+                        </time>
+                        <span className="whitespace-nowrap" title={origins(it)}>
+                          {it.links.length} 条磁力
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="ml-auto text-link"
+                          title="复制优选链接"
+                          onClick={() => copy([it.links[0]])}
+                        >
+                          <RiFileCopyLine />
+                          复制
+                        </Button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <Table className="table-fixed">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-9 sm:w-12">{allBox}</TableHead>
+                    <TableHead className="w-10" aria-label="影片收藏" />
+                    <TableHead className="hidden md:table-cell w-[13%]">
+                      编号
+                    </TableHead>
+                    <TableHead className="hidden lg:table-cell w-20">
+                      封面
+                    </TableHead>
+                    <TableHead>标题</TableHead>
+                    <TableHead className="hidden xl:table-cell w-[16%]">
+                      演员
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell w-32">
+                      分类 / 来源
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell w-22 text-right">
+                      磁力
+                    </TableHead>
+                    <TableHead className="hidden min-[1500px]:table-cell w-48">
+                      {filter.bookmarked ? "收藏时间" : "采集时间"}{" "}
+                      <RiArrowDownLine size={15} className="inline" />
+                    </TableHead>
+                    <TableHead className="w-20 sm:w-22">操作</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            <div className="border-t flex items-center flex-wrap gap-2 px-3 py-2 text-muted-foreground">
+                </TableHeader>
+                <TableBody>
+                  {rows.map((it) => (
+                    <TableRow
+                      key={it.id}
+                      data-state={selected.includes(it.id) ? "selected" : ""}
+                    >
+                      <TableCell>{chooseItem(it)}</TableCell>
+                      <TableCell className="px-0!">
+                        {bookmarks.button(it)}
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell">
+                        <button
+                          className="block truncate max-w-full text-link text-[13px] font-mono font-semibold hover:underline"
+                          onClick={() => details(it)}
+                          title={it.number}
+                        >
+                          {it.number}
+                        </button>
+                      </TableCell>
+                      <TableCell className="hidden lg:table-cell">
+                        <button
+                          aria-label={"查看封面和详情 " + it.number}
+                          onClick={() => details(it)}
+                        >
+                          <Cover item={it} small />
+                        </button>
+                      </TableCell>
+                      <TableCell>
+                        <button
+                          className="w-full text-left block truncate hover:text-link"
+                          title={it.title}
+                          onClick={() => details(it)}
+                        >
+                          <span className="block md:hidden font-mono text-link text-xs">
+                            {it.number} · {it.category_name} · {origins(it)}
+                          </span>
+                          {it.title}
+                        </button>
+                        <SeriesPreview
+                          item={it}
+                          viewSeries={viewSeries}
+                          showItem={() => details(it)}
+                        />
+                        <CastPreview
+                          item={it}
+                          compact
+                          viewActor={viewActor}
+                          showItem={() => details(it)}
+                        />
+                      </TableCell>
+                      <TableCell
+                        className="hidden xl:table-cell truncate"
+                        title={it.actors.map((a) => a.name).join("、")}
+                      >
+                        <CastPreview
+                          item={it}
+                          viewActor={viewActor}
+                          showItem={() => details(it)}
+                        />
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell truncate">
+                        {it.category_name}
+                        <div className="hint">{origins(it)}</div>
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell text-right font-mono">
+                        {it.links.length}
+                        <div className="text-xs font-sans flex gap-1 justify-end">
+                          {it.link_info?.[0]?.hd && (
+                            <span className="text-success">HD</span>
+                          )}
+                          {it.link_info?.[0]?.subtitle && (
+                            <span className="text-link">中字</span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="hidden min-[1500px]:table-cell text-[13px] font-mono">
+                        {timestamp(
+                          filter.bookmarked && it.bookmarked_at
+                            ? it.bookmarked_at
+                            : it.created,
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="px-1"
+                          onClick={() => copy([it.links[0]])}
+                          title="复制优选链接"
+                        >
+                          <RiFileCopyLine />
+                          复制
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            <div
+              className={
+                (cards ? "mt-4 bg-popover border " : "border-t ") +
+                "flex items-center flex-wrap gap-2 px-3 py-2 text-muted-foreground"
+              }
+            >
               <span>共 {total} 条</span>
               <span className="hidden xl:inline-flex items-center gap-1 text-xs ml-3">
                 <RiBookmarkFill size={15} aria-hidden className="text-link" />
@@ -948,6 +1088,22 @@ export function Library({
                   {bookmarks.button(item, true)}
                 </div>
                 <h2>{item.title}</h2>
+                <div className="grid justify-items-end gap-1">
+                  <Cover item={item} full />
+                  <Suspense fallback={null}>
+                    <ImageManager
+                      key={item.id}
+                      id={item.id}
+                      locked={item.cover_locked}
+                      refresh={() => {
+                        returnToItem();
+                        retry((v) => v + 1);
+                        refresh();
+                      }}
+                      configured={configured}
+                    />
+                  </Suspense>
+                </div>
                 <p>
                   分类　　　{item.category_name}{" "}
                   {item.category_locked && (
@@ -1055,12 +1211,7 @@ export function Library({
                           className="flex items-center gap-3 text-left text-link min-w-0 flex-1 hover:underline"
                           onClick={() => viewActor(a.id)}
                         >
-                          <span
-                            aria-hidden
-                            className="size-8 shrink-0 bg-selection grid place-items-center font-semibold"
-                          >
-                            {Array.from(a.name)[0]}
-                          </span>
+                          <Avatar actor={a} />
                           <span className="break-all">{a.name}</span>
                         </button>
                         <Favorite

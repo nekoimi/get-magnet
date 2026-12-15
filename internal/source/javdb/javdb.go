@@ -97,7 +97,7 @@ func (Source) List(ctx context.Context, page browser.Page, raw string) (source.L
 	n := u.Query().Get("page")
 	if ref.ExternalID != "" && (n == "" || n == "1") {
 		original := page
-		capture.Selector = `.actor-avatar .avatar[style*="/avatars/"]`
+		capture.Selector = avatarSelector
 		page = func(raw string, r browser.Rules) (string, string, error) {
 			r.Image = &capture
 			return original(raw, r)

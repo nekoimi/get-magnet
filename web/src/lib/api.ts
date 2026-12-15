@@ -36,7 +36,12 @@ export type Catalog = {
   categories: Category[];
   sources: Source[];
 };
-export type ActorSummary = { id: number; name: string; favorite: boolean };
+export type ActorSummary = {
+  avatar_version?: number;
+  id: number;
+  name: string;
+  favorite: boolean;
+};
 export type ActorInfo = {
   romanized_name: string;
   kana: string;
@@ -71,6 +76,7 @@ export type Actor = ActorSummary & {
   last_unread_id: number;
   biography: string;
   avatar_version: number;
+  avatar_locked?: boolean;
   remark: string;
   item_count: number;
   latest_item_at: string | null;
@@ -144,6 +150,8 @@ export type Series = SeriesSummary & {
   sources: { source: string; name: string; url: string; external_id: string }[];
 };
 export type Item = {
+  cover_version?: number;
+  cover_locked?: boolean;
   series: SeriesSummary[];
   series_locked: boolean;
   bookmarked_at: string | null;
@@ -251,9 +259,12 @@ export async function request(
     method,
     headers: {
       Authorization: sessionStorage.getItem("token") || "",
-      "Content-Type": "application/json",
+      "Content-Type":
+        body instanceof Blob
+          ? body.type || "application/octet-stream"
+          : "application/json",
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
     signal,
   });
   if (!r.ok) {

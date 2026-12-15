@@ -17,7 +17,10 @@ import (
 
 var errPage = errors.New("未识别 AVBase 演员资料页")
 
-type identity struct{ Name, Ruby string }
+type identity struct {
+	Name, Ruby string
+	ImageURL   string `json:"image_url"`
+}
 type talent struct {
 	ID      int64
 	Primary identity
@@ -62,7 +65,7 @@ func parse(r io.Reader, path string) ([]model.ProfileSource, error) {
 			continue
 		}
 		seen[t.ID] = true
-		v := model.ProfileSource{ExternalID: t.ID, URL: path, Name: strings.TrimSpace(t.Primary.Name), Aliases: []string{}, Solo: []string{}, Common: []string{}}
+		v := model.ProfileSource{AvatarURL: t.Primary.ImageURL, ExternalID: t.ID, URL: path, Name: strings.TrimSpace(t.Primary.Name), Aliases: []string{}, Solo: []string{}, Common: []string{}}
 		for _, alias := range t.Actors {
 			name := strings.TrimSpace(alias.Name)
 			if name != "" && name != v.Name && !slices.Contains(v.Aliases, name) {

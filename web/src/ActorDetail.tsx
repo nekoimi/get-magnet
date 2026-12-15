@@ -19,6 +19,7 @@ import {
 } from "@/lib/api";
 import { useBookmarks } from "./Bookmarks";
 import { Favorite, Avatar, MergeActor } from "./ActorActions";
+import { ImageManager } from "./ImageManager";
 import { TaskEditor } from "./TaskEditor";
 import { ActorEditor } from "./ActorEditor";
 
@@ -139,7 +140,17 @@ export function ActorDetail({
         >
           <div className="border bg-popover min-w-0">
             <div className="flex gap-4 sm:gap-6 items-center p-5 sm:p-6">
-              <Avatar actor={actor} size="size-20 sm:size-28 text-4xl" />
+              <div className="shrink-0 grid justify-items-center gap-1">
+                <Avatar actor={actor} size="size-20 sm:size-28 text-4xl" />
+                <ImageManager
+                  avatar
+                  configured={configured}
+                  key={actor.id}
+                  id={actor.id}
+                  locked={actor.avatar_locked}
+                  refresh={refresh}
+                />
+              </div>
               <div className="min-w-0 grid grid-cols-1 gap-2">
                 <div className="flex items-center flex-wrap gap-2">
                   <h1>{actor.name}</h1>

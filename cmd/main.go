@@ -18,6 +18,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/collect"
 	"github.com/nekoimi/get-magnet/internal/config"
 	"github.com/nekoimi/get-magnet/internal/db"
+	"github.com/nekoimi/get-magnet/internal/media"
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/pkg/jwt"
 	"github.com/nekoimi/get-magnet/internal/profile"
@@ -89,7 +90,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	runner := &collect.Runner{Translation: translator, DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.Client{}}
+	runner := &collect.Runner{Media: &media.Service{Root: cfg.ImageDir}, Translation: translator, DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.Client{}}
 	scheduler := collect.NewScheduler(runner)
 	if err = runner.Resume(); err != nil {
 		return err

@@ -14,9 +14,10 @@ type ActorRef struct {
 }
 
 type ActorSummary struct {
-	Favorite bool   `json:"favorite"`
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
+	AvatarVersion int64  `json:"avatar_version"`
+	Favorite      bool   `json:"favorite"`
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
 }
 
 type ActorSource struct {
@@ -33,13 +34,13 @@ type ActorProfile struct {
 }
 
 type Actor struct {
-	Chinese       *ChineseBio `json:"chinese,omitempty"`
-	Info          *ActorInfo  `json:"profile,omitempty"`
-	NameLocked    bool        `json:"name_locked"`
-	Unread        int         `json:"unread"`
-	LastUnreadID  int64       `json:"last_unread_id"`
-	Biography     string      `json:"biography"`
-	AvatarVersion int64       `json:"avatar_version"`
+	AvatarLocked bool        `json:"avatar_locked"`
+	Chinese      *ChineseBio `json:"chinese,omitempty"`
+	Info         *ActorInfo  `json:"profile,omitempty"`
+	NameLocked   bool        `json:"name_locked"`
+	Unread       int         `json:"unread"`
+	LastUnreadID int64       `json:"last_unread_id"`
+	Biography    string      `json:"biography"`
 	ActorSummary
 	Aliases []string      `json:"aliases"`
 	Remark  string        `json:"remark"`

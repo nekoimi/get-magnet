@@ -32,7 +32,7 @@ func resolveActor(ctx context.Context, tx *sql.Tx, it model.Item, ref model.Acto
 			// A prior new collection may have resolved the external id first. Keep
 			// edited or shared profiles, only discard an unused migration placeholder.
 			_, err = tx.ExecContext(ctx, `DELETE FROM actors WHERE id=$1 AND pending_name=name
- AND merged_into IS NULL AND updated_at=created_at AND NOT EXISTS(SELECT 1 FROM item_actors WHERE actor_id=$1)`, previous)
+ AND merged_into IS NULL AND pinned_image IS NULL AND updated_at=created_at AND NOT EXISTS(SELECT 1 FROM item_actors WHERE actor_id=$1)`, previous)
 		}
 		return id, err
 	}
