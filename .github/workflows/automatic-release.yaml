@@ -1,20 +1,80 @@
-name: Automatic release CI
+name: Publish GitHub Release
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scrapio-release
+  cancel-in-progress: false
 
 jobs:
-  build_and_push:
-    name: Automatic release
+  release:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: read
     steps:
-      - uses: marvinpinto/action-automatic-releases@latest
+      - uses: actions/checkout@v7
         with:
-          repo_token: "${{ secrets.GITHUB_TOKEN }}"
-          prerelease: false
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stable_tag() {
+            git tag --sort=-version:refname "$@" | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++'
+          }
+          tag=$(stable_tag --points-at HEAD)
+          if [[ -z "$tag" ]]; then
+            latest=$(stable_tag)
+            latest=${latest:-v0.0.0}
+            tag="${latest%.*}.$((10#${latest##*.} + 1))"
+          elif gh release view "$tag" >/dev/null; then
+            echo "::notice::Release $tag already exists for this commit."
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v6
+        if: steps.version.outputs.tag != ''
+        with:
+          go-version-file: go.mod
+
+      - uses: pnpm/action-setup@v5
+        if: steps.version.outputs.tag != ''
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v6
+        if: steps.version.outputs.tag != ''
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Build Linux binaries with embedded UI
+        if: steps.version.outputs.tag != ''
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+        run: |
+          make ui
+          mkdir -p output
+          for arch in amd64 arm64; do
+            GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "output/scrapio-linux-$arch" ./cmd
+          done
+          cd output
+          sha256sum scrapio-linux-* > SHA256SUMS
+
+      - name: Publish release
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" output/scrapio-linux-* output/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "Scrapio $TAG" --generate-notes
