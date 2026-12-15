@@ -203,6 +203,11 @@
 .library-extra-filters > div > button:first-child {
   @apply flex-1 shrink min-w-0 max-w-none;
 }
+@container library (width < 56rem) {
+  .library-views > .library-actions {
+    @apply grid grid-cols-2;
+  }
+}
 @container library (width < 44rem) {
   .library-actions > button svg {
     display: none;
@@ -235,7 +240,7 @@
     @apply w-11 px-0;
   }
 }
-@container library (width >= 44rem) {
+@container library (width >= 56rem) {
   .library-views {
     @apply flex items-end gap-3;
   }
@@ -249,6 +254,8 @@
   .library-actions > button {
     @apply px-3;
   }
+}
+@container library (width >= 44rem) {
   .library-filter-toggle {
     display: none;
   }

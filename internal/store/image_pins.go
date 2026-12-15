@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math/bits"
 	"time"
 
 	"github.com/nekoimi/get-magnet/internal/media"
@@ -21,6 +22,8 @@ type ImageInfo struct {
 }
 
 type Candidate struct {
+	Similar string `json:"similar,omitempty"`
+	DHash   *int64 `json:"-"`
 	ImageInfo
 	Key     string     `json:"key"`
 	Fetched *time.Time `json:"fetched"`
@@ -167,10 +170,10 @@ func imageCandidates(ctx context.Context, db imageQuerier, id int64, avatar bool
 	source, owner := "visible_covers v", "v.source_id::text"
 	where := "v.item_id=$1"
 	if avatar {
-		source, owner = "visible_avatars v", "v.owner_id::text||'/'||v.external_id"
+		source, owner = "avatar_candidates v", "v.owner_id::text||'/'||v.external_id"
 		where = "v.actor_id=$1"
 	}
-	rows, err := db.QueryContext(ctx, "SELECT "+owner+`,m.id,v.provider,v.source_url,m.width,m.height,v.succeeded_at,v.error,m.sha256
+	rows, err := db.QueryContext(ctx, "SELECT "+owner+`,m.id,v.provider,v.source_url,m.width,m.height,v.succeeded_at,v.error,m.sha256,m.dhash
  FROM `+source+` JOIN media_assets m ON m.id=v.asset_id WHERE `+where+`
  ORDER BY (v.provider='avbase') DESC,v.succeeded_at DESC NULLS LAST,m.id DESC,1`, id)
 	if err != nil {
@@ -181,10 +184,18 @@ func imageCandidates(ctx context.Context, db imageQuerier, id int64, avatar bool
 	for rows.Next() {
 		var v Candidate
 		var physical string
-		if err = rows.Scan(&physical, &v.Version, &v.Provider, &v.URL, &v.Width, &v.Height, &v.Fetched, &v.Error, &v.Hash); err != nil {
+		if err = rows.Scan(&physical, &v.Version, &v.Provider, &v.URL, &v.Width, &v.Height, &v.Fetched, &v.Error, &v.Hash, &v.DHash); err != nil {
 			return nil, err
 		}
 		v.Key = fmt.Sprintf("%x", sha256.Sum256([]byte(physical+"|"+v.Provider+"|"+v.Hash+"|"+v.URL)))
+		if avatar && v.DHash != nil {
+			for _, prior := range out {
+				if prior.Similar == "" && prior.DHash != nil && bits.OnesCount64(uint64(*prior.DHash^*v.DHash)) <= 4 {
+					v.Similar = prior.Key
+					break
+				}
+			}
+		}
 		out = append(out, v)
 	}
 	return out, rows.Err()

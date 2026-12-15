@@ -1,3 +1,4 @@
+import { Gfriends } from "./Gfriends";
 import { useEffect, useRef, useState } from "react";
 import {
   RiExternalLinkLine,
@@ -21,7 +22,12 @@ type ImageInfo = {
   height?: number;
   legacy?: boolean;
 };
-type Candidate = ImageInfo & { key: string; fetched?: string; error?: string };
+type Candidate = ImageInfo & {
+  similar?: string;
+  key: string;
+  fetched?: string;
+  error?: string;
+};
 type Selection = {
   candidates?: Candidate[];
   current: ImageInfo;
@@ -77,6 +83,7 @@ export function ImageManager({
   configured: boolean;
   refresh: () => void;
 }) {
+  const [expand, showSimilar] = useState(false);
   const [open, show] = useState(false);
   const [busy, pending] = useState(false);
   const [error, warn] = useState("");
@@ -308,6 +315,17 @@ export function ImageManager({
                         上传后自动锁定，采集不会覆盖。
                       </p>
                     </div>
+                    {avatar && !file && (
+                      <Gfriends
+                        path={path}
+                        update={() => {
+                          api<Selection>(path + "/selection")
+                            .then(set)
+                            .catch((e) => warn(message(e)));
+                          refresh();
+                        }}
+                      />
+                    )}
                     {!file && !!state.candidates?.length && (
                       <section
                         className="grid gap-3 border-t pt-4"
@@ -318,55 +336,73 @@ export function ImageManager({
                           <span className="hint">选择后锁定此图</span>
                         </div>
                         <div className="grid grid-cols-2 gap-3">
-                          {state.candidates.map((c, i) => {
-                            const src = path + "?candidate=" + c.key;
-                            const current =
-                              state.current.version === c.version &&
-                              state.current.provider === c.provider &&
-                              state.current.url === c.url;
-                            return (
-                              <div
-                                key={c.key}
-                                className={
-                                  "border p-2 grid grid-cols-1 content-start gap-2 " +
-                                  (current ? "border-primary" : "")
-                                }
+                          {avatar &&
+                            state.candidates.some((c) => c.similar) && (
+                              <Button
+                                size="sm"
+                                variant="link"
+                                className="col-span-2"
+                                onClick={() => showSimilar(!expand)}
                               >
-                                <Preview
-                                  path={src}
-                                  label={noun + "候选图 " + (i + 1)}
-                                  className="w-full block cursor-zoom-in!"
+                                {expand ? "折叠相似图片" : "展开相似图片"}
+                              </Button>
+                            )}
+                          {state.candidates
+                            .filter(
+                              (c) =>
+                                expand ||
+                                !c.similar ||
+                                c.version === state.current.version,
+                            )
+                            .map((c, i) => {
+                              const src = path + "?candidate=" + c.key;
+                              const current =
+                                state.current.version === c.version &&
+                                state.current.provider === c.provider &&
+                                state.current.url === c.url;
+                              return (
+                                <div
+                                  key={c.key}
+                                  className={
+                                    "border p-2 grid grid-cols-1 content-start gap-2 " +
+                                    (current ? "border-primary" : "")
+                                  }
                                 >
-                                  <Picture
-                                    path={src + (avatar ? "" : "&size=thumb")}
-                                    alt={noun + "候选图 " + (i + 1)}
-                                    className="w-full aspect-[3/2] bg-muted text-muted-foreground grid-rows-1 grid-cols-1"
+                                  <Preview
+                                    path={src}
+                                    label={noun + "候选图 " + (i + 1)}
+                                    className="w-full block cursor-zoom-in!"
                                   >
-                                    <RiImageLine size={22} />
-                                  </Picture>
-                                </Preview>
-                                <Source info={c} />
-                                {c.fetched && (
-                                  <time className="hint text-center">
-                                    {timestamp(c.fetched)}
-                                  </time>
-                                )}
-                                {c.error && (
-                                  <span className="text-warning text-xs break-words">
-                                    上次刷新失败 · {c.error}
-                                  </span>
-                                )}
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={busy || current}
-                                  onClick={() => save("candidate", c.key)}
-                                >
-                                  {current ? "当前使用" : "使用此图"}
-                                </Button>
-                              </div>
-                            );
-                          })}
+                                    <Picture
+                                      path={src + (avatar ? "" : "&size=thumb")}
+                                      alt={noun + "候选图 " + (i + 1)}
+                                      className="w-full aspect-[3/2] bg-muted text-muted-foreground grid-rows-1 grid-cols-1"
+                                    >
+                                      <RiImageLine size={22} />
+                                    </Picture>
+                                  </Preview>
+                                  <Source info={c} />
+                                  {c.fetched && (
+                                    <time className="hint text-center">
+                                      {timestamp(c.fetched)}
+                                    </time>
+                                  )}
+                                  {c.error && (
+                                    <span className="text-warning text-xs break-words">
+                                      上次刷新失败 · {c.error}
+                                    </span>
+                                  )}
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={busy || current}
+                                    onClick={() => save("candidate", c.key)}
+                                  >
+                                    {current ? "当前使用" : "使用此图"}
+                                  </Button>
+                                </div>
+                              );
+                            })}
                         </div>
                       </section>
                     )}

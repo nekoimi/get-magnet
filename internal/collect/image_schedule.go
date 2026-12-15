@@ -24,6 +24,12 @@ func (s *Scheduler) SaveImageSettings(ctx context.Context, c model.ImageSettings
 	if e := s.Runner.DB.SaveImageSettings(ctx, c); e != nil {
 		return e
 	}
+	if s.Runner.Media != nil {
+		s.Runner.Media.FaceCrop.Store(c.FaceCrop)
+		if c.Gfriends {
+			s.Runner.GF.Load(s.Runner.Media.Root)
+		}
+	}
 	return s.scheduleImages(c)
 }
 
@@ -58,6 +64,9 @@ func (r *Runner) MaintainImages(ctx context.Context, trigger string) ([]int64, e
 		return nil, errors.New("图片存储未配置")
 	}
 	if err := r.checkImageVolume(ctx); err != nil {
+		return nil, err
+	}
+	if _, err := r.prepareIndex(ctx); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()

@@ -69,6 +69,25 @@ func (s *Scheduler) Start() error {
 	if e = s.scheduleImages(images); e != nil {
 		return e
 	}
+	if s.Runner.Media != nil {
+		s.Runner.Media.FaceCrop.Store(images.FaceCrop)
+		if images.Gfriends {
+			if _, err := s.Runner.prepareIndex(s.Runner.Parent); err != nil {
+				log.Print(err)
+			}
+		}
+		_, e = s.clock.AddFunc("15 2 * * *", func() {
+			ctx := s.Runner.Parent
+			if c, err := s.Runner.DB.ImageSettings(ctx); err == nil && c.Gfriends && c.GfriendsDaily {
+				if _, err = s.Runner.QueueIndex(ctx, "schedule"); err != nil {
+					log.Print(err)
+				}
+			}
+		})
+		if e != nil {
+			return e
+		}
+	}
 	s.clock.Start()
 	return nil
 }

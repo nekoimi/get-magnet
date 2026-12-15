@@ -8,6 +8,7 @@ import {
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { success } from "@/components/ui/toast";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -82,7 +83,21 @@ export function Actors({
   if (source === "missing") params.set("missing", "1");
   else if (source) params.set("source", source);
   if (avatar) params.set("avatar", avatar);
+  const [selected, pick] = useState<number[]>([]);
+  const queryKey = params.toString();
+  useEffect(() => pick([]), [queryKey]);
   const result = useActors(params, version);
+  function selectActor(a: Actor) {
+    return (
+      <Checkbox
+        aria-label={"选择演员 " + a.name}
+        checked={selected.includes(a.id)}
+        onCheckedChange={(v) =>
+          pick((ids) => (v ? [...ids, a.id] : ids.filter((id) => id !== a.id)))
+        }
+      />
+    );
+  }
   const data = result.data,
     pages = Math.max(1, Math.ceil((data?.total || 0) / 20));
   useEffect(() => {
@@ -199,6 +214,7 @@ export function Actors({
               <option value="">全部头像</option>
               <option value="present">已有头像</option>
               <option value="missing">缺少头像</option>
+              <option value="review">头像待确认</option>
               <option value="failed">获取失败</option>
             </select>
             <select
@@ -217,6 +233,7 @@ export function Actors({
             </select>
             <div className="flex gap-2 ml-auto">
               <ImageJob
+                ids={selected}
                 avatar
                 configured={configured}
                 refresh={refresh}
@@ -250,6 +267,7 @@ export function Actors({
                     key={a.id}
                   >
                     <div className="flex items-start gap-2">
+                      {selectActor(a)}
                       <button
                         onClick={() => open(a.id)}
                         className="flex items-center gap-3 min-w-0 flex-1 text-left group"
@@ -336,27 +354,33 @@ export function Actors({
                     return (
                       <TableRow key={a.id}>
                         <TableCell className="max-w-[40vw] md:max-w-60">
-                          <button
-                            onClick={() => open(a.id)}
-                            className="flex max-w-full items-center gap-3 text-left group"
-                          >
-                            <Avatar actor={a} />
-                            <span className="truncate">
-                              <span className="block truncate text-link font-medium group-hover:underline">
-                                {a.name}
-                              </span>
-                              <span className="block truncate hint">
-                                {a.unread > 0 ? (
-                                  <span className="text-link">
-                                    {a.unread} 条未读
+                          <div className="flex gap-2 items-center">
+                            {selectActor(a)}
+                            <button
+                              onClick={() => open(a.id)}
+                              className="flex max-w-full items-center gap-3 text-left group"
+                            >
+                              <Avatar actor={a} />
+                              <span className="truncate">
+                                <span className="block truncate text-link font-medium group-hover:underline">
+                                  {a.name}
+                                </span>
+                                <span className="block truncate hint">
+                                  {a.unread > 0 ? (
+                                    <span className="text-link">
+                                      {a.unread} 条未读
+                                    </span>
+                                  ) : (
+                                    "#" + a.id
+                                  )}
+                                  <span className="sm:hidden">
+                                    {" "}
+                                    · {identity}
                                   </span>
-                                ) : (
-                                  "#" + a.id
-                                )}
-                                <span className="sm:hidden"> · {identity}</span>
+                                </span>
                               </span>
-                            </span>
-                          </button>
+                            </button>
+                          </div>
                         </TableCell>
                         <TableCell
                           title={a.aliases.join("、")}

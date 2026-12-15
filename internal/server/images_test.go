@@ -94,6 +94,20 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 		}
 	}
 	checkRecentCover(it.CoverVersion)
+	metaPath := fmt.Sprintf("/api/items/%d/metadata", it.ID)
+	var film struct{ Data store.Film }
+	if e = json.Unmarshal([]byte(call("GET", metaPath, "")), &film); e != nil || film.Data.ID != it.ID {
+		t.Fatal(e, film)
+	}
+	call("PATCH", metaPath, fmt.Sprintf(`{"revision":%d,"action":"edit","field":"title_zh","value":"测试中文标题"}`, film.Data.Revision))
+	if response := call("GET", fmt.Sprintf("/api/items/%d", it.ID), ""); !strings.Contains(response, "测试中文标题") {
+		t.Fatal(response)
+	}
+	if response := call("POST", "/api/items/metadata/coverage", fmt.Sprintf(`{"ids":[%d]}`, it.ID)); !strings.Contains(response, `"title":1`) {
+		t.Fatal(response)
+	}
+	call("GET", "/api/items/metadata/settings", "")
+	call("POST", "/api/items/metadata/jobs?preview=1", fmt.Sprintf(`{"provider":"javdb","mode":"refresh","filter":{"ids":[%d]}}`, it.ID))
 	for path, width := range map[string]int{fmt.Sprintf("/api/items/%d/cover", it.ID): 640, fmt.Sprintf("/api/items/%d/cover?size=thumb", it.ID): 360, fmt.Sprintf("/api/actors/%d/avatar", it.Actors[0].ID): 320} {
 		cfg, e := jpeg.DecodeConfig(strings.NewReader(call("GET", path, "")))
 		if e != nil || cfg.Width != width {

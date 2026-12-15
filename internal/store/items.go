@@ -132,6 +132,13 @@ func (s Store) Ingest(ctx context.Context, it model.Item, runID int64) (SaveResu
 			return result, e
 		}
 	}
+	if it.Metadata != nil && it.Origin == "JavDB" {
+		changed, err := observeFilm(ctx, tx, it.ID, it.Number, it.FilmSource(), false)
+		if err != nil {
+			return result, err
+		}
+		saved.Updated = saved.Updated || (!added && changed)
+	}
 	if !added {
 		if _, e = tx.ExecContext(ctx, "UPDATE items SET updated_at=now() WHERE id=$1", it.ID); e != nil {
 			return result, e
@@ -201,6 +208,7 @@ func (f Filter) baseWhere() (string, []any, error) {
 		args = append(args, q)
 		w += fmt.Sprintf(` AND (strpos(lower(normalized_number),lower($%[1]d))>0
  OR strpos(lower(number||' '||title),lower($%[2]d))>0
+ OR EXISTS(SELECT FROM item_metadata m WHERE m.item_id=items.id AND strpos(lower(m.title_zh),lower($%[2]d))>0)
  OR EXISTS(SELECT 1 FROM item_sources s WHERE s.item_id=items.id AND strpos(lower(s.title||' '||s.number),lower($%[2]d))>0)
  OR EXISTS(SELECT 1 FROM visible_series vs JOIN series g ON g.id=vs.series_id WHERE vs.item_id=items.id AND `+strings.ReplaceAll(seriesMatches, "$1", "$%[2]d")+`)
  OR EXISTS(SELECT 1 FROM visible_credits ia JOIN visible_names n ON n.actor_id=ia.actor_id WHERE ia.item_id=items.id AND strpos(n.normalized_name,actor_key($%[2]d))>0))`, key, len(args))
@@ -284,7 +292,7 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	if err != nil {
 		return counts, err
 	}
-	query := `SELECT id,origin,number,title, ` + coverVersion + `, items.pinned_image IS NOT NULL,
+	query := `SELECT id,origin,number,title,coalesce((SELECT title_zh FROM item_metadata WHERE item_id=items.id),''), ` + coverVersion + `, items.pinned_image IS NOT NULL,
  COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name,'favorite',a.favorite,'avatar_version',` + avatarVersion + `) ORDER BY ia.position,a.id)
  FROM visible_credits ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id),'[]'),source_url,
  ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.magnet_rank,l.id),
@@ -337,7 +345,7 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	for rows.Next() {
 		var it model.Item
 		var cast, links, sources, groups []byte
-		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &it.CoverVersion, &it.CoverLocked, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.SeriesLocked, &groups, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
+		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &it.TitleZH, &it.CoverVersion, &it.CoverLocked, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.SeriesLocked, &groups, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
 			return counts, err
 		}
 		if err = json.Unmarshal(groups, &it.Series); err != nil {

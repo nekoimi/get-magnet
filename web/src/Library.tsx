@@ -54,6 +54,7 @@ import { CollectionViews, useBookmarks } from "./Bookmarks";
 import { Cover, CoverPreview, ImageJob, useCards } from "./Images";
 import { Favorite, Avatar } from "./ActorActions";
 import { openActor, actorOrigin, restoreScroll } from "./lib/actorRoute";
+import { FilmMetadata, FilmHeading, FilmJobs, filmTitle } from "./FilmMetadata";
 import { ActorPicker } from "./ActorEditor";
 
 const ImageManager = lazy(() =>
@@ -380,7 +381,8 @@ export function Library({
               if (!prev) return prev;
               const updated = r.items.find((it) => it.id === prev.id);
               return updated &&
-                (updated.cover_version !== prev.cover_version ||
+                (updated.title_zh !== prev.title_zh ||
+                  updated.cover_version !== prev.cover_version ||
                   updated.cover_locked !== prev.cover_locked)
                 ? updated
                 : prev;
@@ -491,6 +493,11 @@ export function Library({
       role="group"
       aria-label={chosen.length ? "所选影片操作" : "资料库操作"}
     >
+      <FilmJobs
+        filter={filter}
+        ids={chosen.map((it) => it.id)}
+        refresh={refresh}
+      />
       <ImageJob
         configured={configured}
         filter={filter}
@@ -875,10 +882,10 @@ export function Library({
                       <div className="px-3 pb-3 grid grid-cols-1 gap-2">
                         <button
                           className="text-left hover:text-link font-medium line-clamp-2 break-words"
-                          title={it.title}
+                          title={filmTitle(it)}
                           onClick={() => details(it)}
                         >
-                          {it.title}
+                          {filmTitle(it)}
                         </button>
                         <CastPreview
                           item={it}
@@ -976,13 +983,13 @@ export function Library({
                       <TableCell>
                         <button
                           className="w-full text-left block truncate hover:text-link"
-                          title={it.title}
+                          title={filmTitle(it)}
                           onClick={() => details(it)}
                         >
                           <span className="block md:hidden font-mono text-link text-xs">
                             {it.number} · {it.category_name} · {origins(it)}
                           </span>
-                          {it.title}
+                          {filmTitle(it)}
                         </button>
                         <SeriesPreview
                           item={it}
@@ -1126,7 +1133,7 @@ export function Library({
                   </span>
                   {bookmarks.button(item, true)}
                 </div>
-                <h2>{item.title}</h2>
+                <FilmHeading item={item} />
                 <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-4 sm:gap-6 items-start">
                   <div className="grid grid-cols-1 justify-items-end gap-1 [&_img]:max-h-80">
                     <CoverPreview item={item} full />
@@ -1236,6 +1243,16 @@ export function Library({
                     </section>
                   </div>
                 </div>
+                <FilmMetadata
+                  key={item.id}
+                  item={item}
+                  version={version}
+                  refresh={() => {
+                    returnToItem();
+                    retry((v) => v + 1);
+                    refresh();
+                  }}
+                />
                 <section aria-label="出演演员" className="border-y py-3">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
                     <strong>演员 · {item.actors.length} 人</strong>
@@ -1563,7 +1580,9 @@ export function Library({
                       >
                         <option value="missing">仅补全缺失属性</option>
                         {magnetSource?.key === "javdb" && (
-                          <option value="history">历史资料综合补全（每批 200 条）</option>
+                          <option value="history">
+                            历史资料综合补全（每批 200 条）
+                          </option>
                         )}
                         <option value="failed">重试失败资料</option>
                         <option value="all">重新检查全部资料</option>

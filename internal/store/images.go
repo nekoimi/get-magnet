@@ -12,7 +12,7 @@ import (
 )
 
 const avatarChoice = ` FROM visible_avatars v WHERE v.actor_id=a.id AND asset_id IS NOT NULL
- ORDER BY (provider='avbase') DESC,succeeded_at DESC NULLS LAST,asset_id DESC,provider,source_url LIMIT 1`
+ ORDER BY (provider='avbase') DESC,(provider='gfriends'),succeeded_at DESC NULLS LAST,asset_id DESC,provider,source_url LIMIT 1`
 const avatarSelect = "SELECT asset_id" + avatarChoice
 const legacyChoice = ` FROM visible_sources src WHERE src.actor_id=a.id AND src.avatar IS NOT NULL
  ORDER BY synced_at DESC NULLS LAST,id LIMIT 1`
@@ -48,6 +48,8 @@ const AvatarJob = "avatar_backfill"
 const CoverJob = "cover_backfill"
 
 type ImageRequest struct {
+	Preview     string      `json:"preview"`
+	Gfriends    bool        `json:"-"`
 	AVBaseOnly  bool        `json:"-"`
 	FromBinding bool        `json:"-"`
 	Scope       string      `json:"scope"`
@@ -81,6 +83,9 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 			source = "avbase"
 		} else {
 			available += ` OR EXISTS(SELECT FROM visible_sources src WHERE src.actor_id=a.id AND src.source='javdb')`
+		}
+		if req.Gfriends {
+			available += " OR " + gfAvailable
 		}
 		targets = "SELECT a.id,a.favorite AS priority " + where + " AND (" + available + ")"
 		version = avatarVersion
@@ -129,7 +134,15 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 	bind := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
 	refresh := false
 	switch req.Scope {
+	case "selected_missing":
+		if kind != AvatarJob || len(req.IDs) == 0 || len(req.IDs) > 100 {
+			return 0, errors.New("请选择本页演员")
+		}
+		targets += " AND a.id=ANY(" + bind(pq.Array(req.IDs)) + "::bigint[]) AND NOT a.maintenance_paused AND " + version + "=0"
 	case "missing", "current", "favorites":
+		if kind == AvatarJob {
+			targets += " AND NOT a.maintenance_paused"
+		}
 		targets += " AND " + version + "=0"
 		if req.Scope == "favorites" {
 			if kind == AvatarJob {
@@ -303,7 +316,11 @@ func recordObservation(ctx context.Context, tx *sql.Tx, o ImageObservation, dela
 
 func registerAsset(ctx context.Context, tx *sql.Tx, asset media.Asset) (int64, error) {
 	var assetID int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO media_assets(sha256,width,height,size_bytes) VALUES($1,$2,$3,$4)
- ON CONFLICT(sha256) DO UPDATE SET size_bytes=excluded.size_bytes RETURNING id`, asset.Hash, asset.Width, asset.Height, asset.Size).Scan(&assetID)
+	var dhash any
+	if asset.HasDHash {
+		dhash = asset.DHash
+	}
+	err := tx.QueryRowContext(ctx, `INSERT INTO media_assets(sha256,width,height,size_bytes,dhash) VALUES($1,$2,$3,$4,$5)
+ ON CONFLICT(sha256) DO UPDATE SET size_bytes=excluded.size_bytes,dhash=coalesce(excluded.dhash,media_assets.dhash) RETURNING id`, asset.Hash, asset.Width, asset.Height, asset.Size, dhash).Scan(&assetID)
 	return assetID, err
 }

@@ -202,11 +202,17 @@ export function ImageJob({
     [busy, pending] = useState(false),
     [error, warn] = useState(""),
     [scope, choose] = useState("missing");
+  const [report, preview] = useState<{
+    counts: Record<string, number>;
+    revision: string;
+  }>();
   const noun = avatar ? "头像" : "封面";
   const label = single
     ? "重新获取" + noun
     : ids.length
-      ? "刷新所选" + noun
+      ? avatar
+        ? "补全所选头像 (" + ids.length + ")"
+        : "刷新所选" + noun
       : "补全" + noun;
   async function enqueue() {
     pending(true);
@@ -216,7 +222,10 @@ export function ImageJob({
         avatar ? "/actors/avatars" : "/items/covers",
         {
           scope,
-          ...(scope === "selected" || scope === "candidates"
+          preview: report?.revision,
+          ...(scope === "selected" ||
+          scope === "selected_missing" ||
+          scope === "candidates"
             ? { ids }
             : scope === "current"
               ? { filter, actors }
@@ -238,7 +247,14 @@ export function ImageJob({
         variant={single ? "link" : "outline"}
         size={single ? "sm" : "default"}
         onClick={() => {
-          choose(ids.length ? "selected" : "missing");
+          preview(undefined);
+          choose(
+            ids.length
+              ? avatar && !single
+                ? "selected_missing"
+                : "selected"
+              : "missing",
+          );
           warn("");
           show(true);
         }}
@@ -257,14 +273,24 @@ export function ImageJob({
           <div className="p-6 grid gap-4">
             {ids.length ? (
               <p>
-                重新获取
-                {single ? "当前记录" : "选中的 " + ids.length + " 部影片"}的
-                {noun}。
+                {avatar && !single
+                  ? "仅补全所选 " + ids.length + " 位演员缺失的头像。"
+                  : "重新获取" +
+                    (single ? "当前记录" : "选中的 " + ids.length + " 部影片") +
+                    "的" +
+                    noun +
+                    "。"}
               </p>
             ) : (
               <label className="field">
                 补全范围
-                <select value={scope} onChange={(e) => choose(e.target.value)}>
+                <select
+                  value={scope}
+                  onChange={(e) => {
+                    preview(undefined);
+                    choose(e.target.value);
+                  }}
+                >
                   <option value="missing">全库 · 仅缺少{noun}</option>
                   <option value="current">当前筛选结果 · 仅缺少{noun}</option>
                   <option value="favorites">我的收藏 · 仅缺少{noun}</option>
@@ -273,6 +299,54 @@ export function ImageJob({
                 </select>
               </label>
             )}
+            {avatar &&
+              !single &&
+              ["missing", "current", "favorites", "selected_missing"].includes(
+                scope,
+              ) && (
+                <div className="bg-muted/50 p-3 grid gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={async () => {
+                      pending(true);
+                      warn("");
+                      try {
+                        preview(
+                          await api("/actors/avatars/preview", {
+                            scope,
+                            ids,
+                            actors,
+                          }),
+                        );
+                      } catch (e) {
+                        warn(message(e));
+                      } finally {
+                        pending(false);
+                      }
+                    }}
+                  >
+                    预览 Gfriends 匹配
+                  </Button>
+                  {report && (
+                    <div className="grid grid-cols-2 text-sm gap-1">
+                      {Object.entries({
+                        auto: "可自动补图",
+                        review: "待确认",
+                        missing: "未命中",
+                        present: "已有头像",
+                        locked: "已锁定",
+                        paused: "已暂停",
+                      }).map(([k, v]) => (
+                        <span key={k}>
+                          {v} · {report.counts[k] || 0}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             {single && (
               <label className="flex gap-2 items-center">
                 <input
@@ -289,14 +363,14 @@ export function ImageJob({
               {scope === "candidates"
                 ? "任务完成后，重新打开图片管理即可选择来源并锁定。"
                 : avatar
-                  ? "优先使用已绑定的 AVBase 档案，其次读取 JavDB 演员主页。"
+                  ? "优先使用已绑定的 AVBase 档案，其次读取 JavDB，最后尝试已启用的 Gfriends。"
                   : "通过 JavDB 详情页核对编号，只更新封面，保留已有磁力和分类。"}
               已锁定的图片不会被覆盖。获取失败保留原图，可在执行记录中查看进度或停止。
             </p>
             {!configured && (
               <p className="text-warning">
                 {avatar
-                  ? "未配置远程浏览器，仅能读取已绑定的 AVBase 档案。"
+                  ? "未配置远程浏览器，可使用 AVBase 和已启用的 Gfriends。"
                   : "请先配置远程浏览器。"}
               </p>
             )}

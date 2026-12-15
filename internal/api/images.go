@@ -15,6 +15,7 @@ import (
 
 func (h handler) images(api *mux.Router) {
 	h.imageSettings(api)
+	h.gfriends(api)
 	for path, kind := range map[string]string{"/actors/avatars": store.AvatarJob, "/items/covers": store.CoverJob} {
 		api.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			var req store.ImageRequest

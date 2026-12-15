@@ -51,7 +51,7 @@ const dueImages = `WITH records AS (
  AND ($8::bigint=0 OR a.id=$8) AND (NOT $5 OR a.favorite)
  AND (($6 AND EXISTS(SELECT FROM visible_sources s WHERE s.actor_id=a.id AND s.source='javdb'))
  OR EXISTS(SELECT FROM actor_profile_sources p JOIN actors owner ON owner.id=p.actor_id WHERE coalesce(owner.merged_into,owner.id)=a.id
- AND p.status='bound' AND p.provider='avbase'))
+ AND p.status='bound' AND p.provider='avbase') OR ` + gfAvailable + `)
  UNION ALL
  SELECT false,i.id,i.bookmarked_at IS NOT NULL,i.created_at,$2::int FROM items i
  WHERE $4 AND $6 AND i.pinned_image IS NULL AND ($8=0 OR i.id=$8) AND (NOT $5 OR i.bookmarked_at IS NOT NULL)
@@ -161,5 +161,5 @@ func (s Store) ImageRetry(ctx context.Context, id int64, avatar bool) (string, *
 }
 
 func (s Store) LatestImageRuns(ctx context.Context) ([]model.Run, error) {
-	return s.readRuns(ctx, "WHERE kind IN ('avatar_backfill','cover_backfill') AND trigger_type IN ('schedule','maintenance') ORDER BY id DESC LIMIT 2")
+	return s.readRuns(ctx, "WHERE kind='gfriends_sync' OR (kind IN ('avatar_backfill','cover_backfill') AND trigger_type IN ('schedule','maintenance')) ORDER BY id DESC LIMIT 2")
 }

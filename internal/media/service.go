@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/nekoimi/get-magnet/internal/avatar/gfriends"
 	"image"
 	"image/jpeg"
 	_ "image/png"
@@ -18,6 +19,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -32,17 +34,23 @@ var cdn = regexp.MustCompile(`^c[0-9]+\.jdbstatic\.com$`)
 var digest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type Service struct {
+	FaceCrop atomic.Bool
 	// Hold a read lock from the first write until its database reference is committed.
 	Files     sync.RWMutex
 	Root      string
 	Transport http.RoundTripper
 }
 type Asset struct {
+	DHash               int64
+	HasDHash            bool
 	Hash                string
 	Width, Height, Size int
 }
 
 func allowed(raw string) bool {
+	if gfriends.Allowed(raw) {
+		return true
+	}
 	u, e := url.Parse(raw)
 	if e != nil || len(raw) > 2048 || u.User != nil || u.Scheme != "https" || u.RawPath != "" || u.Fragment != "" || strings.Contains(u.Path, "..") {
 		return false
@@ -61,7 +69,7 @@ func (s *Service) Fetch(ctx context.Context, raw string, avatar bool) (Asset, er
 		return Asset{}, errors.New("图片来源不支持")
 	}
 	client := http.Client{Transport: s.Transport, Timeout: 12 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) > 2 || !allowed(req.URL.String()) {
+		if gfriends.Allowed(raw) || len(via) > 2 || !allowed(req.URL.String()) {
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -135,12 +143,20 @@ func (s *Service) save(b []byte, avatar, fromSite bool) (Asset, error) {
 		d := min(rect.Dx(), rect.Dy())
 		left, top := (rect.Dx()-d)/2, (rect.Dy()-d)/2
 		rect = image.Rect(left, top, left+d, top+d)
+		if fromSite && s.FaceCrop.Load() {
+			rect = focus(src, rect)
+		}
 	}
 	full, dim, e := encode(src, rect, limit)
 	if e != nil {
 		return Asset{}, ErrInvalid
 	}
 	a := Asset{Hash: fmt.Sprintf("%x", sha256.Sum256(full)), Width: dim.X, Height: dim.Y, Size: len(full)}
+	if avatar {
+		h := difference(src, rect)
+		a.DHash = h
+		a.HasDHash = true
+	}
 	if !avatar {
 		thumb, _, e := encode(src, rect, 360)
 		if e != nil {

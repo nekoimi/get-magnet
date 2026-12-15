@@ -3,6 +3,9 @@ package model
 import "errors"
 
 type ImageSettings struct {
+	Gfriends        bool   `json:"gfriends"`
+	GfriendsDaily   bool   `json:"gfriends_daily"`
+	FaceCrop        bool   `json:"face_crop"`
 	DiscoverAvatars bool   `json:"discover_avatars"`
 	DiscoverCovers  bool   `json:"discover_covers"`
 	Enabled         bool   `json:"enabled"`

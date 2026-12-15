@@ -53,6 +53,9 @@ type LinkInfo struct {
 	Size       string `json:"size"`
 }
 type Item struct {
+	TitleZH         string              `json:"title_zh,omitempty"`
+	Metadata        FilmFields          `json:"-"`
+	Extra           map[string]string   `json:"-"`
 	CoverLocked     bool                `json:"cover_locked"`
 	CoverVersion    int64               `json:"cover_version"`
 	CoverURLs       []string            `json:"-"`

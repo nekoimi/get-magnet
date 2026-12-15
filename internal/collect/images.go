@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -43,6 +44,22 @@ func (r *Runner) EnqueueImages(ctx context.Context, kind string, req store.Image
 			return 0, nil
 		}
 		req.AVBaseOnly = r.NoImageBrowser
+	}
+	if kind == store.AvatarJob && !req.FromBinding && (req.Scope != "candidates" || req.Preview != "") {
+		idx, err := r.prepareIndex(ctx)
+		if err != nil {
+			return 0, err
+		}
+		req.Gfriends = idx != nil
+		if req.Preview != "" {
+			report, err := r.GFPreview(ctx, req, 0)
+			if err != nil {
+				return 0, err
+			}
+			if report.Revision != req.Preview {
+				return 0, store.ErrRevision
+			}
+		}
 	}
 	id, e := r.DB.EnqueueImages(ctx, kind, req, discovery)
 	if e == nil && id > 0 {
@@ -129,6 +146,14 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 	}
 	r.Media.Files.RLock()
 	defer r.Media.Files.RUnlock()
+	if run.Kind == store.AvatarJob && run.Source != "gfriends" {
+		if _, err := r.prepareIndex(ctx); err != nil {
+			return err
+		}
+	}
+	if run.Source == "gfriends" {
+		return r.gfPage(ctx, run)
+	}
 	maintenance := run.Trigger == "schedule" || run.Trigger == "maintenance"
 	candidates := run.Trigger == "candidates"
 	ids, refresh, e := r.DB.ImageTargets(ctx, run.ID)
@@ -182,12 +207,14 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		if e != nil {
 			return e
 		}
+		eligibleGF := avatar && r.GF.Status().Version != "" && run.Trigger != "change" && !candidates
 		if maintenance {
 			due, err := r.DB.ImageDue(ctx, avatar, id, !r.NoImageBrowser)
 			if err != nil {
 				return err
 			}
 			if !due {
+				eligibleGF = false
 				sources = nil
 			}
 			sources = slices.DeleteFunc(sources, func(v store.ImageSource) bool { return v.Cooling })
@@ -272,6 +299,23 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 				}
 				saved = true
 				changed = changed || o.Source.Hash != o.Asset.Hash
+			}
+		}
+		if eligibleGF && !saved {
+			c, rev, err := r.DB.GFSource(ctx, id)
+			if err == nil {
+				err = r.fetchGF(ctx, id, c, rev, true)
+				if errors.Is(err, media.ErrRestricted) || ctx.Err() != nil {
+					return err
+				}
+				if err == nil {
+					saved = true
+					changed = true
+				} else if !errors.Is(err, store.ErrImageChanged) {
+					last = err
+				}
+			} else if err != sql.ErrNoRows {
+				return err
 			}
 		}
 		switch {

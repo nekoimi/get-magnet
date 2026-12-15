@@ -40,12 +40,16 @@ const Actors = lazy(() =>
   import("./Actors").then((m) => ({ default: m.Actors })),
 );
 import { SeriesDirectory } from "./Series";
-import { Library } from "./Library";
+const Library = lazy(() =>
+  import("./Library").then((m) => ({ default: m.Library })),
+);
 const Runs = lazy(() => import("./Runs").then((m) => ({ default: m.Runs })));
 import { Categories, CategoryEditor } from "./Categories";
 const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
 import { TaskEditor } from "./TaskEditor";
 const runLabels: Record<string, string> = {
+  film_metadata: "影片资料",
+  gfriends_sync: "同步头像索引",
   profile_maintenance: "维护档案",
   profile_translation: "翻译简介",
   profile_sync: "补全档案",

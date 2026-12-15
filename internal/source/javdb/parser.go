@@ -73,6 +73,7 @@ func parseDetail(doc *goquery.Document, raw string) (model.Item, error) {
 	it.RawNumber = strings.TrimSpace(doc.Find(".movie-panel-info>div.first-block>span.value").First().Text())
 	it.Number = strings.ToUpper(it.RawNumber)
 	it.LinkDetails = map[string]model.LinkInfo{}
+	it.Metadata, it.Extra = filmFields(doc)
 	it.ActorRefs = parseActors(doc)
 	// Defer ambiguous metadata to backfill without losing the rest of the film.
 	it.SeriesRefs, _ = parseSeries(doc)

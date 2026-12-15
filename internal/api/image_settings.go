@@ -42,7 +42,7 @@ func (h handler) imageSettings(api *mux.Router) {
 			fail(w, e)
 			return
 		}
-		result(w, map[string]any{"settings": c, "stats": stats, "latest": runs, "directory": h.Runner.Media.Root, "browser": h.configured}, nil)
+		result(w, map[string]any{"settings": c, "stats": stats, "latest": runs, "directory": h.Runner.Media.Root, "browser": h.configured, "index": h.Runner.GF.Status()}, nil)
 	}).Methods("GET", "PUT")
 	api.HandleFunc("/images/maintenance", func(w http.ResponseWriter, r *http.Request) {
 		jobs, e := h.Runner.MaintainImages(r.Context(), "maintenance")

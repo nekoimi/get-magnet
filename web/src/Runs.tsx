@@ -69,6 +69,8 @@ const isImage = (r: Run) =>
   r.kind === "avatar_backfill" || r.kind === "cover_backfill";
 const isMaintenance = (r: Run) =>
   isImage(r) ||
+  r.kind === "film_metadata" ||
+  r.kind === "gfriends_sync" ||
   r.kind === "profile_sync" ||
   r.kind === "profile_translation" ||
   r.kind === "profile_maintenance" ||
@@ -78,6 +80,13 @@ const isMaintenance = (r: Run) =>
   r.kind === "actor_profile" ||
   r.kind === "actor_match";
 function Counts({ run: r }: { run: Run }) {
+  if (r.kind === "film_metadata" || r.kind === "gfriends_sync")
+    return (
+      <p>
+        已检查 {r.page}　更新 {r.updated_items}　未变化 {r.duplicates}　跳过{" "}
+        {r.skipped}　失败 {r.failed}
+      </p>
+    );
   if (isImage(r))
     return (
       <p>
@@ -411,7 +420,9 @@ export function Runs({
                 <h2>{r.task_name}</h2>
                 <p>
                   {(r.kind === "avatar_backfill"
-                    ? "AVBase / JavDB"
+                    ? r.source === "gfriends"
+                      ? "Gfriends"
+                      : "演员头像来源"
                     : r.kind === "profile_sync"
                       ? profileProviders[r.source as ProfileProvider]
                       : catalog.sources.find((s) => s.key === r.source)

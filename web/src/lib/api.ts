@@ -153,6 +153,7 @@ export type Series = SeriesSummary & {
   sources: { source: string; name: string; url: string; external_id: string }[];
 };
 export type Item = {
+ title_zh?:string;
   cover_version?: number;
   cover_locked?: boolean;
   series: SeriesSummary[];

@@ -9,8 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nekoimi/get-magnet/internal/avatar/gfriends"
 	"github.com/nekoimi/get-magnet/internal/browser"
 	"github.com/nekoimi/get-magnet/internal/media"
+	"github.com/nekoimi/get-magnet/internal/metadata"
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/source"
 	"github.com/nekoimi/get-magnet/internal/store"
@@ -22,6 +24,8 @@ type Browser interface {
 }
 
 type Runner struct {
+	GF             gfriends.Cache
+	FilmClient     metadata.Client
 	Media          *media.Service
 	NoImageBrowser bool
 	Translation    *translation.Settings
@@ -151,12 +155,15 @@ func (r *Runner) drain() {
 		r.id, r.cancel = run.ID, cancel
 		r.mu.Unlock()
 		err = r.execute(ctx, &run)
-		if err == nil && !imageJob(run.Kind) && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" && !profileJob(run.Kind) {
+		if err == nil && run.Kind != "film_metadata" && run.Kind != "gfriends_sync" && !imageJob(run.Kind) && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" && !profileJob(run.Kind) {
 			if _, e := r.DB.MatchActors(ctx, false); e != nil {
 				log.Printf("演员增量匹配失败: %v", e)
 				err = errors.New("资料已保存，演员匹配失败，请在智能整理中重新匹配")
 			}
 			if err == nil && run.Started != nil && (run.Added > 0 || run.Updated > 0) {
+				if e := r.autoTitles(ctx, run.ID); e != nil {
+					log.Printf("影片标题翻译入队失败: %v", e)
+				}
 				if _, e := r.EnqueueMaintenance(ctx, "discovery", run.ID); e != nil {
 					log.Printf("新演员维护入队失败: %v", e)
 				}
@@ -222,6 +229,12 @@ func (r *Runner) Stop(id int64) bool {
 }
 
 func (r *Runner) execute(ctx context.Context, run *model.Run) error {
+	if run.Kind == "gfriends_sync" {
+		return r.syncIndex(ctx, run)
+	}
+	if run.Kind == "film_metadata" {
+		return r.syncFilms(ctx, run)
+	}
 	if imageJob(run.Kind) {
 		return r.syncImages(ctx, run)
 	}

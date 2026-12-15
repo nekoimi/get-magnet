@@ -16,6 +16,9 @@ import { api, message, timestamp, type Run } from "@/lib/api";
 import { Schedule } from "./TaskEditor";
 
 type Policy = {
+  gfriends: boolean;
+  gfriends_daily: boolean;
+  face_crop: boolean;
   discover_avatars: boolean;
   discover_covers: boolean;
   enabled: boolean;
@@ -55,6 +58,13 @@ type Stats = {
   storage: Storage;
 };
 type Data = {
+  index?: {
+    version: string;
+    dirs: number;
+    count: number;
+    checked: string;
+    error: string;
+  };
   settings: Policy;
   directory: string;
   browser: boolean;
@@ -233,7 +243,7 @@ export default function ImageSettings() {
     say("");
   };
   async function perform(
-    action: "stats" | "save" | "maintenance" | "preview" | "cleanup",
+    action: "sync" | "stats" | "save" | "maintenance" | "preview" | "cleanup",
   ) {
     if (busy || !draft) return;
     pending(action);
@@ -261,6 +271,11 @@ export default function ImageSettings() {
           ),
         );
         success("图片设置已保存，立即生效");
+      } else if (action === "sync") {
+        const id = await api<number>("/images/gfriends/sync", {});
+        success("索引同步任务 #" + id + " 已加入队列");
+        say("同步任务 #" + id + " 已加入队列");
+        set(await api<Data>("/images/settings"));
       } else if (action === "maintenance") {
         const ids = await api<number[]>("/images/maintenance", {});
         const note = ids.length
@@ -307,6 +322,9 @@ export default function ImageSettings() {
   }
   function toggle(
     key:
+      | "gfriends"
+      | "gfriends_daily"
+      | "face_crop"
       | "avatars"
       | "covers"
       | "discover_avatars"
@@ -428,9 +446,58 @@ export default function ImageSettings() {
           disabled={!!busy}
           className="p-5 grid grid-cols-1 gap-5 min-w-0"
         >
+          <section className="grid gap-3 border-b pb-4">
+            <div className="flex gap-2 items-center justify-between">
+              <strong>演员头像来源 · Gfriends</strong>
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                disabled={!data.settings.gfriends || dirty}
+                onClick={() => perform("sync")}
+              >
+                <RiRefreshLine />
+                立即同步
+              </Button>
+            </div>
+            <p className="hint">
+              仅供技术、学术交流，禁止商业及盈利用途。姓名在本地匹配，取图时上游可见文件名。
+              <a
+                className="text-link"
+                href="https://github.com/gfriends/gfriends"
+                target="_blank"
+                rel="noreferrer"
+              >
+                查看使用条件 ↗
+              </a>
+            </p>
+            <div className="flex flex-wrap gap-4">
+              {toggle("gfriends", "启用 Gfriends")}
+              {draft.gfriends &&
+                toggle("gfriends_daily", "每日 02:15 检查更新")}
+              {toggle("face_crop", "自动头像按人脸裁剪")}
+            </div>
+            {draft.gfriends && (
+              <p className="hint">
+                {data.index?.version
+                  ? "索引 " +
+                    data.index.version.slice(0, 10) +
+                    " · " +
+                    data.index.dirs +
+                    " 个目录 · " +
+                    data.index.count +
+                    " 条映射 · " +
+                    timestamp(data.index.checked)
+                  : "保存后点击立即同步，再到演员管理预览匹配。"}
+              </p>
+            )}
+            {data.index?.error && (
+              <p className="text-warning">{data.index.error}</p>
+            )}
+          </section>
           {!data.browser && (
             <p className="text-warning">
-              远程浏览器未配置，目前仅可维护已绑定的 AVBase 头像。
+              远程浏览器未配置，可使用已绑定的 AVBase 和已启用的 Gfriends。
             </p>
           )}
           <div className="grid grid-cols-1 @4xl/settings:grid-cols-2 gap-5 @4xl/settings:gap-10">

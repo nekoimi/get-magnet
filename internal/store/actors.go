@@ -33,6 +33,8 @@ func actorWhere(f ActorFilter) (string, []any) {
 	args := []any{f.ID, strings.TrimSpace(f.Query), f.Source, f.Missing, f.Favorite, f.Unread}
 	clause := where
 	switch f.Avatar {
+	case "review":
+		clause += " AND EXISTS(SELECT FROM avatar_match_plan gm WHERE gm.actor_id=a.id AND gm.state='review') AND " + avatarVersion + "=0"
 	case "missing":
 		clause += " AND " + avatarVersion + "=0"
 	case "present":
