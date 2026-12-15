@@ -57,6 +57,7 @@ function Status({ run: r }: { run: Run }) {
 }
 const triggers: Record<string, string> = {
   manual: "手动",
+  history: "历史补全",
   discovery: "新发现",
   change: "档案更新",
   candidates: "候选图片",

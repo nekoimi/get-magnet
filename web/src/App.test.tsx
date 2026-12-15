@@ -1396,6 +1396,28 @@ test("JavDB 预置入口使用自动分类，也可切换到自定义分类", as
   });
 });
 
+test("历史资料综合补全提交独立的分批范围", async () => {
+  sessionStorage.setItem("token", "sample");
+  const { user, fetcher } = setup([], true);
+  await screen.findByText("沿海公路");
+  await user.click(screen.getByText("磁力补全"));
+  await user.selectOptions(
+    await screen.findByRole("combobox", { name: /检查范围/ }),
+    "history",
+  );
+  await screen.findByText(/仅处理导入后尚未核验/);
+  await user.click(screen.getByText("开始检查"));
+  await screen.findByText("历史记录");
+  const req = fetcher.mock.calls.find(
+    ([path]) => path === "/api/items/magnets",
+  );
+  expect(JSON.parse(String(req?.[1].body))).toEqual({
+    source: "javdb",
+    scope: "history",
+    ids: [],
+  });
+});
+
 test("单条刷新只提交选中的资料 ID", async () => {
   sessionStorage.setItem("token", "sample");
   const { user, fetcher } = setup([], true);

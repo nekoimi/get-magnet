@@ -131,15 +131,17 @@ func (s Store) SkipMagnetCheck(ctx context.Context, origin, path string, hint, c
 
 // Snapshot source identities so that queued jobs cannot drift to other items.
 func (s Store) EnqueueMagnets(ctx context.Context, key, origin, scope string, ids []int64) (int64, error) {
-	label, ok := map[string]string{"missing": "补全缺失属性", "all": "重新检查全部", "selected": "刷新选中资料", "failed": "重试失败"}[scope]
-	if !ok || len(ids) > 100 || (scope == "selected") != (len(ids) > 0) {
+	label, ok := map[string]string{"history": "历史资料综合补全", "missing": "补全缺失属性", "all": "重新检查全部", "selected": "刷新选中资料", "failed": "重试失败"}[scope]
+	if !ok || (scope == "history" && (key != "javdb" || len(ids) > 0)) || len(ids) > 100 || (scope == "selected") != (len(ids) > 0) {
 		return 0, errors.New("请选择有效的磁力检查范围")
 	}
 	var id int64
 	err := s.QueryRowContext(ctx, `INSERT INTO collection_runs(task_name,source,entry,kind,max_pages,trigger_type,status,category_mode,category_name,magnet_source_ids)
- SELECT $1,$2,'','magnet_refresh',count(*),'manual','queued','auto','自动分类',array_agg(id ORDER BY id)
- FROM item_sources WHERE origin=$3 AND ($4='all' OR ($4='selected' AND item_id=ANY($5)) OR
- ($4='missing' AND magnet_metadata_version<1) OR ($4='failed' AND magnet_failed)) HAVING count(*)>0
+ SELECT $1,$2,'','magnet_refresh',count(*),CASE WHEN $4='history' THEN 'history' ELSE 'manual' END,'queued','auto','自动分类',array_agg(id ORDER BY id)
+ FROM (SELECT id FROM item_sources WHERE origin=$3 AND ($4='all' OR ($4='selected' AND item_id=ANY($5)) OR
+ ($4='missing' AND magnet_metadata_version<1) OR ($4='failed' AND magnet_failed)
+ OR ($4='history' AND run_id IS NULL AND magnet_metadata_version<1 AND NOT magnet_failed))
+ ORDER BY id LIMIT CASE WHEN $4='history' THEN 200 END) AS batch HAVING count(*)>0
  ON CONFLICT DO NOTHING RETURNING id`, "磁力 · "+label, key, origin, scope, pq.Array(ids)).Scan(&id)
 	if err == sql.ErrNoRows {
 		return 0, errors.New("没有符合条件的资料，或已有磁力检查任务正在执行")
@@ -148,12 +150,13 @@ func (s Store) EnqueueMagnets(ctx context.Context, key, origin, scope string, id
 }
 
 type MagnetTarget struct {
-	ID                int64
+	ID, ItemID        int64
+	Primary           bool
 	Path, URL, Number string
 }
 
 func (s Store) MagnetTargets(ctx context.Context, run int64) ([]MagnetTarget, error) {
-	rows, e := s.QueryContext(ctx, `SELECT s.id,s.path,s.url,i.normalized_number
+	rows, e := s.QueryContext(ctx, `SELECT s.id,s.item_id,i.path=s.path AND i.origin=s.origin,s.path,s.url,i.normalized_number
  FROM collection_runs r CROSS JOIN LATERAL unnest(r.magnet_source_ids) AS x(sid)
  JOIN item_sources s ON s.id=x.sid JOIN items i ON i.id=s.item_id WHERE r.id=$1 ORDER BY s.id`, run)
 	if e != nil {
@@ -163,7 +166,7 @@ func (s Store) MagnetTargets(ctx context.Context, run int64) ([]MagnetTarget, er
 	var targets []MagnetTarget
 	for rows.Next() {
 		var t MagnetTarget
-		if e = rows.Scan(&t.ID, &t.Path, &t.URL, &t.Number); e != nil {
+		if e = rows.Scan(&t.ID, &t.ItemID, &t.Primary, &t.Path, &t.URL, &t.Number); e != nil {
 			return nil, e
 		}
 		targets = append(targets, t)

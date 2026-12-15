@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
@@ -277,23 +276,18 @@ func TestIntegration(t *testing.T) {
 			t.Fatal(state, err)
 		}
 	}
-	_, err = db.Exec(`CREATE TABLE magnets AS SELECT 7 id,'JavDB' origin,'legacy' number,'示例' title,'actor' actress0,'https://javdb.com' raw_url_host,'/v/sample' raw_url_path,'magnet:?xt=urn:btih:2222222222222222222222222222222222222222' optimal_link,'[]' links,timestamp '2024-12-31 23:59:59' created_at,0 status`)
+	// The dual-database import is exercised in internal/legacy. Keep a
+	// historical source here for the API date, identity and backfill checks.
+	loc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"新增 1", "重复 1"} {
-		var b bytes.Buffer
-		if err = db.Import(ctx, &b, runner.Sources); err != nil || !strings.Contains(b.String(), expected) {
-			t.Fatal(err, b.String())
-		}
+	if _, err = db.Save(ctx, model.Item{Origin: "JavDB", Number: "legacy", Title: "示例", URL: "https://javdb.com/v/sample", ActorRefs: []model.ActorRef{{Name: "actor"}}, Links: []string{"magnet:?xt=urn:btih:2222222222222222222222222222222222222222"}, Created: time.Date(2024, 12, 31, 23, 59, 59, 0, loc)}, 0); err != nil {
+		t.Fatal(err)
 	}
-	var status int
 	day := call("GET", "/api/items?q=legacy&from=2024-12-31&until=2024-12-31", "")
 	if !strings.Contains(day, "LEGACY") {
 		t.Fatal("legacy timestamp shifted to another day", day)
-	}
-	if err = db.QueryRow("SELECT status FROM magnets WHERE id=7").Scan(&status); err != nil || status != 0 {
-		t.Fatal(err, status)
 	}
 	if _, err = db.Save(ctx, model.Item{Origin: "JavDB", URL: "https://javdb.com/v/sample", Number: "ABC-01", Title: "other", Links: result.Data.Items[0].Links}, 0); err != store.ErrConflict {
 		t.Fatal(err)

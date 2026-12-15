@@ -258,9 +258,11 @@ export function Library({
     [fallback, manual] = useState("");
   const [moving, move] = useState<number[]>([]);
   const [magnetIDs, setMagnetIDs] = useState<number[]>([]);
+  const [magnetScope, setMagnetScope] = useState("missing");
   const magnetSource = catalog.sources.find((s) => s.auto_category);
   function checkMagnets(ids: number[]) {
     setMagnetIDs(ids);
+    setMagnetScope("missing");
     details(undefined);
     open("magnets");
   }
@@ -1554,14 +1556,22 @@ export function Library({
                   ) : (
                     <label className="field">
                       检查范围
-                      <select name="scope" defaultValue="missing">
+                      <select
+                        name="scope"
+                        value={magnetScope}
+                        onChange={(e) => setMagnetScope(e.target.value)}
+                      >
                         <option value="missing">仅补全缺失属性</option>
+                        {magnetSource?.key === "javdb" && (
+                          <option value="history">历史资料综合补全（每批 200 条）</option>
+                        )}
                         <option value="failed">重试失败资料</option>
                         <option value="all">重新检查全部资料</option>
                       </select>
                       <span className="hint">
-                        范围覆盖全库 {magnetSource?.name}{" "}
-                        来源，不受当前筛选条件影响。
+                        {magnetScope === "history"
+                          ? "仅处理导入后尚未核验磁力的 JavDB 来源。同步补全演员、系列和封面地址，保留手动关联。开启「新影片封面」后会另行下载。失败项可单独重试。"
+                          : `范围覆盖全库 ${magnetSource?.name} 来源，不受当前筛选条件影响。`}
                       </span>
                     </label>
                   )}

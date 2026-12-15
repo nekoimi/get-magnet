@@ -104,7 +104,9 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 		args = a
 		targets = `SELECT id,bookmarked_at IS NOT NULL AS priority FROM items` + where + ` AND EXISTS(SELECT FROM item_sources src WHERE src.item_id=items.id AND src.origin='JavDB'`
 		if discovery > 0 {
-			targets += " AND src.run_id=$1"
+			targets += ` AND (src.run_id=$1 OR EXISTS(
+ SELECT FROM collection_runs r WHERE r.id=$1 AND r.kind='magnet_refresh' AND r.trigger_type='history'
+ AND src.id=ANY(r.magnet_source_ids) AND src.last_checked_at>=r.started_at AND cardinality(src.cover_urls)>0))`
 			args = append(args, discovery)
 		}
 		targets += ")"

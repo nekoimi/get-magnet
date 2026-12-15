@@ -202,7 +202,7 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 			var asset media.Asset
 			var raw string
 			var err error
-			direct := v.Cover && run.Trigger == "discovery" && len(v.URLs) > 0
+			direct := v.Cover && !refresh && len(v.URLs) > 0
 			if direct {
 				asset, raw, err = r.downloadImage(ctx, model.ImageHints{URLs: v.URLs}, false, v.URL)
 			}

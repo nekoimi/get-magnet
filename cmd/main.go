@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/nekoimi/get-magnet/internal/collect"
 	"github.com/nekoimi/get-magnet/internal/config"
 	"github.com/nekoimi/get-magnet/internal/db"
+	"github.com/nekoimi/get-magnet/internal/legacy"
 	"github.com/nekoimi/get-magnet/internal/media"
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/pkg/jwt"
@@ -37,13 +39,43 @@ func main() {
 
 func run() error {
 	check := flag.Bool("check-numbers", false, "report duplicate catalog numbers without applying migrations")
-	legacy := flag.Bool("import-legacy", false, "import magnets without starting the server")
+	preflight := flag.Bool("check-legacy", false, "inspect the legacy JavDB snapshot without writes")
+	migrate := flag.Bool("import-legacy", false, "import JavDB from LEGACY_DB_DSN to a fresh DB_DSN")
+	verify := flag.Bool("verify-legacy", false, "compare the imported JavDB library to the old database")
 	flag.Parse()
 	loc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		return err
 	}
 	time.Local = loc
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	var mode legacy.Mode
+	for action, enabled := range map[legacy.Mode]bool{legacy.Check: *preflight, legacy.Import: *migrate, legacy.Verify: *verify} {
+		if enabled {
+			if mode != "" || *check {
+				return errors.New("一次只能指定一种迁移或检查命令")
+			}
+			mode = action
+		}
+	}
+	if mode != "" {
+		old, target := os.Getenv("LEGACY_DB_DSN"), os.Getenv("DB_DSN")
+		if old == "" || target == "" || old == target {
+			return errors.New("请分别配置 LEGACY_DB_DSN（只读旧库）和 DB_DSN（独立新库）")
+		}
+		src, err := sql.Open("postgres", old)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		dst, err := sql.Open("postgres", target)
+		if err != nil {
+			return err
+		}
+		defer dst.Close()
+		return legacy.Run(ctx, mode, src, dst, filepath.Join("data", "migration", string(mode)))
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -65,8 +97,6 @@ func run() error {
 	data := store.Store{DB: engine.DB().DB}
 	sources := source.NewRegistry(javdb.Source{})
 	seed := model.Task{Name: "JavDB · 有码磁力", Source: "javdb", URL: javdb.Default, Pages: 3, Cron: cfg.LegacyCron}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 	// Only the active instance may mark abandoned runs and launch new ones.
 	conn, err := data.Conn(ctx)
 	if err != nil {
@@ -82,9 +112,6 @@ func run() error {
 	}
 	if err = data.Init(seed); err != nil {
 		return err
-	}
-	if *legacy {
-		return data.Import(ctx, os.Stdout, sources)
 	}
 	translator, err := translation.Open(ctx, data, cfg.Secret, cfg.LegacyTranslation)
 	if err != nil {

@@ -52,6 +52,7 @@ func (r *Runner) refreshMagnets(ctx context.Context, run *model.Run, src source.
 		return e
 	}
 	defer closeTab()
+	history := run.Trigger == "history"
 	for _, target := range targets {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -79,9 +80,26 @@ func (r *Runner) refreshMagnets(ctx context.Context, run *model.Run, src source.
 			it.Path = target.Path
 			it.CategoryMode = "auto"
 			it.RefreshSourceID = target.ID
+			// Historical series must respect manual locks and prior verification.
+			refs := it.SeriesRefs
+			if history {
+				it.SeriesRefs = nil
+			}
 			var res store.SaveResult
 			res, err = r.DB.Ingest(ctx, it, run.ID)
 			if err == nil {
+				if history {
+					changed, e := r.historyMetadata(ctx, target, it, refs)
+					if e != nil {
+						if !errors.Is(e, store.ErrActorMismatch) {
+							return e
+						}
+						if len(run.Errors) < 10 {
+							run.Errors = append(run.Errors, fmt.Sprintf("%s · %v", target.Number, e))
+						}
+					}
+					res.Updated = res.Updated || changed
+				}
 				countMagnets(run, res)
 				if res.Updated {
 					run.Updated++
@@ -91,7 +109,7 @@ func (r *Runner) refreshMagnets(ctx context.Context, run *model.Run, src source.
 			}
 		}
 		if err != nil {
-			if errors.Is(err, model.ErrNoMagnets) {
+			if errors.Is(err, model.ErrNoMagnets) && !history {
 				run.Skipped++
 			} else {
 				if e = r.DB.MagnetFailed(ctx, src.Info().Name, target.Path); e != nil {
@@ -108,5 +126,32 @@ func (r *Runner) refreshMagnets(ctx context.Context, run *model.Run, src source.
 			return e
 		}
 	}
+	if history && r.Media != nil {
+		// Queue the cover URLs already observed in this batch. As with collection,
+		// the image settings decide whether to download newly discovered covers.
+		if _, err := r.EnqueueImages(ctx, store.CoverJob, store.ImageRequest{Scope: "missing"}, run.ID); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func (r *Runner) historyMetadata(ctx context.Context, t store.MagnetTarget, it model.Item, refs []model.SeriesRef) (bool, error) {
+	var changed bool
+	if refs != nil {
+		target := store.SeriesTarget{ItemID: t.ItemID, SourceID: t.ID, Number: t.Number, URL: t.URL}
+		var err error
+		changed, err = r.DB.BackfillSeries(ctx, target, it.SourceKey, refs)
+		if err != nil {
+			return false, err
+		}
+	}
+	// BackfillCast reconciles provisional names with the film's primary source.
+	if !t.Primary || len(it.ActorRefs) == 0 {
+		return changed, nil
+	}
+	it.ID = t.ItemID
+	it.Number = t.Number
+	linked, err := r.DB.BackfillCast(ctx, it)
+	return changed || linked, err
 }

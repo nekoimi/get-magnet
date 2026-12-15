@@ -21,6 +21,15 @@ func (s Store) Init(seed model.Task) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err = InitTx(tx, seed); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// InitTx allows the offline importer to roll back schema and data together.
+func InitTx(tx *sql.Tx, seed model.Task) error {
+	var err error
 	if _, err = tx.Exec(`SELECT pg_advisory_xact_lock(72840502);
  CREATE TABLE IF NOT EXISTS schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return err
@@ -63,7 +72,7 @@ func (s Store) Init(seed model.Task) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func seedTask(tx *sql.Tx, t model.Task) error {

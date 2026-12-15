@@ -20,7 +20,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/get-magnet ./cmd
 FROM alpine:3.23
 RUN apk add --no-cache ca-certificates tzdata && adduser -D get-magnet
 WORKDIR /workspace
-RUN mkdir -p /workspace/data/images && chown get-magnet /workspace/data/images
+RUN mkdir -p /workspace/data/images /workspace/data/migration && chown get-magnet /workspace/data/images /workspace/data/migration
 COPY --from=builder /out/get-magnet /usr/local/bin/get-magnet
 USER get-magnet
 ENV TZ=Asia/Shanghai

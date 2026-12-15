@@ -14,7 +14,7 @@ get-magnet 是一个 Go 1.26 采集服务，模块路径沿用 `github.com/nekoi
 - `internal/db` 保留 xorm 管理员表。资料与采集记录使用同一 PostgreSQL 连接池，建表 SQL 见 `internal/store/migrations/`。
 - `internal/store/actors.go` 管理演员档案，`item_actors.go` 负责资料关联和历史补全。资料检索和 CSV 导出共用关联表，`items.actors` 仅保存原始文本。`item_sources` 和 `item_links` 记录全局编号下的来源与链接，`item_source_actors` 保留原始出演证据。
 - `internal/store/matching.go` 与 `match.sql` 负责候选匹配。站点身份和演员关联保留在原档案，业务查询通过 `visible_sources`、`visible_credits` 读取合并后的结果。新来源只有在能确认原始出演列表完整时才能标记 `CompleteCast`。
-- `internal/store/import.go` 为按需执行的旧表导入。详见 [旧数据导入与回滚](docs/guide.md#旧数据导入与回滚)。
+- `internal/legacy/` 负责只读预检、JavDB 双库导入及迁移核对。详见 [旧数据导入与回滚](docs/guide.md#旧数据导入与回滚)。
 - `web/` 是仓库内的 React、TypeScript、Vite 项目，使用 shadcn/ui、Tailwind CSS v4 和 Remix Icon。生产资源由 Go 嵌入。
 
 ## 构建与测试

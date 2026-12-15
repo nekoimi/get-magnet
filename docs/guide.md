@@ -236,13 +236,37 @@ docker compose -f docker-compose.example.yaml up -d --build
 
 ## 旧数据导入与回滚
 
-新版复用管理员表，另建资料、分类、采集任务和执行记录表。启动时不会自动导入旧表，也不会修改旧下载状态。
+适用于旧版 PostgreSQL 的 `admin`、`magnets`、`migrates` 三表库。新版 `-import-legacy` 只将 JavDB 资料及有效管理员导入独立新库。已使用 `items` 表的单体服务请走[原库升级](#升级已有单体版本)。
 
-1. 备份原数据库和配置，先在副本演练。正式切换前停用旧采集和下载调度。
-2. 确认旧 `magnets` 表与 master 字段一致，`links` 为 JSON 字符串数组。无时区的时间按上海时间解释，带时区的时间保留原时刻。原部署使用其他时区时，先核对 [导入 SQL](../internal/store/import.go) 和跨日记录。
-3. 停用服务后，在目标库配置下运行 `go run ./cmd -import-legacy`。容器部署使用 `docker compose -f docker-compose.example.yaml run --rm get-magnet -import-legacy`。命令按原 ID 顺序导入，可重复运行，已有记录不会被覆盖。
-4. 核对新增、补充、重复和待核对数量，按旧 ID 检查异常，抽查时间和优选链接。使用专用 Profile 试采一页，验证重复采集、人工确认、停止和标签页回收。
-5. 回滚前导出新增资料，停止新版，恢复升级前备份、原构建与配置。新数据不会回写到旧表。如需禁用下载，保持旧调度关闭。
+1. 先用备份演练，正式迁移前停掉旧采集和下载调度并取得最终快照。备份脚本可能包含删表语句，只恢复到独立空库。给旧库账号授予连接、模式访问及 `admin`、`magnets` 两表查询权限。
+2. 准备另一个空数据库。示例 Compose 的 `DB_DSN` 指向新库，配置新的 `JWT_SECRET`，先不要启动服务。将旧库只读连接设为当前终端的 `LEGACY_DB_DSN` 环境变量，仅传给一次性命令。两端地址都要能从容器内访问。
+3. 按顺序执行以下命令，每一步成功并核对报告后再继续。已有部署请使用实际 Compose 文件名及项目名。
+
+```sh
+docker compose -f docker-compose.example.yaml build get-magnet
+docker compose -f docker-compose.example.yaml run --rm -e LEGACY_DB_DSN get-magnet -check-legacy
+docker compose -f docker-compose.example.yaml run --rm -e LEGACY_DB_DSN get-magnet -import-legacy
+docker compose -f docker-compose.example.yaml run --rm -e LEGACY_DB_DSN get-magnet -verify-legacy
+docker compose -f docker-compose.example.yaml run --rm --entrypoint cat get-magnet data/migration/verify/summary.json
+docker compose -f docker-compose.example.yaml run --rm --entrypoint cat get-magnet data/migration/verify/rejected.csv
+```
+
+本地执行时设置 `DB_DSN`、`LEGACY_DB_DSN` 两个环境变量，使用 `go run ./cmd -check-legacy`、`go run ./cmd -import-legacy`、`go run ./cmd -verify-legacy`。迁移命令不读取 YAML，不启动 HTTP、定时任务或浏览器。`-check-numbers` 仅用于已有 `items` 表的升级。
+
+### 如何核对
+
+- 预检和验证使用只读事务。检测到目标库已有旧表、正在运行的实例或不匹配的管理员时中止。首次导入在一个事务里建表、复制有效管理员的用户名和密码哈希、批量导入并核对。管理员 ID 由新库生成，先前的登录会话不沿用。
+- 只读快照按采集时间和旧 ID 排序。时间不带时区时按上海时间解释。相同标准编号保留最早标题、采集时间及最晚更新时间，合并站点来源、演员和磁力。同一来源路径指向不同编号时，后出现的冲突行待核对。
+- 必须有编号、标题、JavDB 详情地址和有效 BTIH 磁力。优选无效时取候选中第一条有效磁力，按哈希去重。单独的 ed2k 链接不导入。演员姓名按英文逗号拆分为待补全档案。影片初始归入「未分类」，不复制旧下载状态，不触发收藏提醒。
+- 报告目录为 `data/migration/{check,import,verify}/`，示例 Compose 使用 `migration` 命名卷。每种命令更新自己的报告。检查 `summary.json` 的 `total = javdb + excluded`，以及 `javdb = records.csv 数据行数 + rejected.csv 数据行数`。多条记录可指向同一影片。预检映射不含新 ID，导入及验证会写入新影片和来源 ID。报告不包含密码、标题和磁力。
+- 待核对行会单独列出，其他有效行仍可提交。验收要求验证报告的 `status` 为 `verified`、`verified_items = items`，并确认每条排除原因。校验比较管理员、影片字段、时间、来源、演员、优选及所有有效链接。异常退出或报告停在 `pending` 时，先验证目标库。事务未提交可重新运行。已完整导入时再次导入只核对，不覆盖。源数据变更或需要修正异常时，使用新的空目标库重演。
+- 验证应在切换、补全或手工编辑之前执行。确认后移除旧库连接变量，启动新版并用原管理员账号登录。回滚时先停新版、单独保留切换后新增的数据，再恢复旧服务配置和原库。新资料不会反向写入旧库。
+
+### 分批补全历史资料
+
+在「资料库 → 磁力补全 → 历史资料综合补全」手动提交，每批最多 200 个尚未核验磁力且没有失败标记的 JavDB 历史来源。执行记录可查看进度或停止，再次提交会选取下一批。优先使用此入口，普通磁力刷新成功的来源不会再进入历史批次。
+
+同一次详情访问核对编号并提取磁力、分类依据、演员、系列和封面地址。手动关联和已锁定分类保持不变，无法核实的演员继续待补全。开启图片设置的「新影片封面」时，批次结束后将缺失封面另行入队，先尝试已提取的地址。图片直连失败时可能再次访问详情页。磁力检查失败可用「重试失败资料」，仍缺的演员、系列和封面可分别在原有入口补全。
 
 ## 验证
 
