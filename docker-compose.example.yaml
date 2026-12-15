@@ -1,20 +1,63 @@
 services:
   get-magnet:
-    build: .
+    # 生产环境建议在 .env 中固定已发布的版本或镜像摘要。
+    image: "${GET_MAGNET_IMAGE:-ghcr.io/nekoimi/get-magnet:latest}"
     restart: unless-stopped
+    stop_grace_period: 60s
+
+    # 默认仅允许宿主机访问，由宿主机上的 HTTPS 反向代理转发。
     ports:
-      - "127.0.0.1:8093:8093"
+      - "${BIND_IP:-127.0.0.1}:${HOST_PORT:-8093}:8093"
+
+    environment:
+      APP_ENV: prod
+      TZ: Asia/Shanghai
+      PORT: "8093"
+      IMAGE_DIR: /workspace/data/images
+      DB_DSN: "${DB_DSN:?请配置 PostgreSQL 连接串 DB_DSN}"
+      JWT_SECRET: "${JWT_SECRET:?请配置签名密钥 JWT_SECRET}"
+      # 仅初始化空库时需要，迁移或已有管理员时留空。
+      GET_MAGNET_ADMIN_PASSWORD: "${GET_MAGNET_ADMIN_PASSWORD:-${SCRAPIO_ADMIN_PASSWORD:-}}"
+      CLOAK_MANAGER_URL: "${CLOAK_MANAGER_URL:-}"
+      CLOAK_PROFILE_ID: "${CLOAK_PROFILE_ID:-}"
+      CLOAK_AUTH_TOKEN: "${CLOAK_AUTH_TOKEN:-}"
+      COLLECT_AUTO_CONFIRM_AGE: "${COLLECT_AUTO_CONFIRM_AGE:-false}"
+
+    # 图片和迁移报告需跨容器保留。旧库连接仅在迁移时通过 run -e 传入。
     volumes:
       - images:/workspace/data/images
       - migration:/workspace/data/migration
-    environment:
-      DB_DSN: ${DB_DSN:?set DB_DSN}
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
-      GET_MAGNET_ADMIN_PASSWORD: ${GET_MAGNET_ADMIN_PASSWORD:-${SCRAPIO_ADMIN_PASSWORD:-}}
-      CLOAK_MANAGER_URL: ${CLOAK_MANAGER_URL:-}
-      CLOAK_PROFILE_ID: ${CLOAK_PROFILE_ID:-}
-      CLOAK_AUTH_TOKEN: ${CLOAK_AUTH_TOKEN:-}
-      COLLECT_AUTO_CONFIRM_AGE: ${COLLECT_AUTO_CONFIRM_AGE:-false}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    cpus: "${CPU_LIMIT:-2.0}"
+    mem_limit: "${MEMORY_LIMIT:-1g}"
+    pids_limit: 256
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8093/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+    # 标准输出和错误输出由 Docker 轮转，保留数量包含当前日志文件。
+    logging:
+      driver: json-file
+      options:
+        max-size: "${LOG_MAX_SIZE:-20m}"
+        max-file: "${LOG_MAX_FILE:-5}"
+        compress: "true"
+
 volumes:
   images:
   migration:

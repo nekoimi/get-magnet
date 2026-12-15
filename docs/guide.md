@@ -208,13 +208,23 @@ go run ./cmd
 | `CLOAK_AUTH_TOKEN` | 可选的 Manager API 令牌 |
 | `COLLECT_AUTO_CONFIRM_AGE` | 对应 YAML 的 `collect.auto_confirm_age`，默认 `false`。仅用于已授权的专用 Profile |
 
-[Compose 示例](../docker-compose.example.yaml) 通过环境变量配置，使用根目录的 [Dockerfile](../Dockerfile) 构建。镜像只运行 get-magnet，数据库与远程浏览器由外部提供。
+### 生产部署
+
+[Compose 配置](../docker-compose.example.yaml) 运行一个 get-magnet 实例，PostgreSQL 和 CloakBrowser Manager 由外部提供。将 [.env.example](../.env.example) 复制为同目录的 `.env`，限制为仅部署用户可读写。设置容器可访问的 `DB_DSN` 和持久保存的 `JWT_SECRET`。首次初始化空库时设置管理员密码。已有账号可留空，旧三表库请先执行[旧数据导入](#旧数据导入与回滚)。
+
+默认镜像为 `ghcr.io/nekoimi/get-magnet:latest`。生产部署建议将 `GET_MAGNET_IMAGE` 设为已发布的完整版本引用或摘要。工作流只在手动触发后发布镜像。需要使用尚未发布的本地代码时，可执行 `docker build -t get-magnet:local .`，并设置 `GET_MAGNET_IMAGE=get-magnet:local`，跳过下面的拉取步骤。
 
 ```sh
-docker compose -f docker-compose.example.yaml up -d --build
+docker compose -f docker-compose.example.yaml config --quiet
+docker compose -f docker-compose.example.yaml pull get-magnet
+docker compose -f docker-compose.example.yaml up -d --wait
+docker compose -f docker-compose.example.yaml logs --tail=100 -f get-magnet
 ```
 
-默认绑定本机 8093。生产环境通过 HTTPS 反向代理访问，检查 `/healthz` 和管理员登录。Manager 返回的 CDP WebSocket 地址需能从容器直连，浏览器空闲回收由 Manager 负责。
+- `BIND_IP` 和 `HOST_PORT` 默认发布到 `127.0.0.1:8093`，容器内固定监听 8093。建议由宿主机 HTTPS 反向代理转发。采集时需确保 Manager 返回的 CDP WebSocket 地址也能从容器访问。
+- Docker 使用 `json-file` 收集标准输出和错误输出。`LOG_MAX_SIZE=20m`、`LOG_MAX_FILE=5` 表示每个文件达到 20 MB 时轮转，最多保留 5 个文件（含当前文件），压缩已轮转的日志。删除容器时日志也会删除，长期留存请接入外部日志系统。
+- 默认上限为 2 个 CPU、1 GiB 内存及 256 个进程或线程。可用 `CPU_LIMIT` 和 `MEMORY_LIMIT` 调整，批量迁移和图片处理时留意内存用量。根文件系统只读，图片和迁移报告分别使用 `images`、`migration` 命名卷，临时文件使用 64 MiB 内存盘。升级时保留 Compose 项目名，不要使用 `down -v`。
+- 健康检查访问 `/healthz`，启动宽限期 60 秒，此后每 30 秒检查一次，单次超时 5 秒，连续失败 3 次标记为不健康。`unless-stopped` 会在进程异常退出后重启容器，单独的健康检查失败不会触发重启。停止服务时最多等待 60 秒供任务退出。
 
 ### 手动发布
 
@@ -243,7 +253,7 @@ docker compose -f docker-compose.example.yaml up -d --build
 3. 按顺序执行以下命令，每一步成功并核对报告后再继续。已有部署请使用实际 Compose 文件名及项目名。
 
 ```sh
-docker compose -f docker-compose.example.yaml build get-magnet
+docker compose -f docker-compose.example.yaml config --quiet
 docker compose -f docker-compose.example.yaml run --rm -e LEGACY_DB_DSN get-magnet -check-legacy
 docker compose -f docker-compose.example.yaml run --rm -e LEGACY_DB_DSN get-magnet -import-legacy
 docker compose -f docker-compose.example.yaml run --rm -e LEGACY_DB_DSN get-magnet -verify-legacy

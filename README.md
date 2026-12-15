@@ -6,14 +6,10 @@ get-magnet 是一个自托管的 JavDB 资料库。支持手动或定时采集�
 
 准备一个容器可访问的 PostgreSQL 数据库。需要采集时，请在启动前设置 `CLOAK_MANAGER_URL` 和 `CLOAK_PROFILE_ID`，连接 CloakBrowser Manager。
 
-替换示例值后，在项目根目录运行 [Docker Compose](docker-compose.example.yaml)。
+复制 [.env.example](.env.example) 为 `.env`，填写 `DB_DSN`、`JWT_SECRET` 和首次登录密码 `GET_MAGNET_ADMIN_PASSWORD`。生产环境建议固定[已发布的镜像版本](docs/guide.md#生产部署)。从三表旧库迁移时，请先按[迁移指南](docs/guide.md#旧数据导入与回滚)导入，再启动服务。
 
 ```sh
-export DB_DSN='postgres://用户:密码@数据库地址:5432/get_magnet'
-export JWT_SECRET='随机生成的签名密钥'
-export GET_MAGNET_ADMIN_PASSWORD='首次登录密码'
-
-docker compose -f docker-compose.example.yaml up -d --build
+docker compose -f docker-compose.example.yaml up -d --wait
 ```
 
 打开 [管理控制台](http://localhost:8093)，使用 `admin` 和首次设置的密码登录。

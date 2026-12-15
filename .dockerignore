@@ -3,6 +3,8 @@
 .idea
 .vscode
 .claude
+.env
+.env.*
 config
 output
 logs

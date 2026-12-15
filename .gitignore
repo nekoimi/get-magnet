@@ -23,6 +23,9 @@ tests/logs
 local
 
 # Config files (keep examples)
+.env
+.env.*
+!.env.example
 config/*.yaml
 !config/*.yaml.example
 /data/images/
