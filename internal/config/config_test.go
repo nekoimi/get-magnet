@@ -3,49 +3,46 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func TestRedactedMasksSecretsWithoutMutatingSource(t *testing.T) {
-	source := &Config{
-		JwtSecret: "jwt-secret-value",
-		Aria2:     &Aria2Config{Secret: "aria-secret"},
-		DB:        &DBConfig{Dsn: "postgres://user:password@db:5432/app"},
-		QuickAPI:  &QuickAPIConfig{Token: "quick-token"},
-	}
-	safe := source.Redacted()
-	serialized := safe.String()
-	for _, secret := range []string{"jwt-secret-value", "aria-secret", "password", "quick-token"} {
-		if strings.Contains(serialized, secret) {
-			t.Fatalf("redacted config contains secret %q: %s", secret, serialized)
-		}
-	}
-	if source.JwtSecret != "jwt-secret-value" || source.Aria2.Secret != "aria-secret" || source.QuickAPI.Token != "quick-token" {
-		t.Fatal("Redacted mutated source config")
-	}
-}
-
-func TestLoadDefaultsAndEnvironmentOverrides(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "test.yaml")
-	if err := os.WriteFile(configPath, []byte("log_level: error\nlog_dir: \""+filepath.ToSlash(t.TempDir())+"\"\n"), 0o600); err != nil {
+func TestConfig(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "cfg.yaml")
+	if err := os.WriteFile(p, []byte("db:\n  dsn: local\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CONFIG_FILE", configPath)
-	t.Setenv("DOWNLOAD_BATCH_SIZE", "33")
-	t.Setenv("CRAWLER_WORKER_NUM", "7")
-	t.Setenv("LOG_ROTATION_MAX_SIZE_MB", "12")
-	cfg := Load()
-	if cfg.Port != 8093 {
-		t.Fatalf("default port = %d; want 8093", cfg.Port)
+	t.Setenv("CONFIG_FILE", p)
+	t.Setenv("JWT_SECRET", "test")
+	t.Setenv("DB_DSN", "override")
+	t.Setenv("CLOAK_PROFILE_ID", "sample")
+	t.Setenv("COLLECT_CRON", "")
+	t.Setenv("COLLECT_AUTO_CONFIRM_AGE", "")
+	t.Setenv("PORT", "")
+	c, err := Load()
+	if err != nil || c.Port != 8093 || c.DSN != "override" || c.Profile != "sample" || c.LegacyCron != "" || c.AutoConfirmAge {
+		t.Fatal("unexpected config", err)
 	}
-	if cfg.Download == nil || cfg.Download.BatchSize != 33 || cfg.Download.MaxRetry != 5 {
-		t.Fatalf("unexpected download config: %+v", cfg.Download)
+	t.Setenv("COLLECT_AUTO_CONFIRM_AGE", "true")
+	c, err = Load()
+	if err != nil || !c.AutoConfirmAge {
+		t.Fatal("missing age confirmation setting", err)
 	}
-	if cfg.Crawler == nil || cfg.Crawler.WorkerNum != 7 {
-		t.Fatalf("unexpected crawler config: %+v", cfg.Crawler)
+}
+func TestLegacyTranslationConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg.yaml")
+	if e := os.WriteFile(path, []byte("translation:\n  model: test-model\n  timeout_seconds: 45\n"), 0600); e != nil {
+		t.Fatal(e)
 	}
-	if cfg.LogRotation.MaxSizeMB != 12 || cfg.LogRotation.MaxBackups != 7 || cfg.LogRotation.MaxAgeDays != 7 || !cfg.LogRotation.Compress {
-		t.Fatalf("unexpected log rotation config: %+v", cfg.LogRotation)
+	t.Setenv("CONFIG_FILE", path)
+	t.Setenv("DB_DSN", "test")
+	t.Setenv("JWT_SECRET", "test")
+	t.Setenv("TRANSLATION_ENABLED", "true")
+	t.Setenv("TRANSLATION_BASE_URL", "https://example.test/v1")
+	t.Setenv("TRANSLATION_MODEL", "")
+	t.Setenv("TRANSLATION_TIMEOUT_SECONDS", "")
+	t.Setenv("TRANSLATION_API_KEY", "sample-key")
+	c, e := Load()
+	if e != nil || !c.LegacyTranslation.Enabled || c.LegacyTranslation.BaseURL != "https://example.test/v1" || c.LegacyTranslation.Model != "test-model" || c.LegacyTranslation.Timeout != 45 || c.LegacyTranslation.APIKey != "sample-key" {
+		t.Fatal("translation settings missing", e)
 	}
 }

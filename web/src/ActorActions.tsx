@@ -1,0 +1,266 @@
+import { Picture } from "./Images";
+import { useState } from "react";
+import { RiStarFill, RiStarLine, RiArrowRightLine } from "@remixicon/react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { api, message, type Actor, type ActorSummary } from "@/lib/api";
+import { useActors } from "./ActorEditor";
+
+export function Avatar({
+  actor,
+  size = "size-8",
+}: {
+  actor: ActorSummary;
+  size?: string;
+}) {
+  const { id, avatar_version: v } = actor;
+  return (
+    <Picture
+      path={v ? "/actors/" + id + "/avatar?v=" + v : undefined}
+      alt=""
+      className={
+        size + " bg-selection text-link font-semibold [&_img]:object-cover"
+      }
+    >
+      <span aria-hidden>{Array.from(actor.name)[0]}</span>
+    </Picture>
+  );
+}
+
+export function Favorite({
+  actor,
+  showLabel = false,
+  changed,
+  warn,
+}: {
+  actor: ActorSummary;
+  showLabel?: boolean;
+  changed: () => void;
+  warn: (e: string) => void;
+}) {
+  const [busy, set] = useState(false);
+  const label = actor.favorite ? "取消收藏" : "收藏";
+  return (
+    <Button
+      variant="ghost"
+      size={showLabel ? "sm" : "icon-sm"}
+      title={actor.favorite ? "取消收藏并清除未读提醒" : "收藏并接收新增提醒"}
+      aria-label={label + " " + actor.name}
+      aria-pressed={!!actor.favorite}
+      disabled={busy}
+      onClick={async () => {
+        set(true);
+        warn("");
+        try {
+          await api(
+            "/actors/" + actor.id + "/favorite",
+            { favorite: !actor.favorite },
+            undefined,
+            "PATCH",
+          );
+          changed();
+        } catch (e) {
+          warn(message(e));
+        } finally {
+          set(false);
+        }
+      }}
+    >
+      {actor.favorite ? (
+        <RiStarFill className="text-amber-500" />
+      ) : (
+        <RiStarLine className="text-muted-foreground" />
+      )}
+      {showLabel && (actor.favorite ? "已收藏" : "收藏")}
+    </Button>
+  );
+}
+
+function identity(a: Actor) {
+  return (
+    <div className="min-w-0 flex-1 break-words">
+      <strong>{a.name}</strong>{" "}
+      <span className="hint">
+        #{a.id} · {a.item_count} 条资料
+      </span>
+      <p className="hint">
+        {a.sources.map((s) => s.source + " / " + s.external_id).join("、") ||
+          "无站点身份"}
+      </p>
+    </div>
+  );
+}
+export function MergeActor({
+  actor,
+  close,
+  merged,
+}: {
+  actor: Actor;
+  close: () => void;
+  merged: (id: number) => void;
+}) {
+  const [query, search] = useState(""),
+    [target, choose] = useState<Actor>(),
+    [busy, set] = useState(false),
+    [error, warn] = useState(""),
+    [page, go] = useState(1);
+  const params = new URLSearchParams({ page: String(page), size: "8" });
+  if (query.trim()) params.set("q", query);
+  else params.set("suggest_for", String(actor.id));
+  const result = useActors(params);
+  const candidates = result.data?.actors.filter((a) => a.id !== actor.id);
+  return (
+    <Dialog
+      open
+      onOpenChange={(v) => {
+        if (!v && !busy) close();
+      }}
+    >
+      <DialogContent>
+        <DialogTitle>合并演员档案</DialogTitle>
+        <div className="p-5 grid gap-4 min-w-0">
+          <div className="flex gap-3 items-center">
+            <Avatar actor={actor} />
+            {identity(actor)}
+          </div>
+          {target ? (
+            <>
+              <p className="hint">将以上档案合并到</p>
+              <div className="flex gap-3 items-center border border-primary bg-selection p-3">
+                <Avatar actor={target} />
+                {identity(target)}
+              </div>
+              {target.sources.some((s) =>
+                actor.sources.some((v) => s.source === v.source),
+              ) && (
+                <p className="text-warning">
+                  两份档案在同一站点拥有不同
+                  ID。请确认是同一位演员，合并后会保留两个身份。
+                </p>
+              )}
+              <p>
+                保留目标名称、个人资料和已锁定的简介，合并站点身份、别名、收藏与备注。原档案的个人资料仍保留，撤销合并后可见。
+              </p>
+            </>
+          ) : (
+            <>
+              <Input
+                autoFocus
+                type="search"
+                aria-label="搜索目标演员"
+                placeholder="搜索要保留的演员名称或别名"
+                value={query}
+                onChange={(e) => {
+                  search(e.target.value);
+                  go(1);
+                }}
+              />
+              <p className="hint">
+                {query.trim()
+                  ? "选择要保留的档案"
+                  : "以下演员与当前档案有相同的名称或别名，请核对身份。"}
+              </p>
+              <div className="divide-y border max-h-[36dvh] overflow-auto">
+                {candidates?.map((a) => {
+                  const conflict = a.sources.some((s) =>
+                    actor.sources.some((v) => v.source === s.source),
+                  );
+                  return (
+                    <button
+                      key={a.id}
+                      className="w-full flex items-center gap-3 p-3 text-left hover:bg-muted disabled:opacity-60"
+                      onClick={() => choose(a)}
+                    >
+                      <Avatar actor={a} />
+                      {identity(a)}
+                      {conflict ? (
+                        <span className="hint">同站不同 ID</span>
+                      ) : (
+                        <RiArrowRightLine size={16} />
+                      )}
+                    </button>
+                  );
+                })}
+                {!candidates?.length && (
+                  <p className="hint text-center p-4">
+                    {result.error ||
+                      (candidates
+                        ? "没有匹配的档案，可尝试其他名称"
+                        : "正在读取…")}
+                  </p>
+                )}
+              </div>
+              {result.data && result.data.total > 8 && (
+                <div className="flex items-center justify-end gap-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={page === 1}
+                    onClick={() => go(page - 1)}
+                  >
+                    上一页
+                  </Button>
+                  {page}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={page * 8 >= result.data.total}
+                    onClick={() => go(page + 1)}
+                  >
+                    下一页
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+        {target && (
+          <div className="form-footer">
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                choose(undefined);
+                warn("");
+              }}
+            >
+              重新选择
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={busy}
+              onClick={async () => {
+                set(true);
+                try {
+                  const id = await api<number>(
+                    "/actors/" + actor.id + "/merge",
+                    {
+                      target_id: target.id,
+                      confirm_same_site:
+                        target.sources.some((s) =>
+                          actor.sources.some((v) => s.source === v.source),
+                        ) || undefined,
+                    },
+                  );
+                  merged(id);
+                } catch (e) {
+                  warn(message(e));
+                } finally {
+                  set(false);
+                }
+              }}
+            >
+              确认合并
+            </Button>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
