@@ -23,7 +23,7 @@ export default function Settings() {
   );
   const [visited, visit] = useState(tab === "images");
   return (
-    <div className="max-w-4xl min-w-0">
+    <div className="@container/settings min-w-0">
       <nav aria-label="设置分区" className="flex gap-6 mb-5 border-b">
         {(
           [
@@ -86,11 +86,7 @@ function TranslationSettings() {
       </p>
     );
   if (!status) return <p className="hint">正在读取系统设置…</p>;
-  return (
-    <div className="max-w-3xl pt-2">
-      <TranslationForm key={status.revision} saved={status} onSave={set} />
-    </div>
-  );
+  return <TranslationForm key={status.revision} saved={status} onSave={set} />;
 }
 
 function TranslationForm({
@@ -182,8 +178,11 @@ function TranslationForm({
           {saved.enabled ? "已启用" : "未启用"}
         </span>
       </div>
-      <fieldset className="grid min-w-0 gap-5 p-5 sm:p-6" disabled={!!busy}>
-        <div className="grid gap-1">
+      <fieldset
+        className="grid grid-cols-1 @3xl/settings:grid-cols-2 items-start min-w-0 gap-5 sm:gap-6 p-5 sm:p-6"
+        disabled={!!busy}
+      >
+        <div className="grid gap-1 col-span-full">
           <label className="flex gap-2 items-center font-medium">
             <Checkbox
               checked={enabled}
@@ -269,7 +268,7 @@ function TranslationForm({
             </p>
           )}
         </div>
-        <div className="grid gap-5 sm:grid-cols-[2fr_1fr]">
+        <div className="grid col-span-full gap-5 sm:gap-6 sm:grid-cols-2">
           <label className="field">
             模型名称
             <Input
@@ -293,7 +292,7 @@ function TranslationForm({
             />
           </label>
         </div>
-        <div className="border-t pt-5 flex gap-3 items-center flex-wrap">
+        <div className="border-t col-span-full pt-5 flex gap-3 items-center flex-wrap">
           <Button
             type="button"
             variant="outline"
@@ -318,7 +317,7 @@ function TranslationForm({
           )}
         </div>
         {error && (
-          <p role="alert" className="text-destructive">
+          <p role="alert" className="col-span-full text-destructive">
             {error}
           </p>
         )}

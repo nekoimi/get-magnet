@@ -155,6 +155,9 @@
   width: min(520px, 100vw);
   max-width: 100vw;
 }
+[data-slot="sheet-content"][data-side="right"].library-detail {
+  width: min(100vw, clamp(760px, 55vw, 960px));
+}
 [data-slot="sheet-content"][data-side="left"] {
   width: min(288px, 92vw);
 }
@@ -181,6 +184,100 @@
   }
 }
 
+/* Respond to the library's available width after the navigation panel. */
+.library-views {
+  @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 mb-4 border-b;
+}
+.library-views > .library-actions {
+  @apply row-start-2 col-span-full pb-3;
+}
+.library-actions > button {
+  @apply flex-1 px-2;
+}
+.library-filters {
+  @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 mb-4;
+}
+.library-extra-filters > * {
+  @apply col-span-full min-w-0;
+}
+.library-extra-filters > div > button:first-child {
+  @apply flex-1 shrink min-w-0 max-w-none;
+}
+@container library (width < 44rem) {
+  .library-actions > button svg {
+    display: none;
+  }
+  .library-batch {
+    @apply grid grid-cols-2;
+  }
+  .library-batch > div {
+    @apply contents;
+  }
+  .library-batch button {
+    @apply px-1;
+  }
+  .library-views > [role="group"]:first-child {
+    @apply border-b;
+  }
+}
+@container library (width < 23rem) {
+  .library-views > [role="group"]:first-child svg,
+  .library-filters kbd {
+    display: none;
+  }
+  .library-filters input {
+    @apply pl-8 pr-1;
+  }
+  .library-filters input::placeholder {
+    font-size: 14px;
+  }
+  .library-filters > .library-filter-toggle {
+    @apply w-11 px-0;
+  }
+}
+@container library (width >= 44rem) {
+  .library-views {
+    @apply flex items-end gap-3;
+  }
+  .library-views > :first-child {
+    @apply mr-auto;
+  }
+  .library-views > .library-actions,
+  .library-views > button {
+    @apply mb-2 pb-0;
+  }
+  .library-actions > button {
+    @apply px-3;
+  }
+  .library-filter-toggle {
+    display: none;
+  }
+  .library-filters {
+    grid-template-columns: minmax(260px, 1.7fr) 1fr 1.13fr 1fr;
+    @apply gap-3;
+  }
+  .library-extra-filters > * {
+    @apply col-auto;
+  }
+  .library-extra-filters > button,
+  .library-extra-filters > div > button:first-child {
+    @apply px-2 gap-1.5;
+  }
+}
+@container library (width >= 70rem) {
+  .library-filters {
+    @apply gap-2;
+    grid-template-columns: minmax(264px, 2.8fr) 1fr auto repeat(
+        3,
+        1fr
+      ) 1.35fr 1.3fr;
+  }
+}
+@container library (width >= 80rem) {
+  .library-filters {
+    @apply gap-3;
+  }
+}
 @layer components {
   .page-intro {
     @apply mb-6 text-muted-foreground;

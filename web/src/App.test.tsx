@@ -131,7 +131,12 @@ function setup(
           due: 0,
           retries: 1,
           missing_thumbs: 0,
-          storage: { avatars: size, covers: size, thumbs: size },
+          storage: {
+            avatars: size,
+            covers: size,
+            thumbs: size,
+            unused: { files: 1, bytes: 512 },
+          },
         },
       });
     }
@@ -1849,6 +1854,7 @@ test("图片设置保存定时计划和退避间隔，清理必须确认预览�
   const { user, fetcher } = setup();
   await user.click(await screen.findByText("图片管理"));
   await screen.findByText("3 KB");
+  await screen.findByText("1 个文件 · 512 B");
   await user.click(screen.getByLabelText("定时执行"));
   await user.click(screen.getByRole("checkbox", { name: "仅收藏" }));
   const delays = screen.getByLabelText("失败重试间隔（天）");

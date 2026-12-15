@@ -479,199 +479,258 @@ export function Library({
     warn("");
     show(name);
   }
-  return (
-    <>
-      <CollectionViews
-        view={filter.bookmarked ? "saved" : "all"}
-        allCount={result?.all_total}
-        savedCount={result?.bookmarked_total}
-        change={(view) => change({ bookmarked: view === "saved" })}
+  const dateRange =
+    filter.from || filter.until
+      ? [filter.from || "不限", filter.until || "不限"].join(" – ")
+      : undefined;
+  const actions = (
+    <div
+      className="library-actions flex gap-2 items-center"
+      role="group"
+      aria-label={chosen.length ? "所选影片操作" : "资料库操作"}
+    >
+      <ImageJob
+        configured={configured}
+        filter={filter}
+        refresh={refresh}
+        ids={chosen.map((it) => it.id)}
       />
-      {filter.series_unread && (
-        <div className="mb-4 text-sm flex flex-wrap gap-3 items-center">
-          仅显示该系列的未读资料
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => viewSeries(filter.series_id)}
-          >
-            查看系列并管理提醒
-          </Button>
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => change({ series_unread: false })}
-          >
-            显示系列全部影片
-          </Button>
-        </div>
-      )}
-      {filter.unread && (
-        <div className="mb-4 text-sm flex gap-3 items-center">
-          仅显示收藏后未读的资料
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => viewActor(currentActor)}
-          >
-            查看档案并管理提醒
-          </Button>
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => change({ unread: false })}
-          >
-            显示全部
-          </Button>
-        </div>
-      )}
-      {filter.run > 0 && (
-        <div className="mb-4 text-sm">
-          采集 #{filter.run} 新增的资料{" "}
-          <Button variant="link" onClick={() => change(empty)}>
-            查看全部
-          </Button>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-3 mb-4 items-center">
-        <div className="relative w-full sm:w-[300px] xl:w-[348px]">
-          <RiSearchLine
-            size={17}
-            className="absolute top-3 left-3 text-muted-foreground"
-          />
-          <Input
-            ref={search}
-            className="pl-10"
-            type="search"
-            placeholder="搜索编号、标题、演员或系列"
-            aria-label="搜索资料"
-            value={filter.q}
-            onChange={(e) => change({ q: e.target.value })}
-          />
-          {!filter.q && (
-            <kbd className="absolute top-2.5 right-3 border text-xs px-1.5 text-muted-foreground pointer-events-none">
-              /
-            </kbd>
-          )}
-        </div>
+      {magnetSource && (
         <Button
           variant="outline"
-          className="sm:hidden"
-          aria-expanded={filtersOpen}
-          onClick={() => setFiltersOpen(!filtersOpen)}
+          disabled={!configured || !total || !!error}
+          onClick={() => checkMagnets(chosen.map((it) => it.id))}
         >
-          <RiFilter3Line />
-          {filtersOpen ? "收起筛选" : filtered ? "已筛选" : "筛选"}
+          <RiRefreshLine />
+          {chosen.length ? "刷新所选磁力" : "磁力补全"}
         </Button>
-        <div className={filtersOpen ? "contents" : "hidden sm:contents"}>
-          <div className="flex items-center">
+      )}
+      <Button
+        variant="outline"
+        disabled={!total || !!error}
+        onClick={() => open("export")}
+      >
+        <RiDownload2Line />
+        {chosen.length ? "导出所选" : "导出"}
+        <RiArrowDownSLine />
+      </Button>
+    </div>
+  );
+  return (
+    <>
+      <div className="@container/library">
+        <div className="library-views">
+          <CollectionViews
+            className="min-w-0"
+            view={filter.bookmarked ? "saved" : "all"}
+            allCount={result?.all_total}
+            savedCount={result?.bookmarked_total}
+            change={(view) => change({ bookmarked: view === "saved" })}
+          />
+          {!chosen.length && actions}
+          {toggle}
+        </div>
+        {filter.series_unread && (
+          <div className="mb-4 text-sm flex flex-wrap gap-3 items-center">
+            仅显示该系列的未读资料
             <Button
-              variant="outline"
-              className={
-                currentActor ? "text-link border-primary max-w-56" : " "
-              }
-              onClick={() => pick(true)}
+              size="sm"
+              variant="link"
+              onClick={() => viewSeries(filter.series_id)}
             >
-              <span className="truncate">
-                {currentActor
-                  ? actorName || "演员 #" + currentActor
-                  : "全部演员"}
-              </span>
-              <RiArrowDownSLine />
+              查看系列并管理提醒
             </Button>
-            {currentActor > 0 && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="清除演员筛选"
-                onClick={() => change({ unread: false, actor_id: 0 })}
-              >
-                <RiCloseLine />
-              </Button>
+            <Button
+              size="sm"
+              variant="link"
+              onClick={() => change({ series_unread: false })}
+            >
+              显示系列全部影片
+            </Button>
+          </div>
+        )}
+        {filter.unread && (
+          <div className="mb-4 text-sm flex flex-wrap gap-3 items-center">
+            仅显示收藏后未读的资料
+            <Button
+              size="sm"
+              variant="link"
+              onClick={() => viewActor(currentActor)}
+            >
+              查看档案并管理提醒
+            </Button>
+            <Button
+              size="sm"
+              variant="link"
+              onClick={() => change({ unread: false })}
+            >
+              显示全部
+            </Button>
+          </div>
+        )}
+        {filter.run > 0 && (
+          <div className="mb-4 text-sm">
+            采集 #{filter.run} 新增的资料{" "}
+            <Button variant="link" onClick={() => change(empty)}>
+              查看全部
+            </Button>
+          </div>
+        )}
+        <div className="library-filters" role="group" aria-label="资料筛选">
+          <div className="relative min-w-0">
+            <RiSearchLine
+              size={17}
+              className="absolute top-3 left-3 text-muted-foreground"
+            />
+            <Input
+              ref={search}
+              className="pl-10"
+              type="search"
+              placeholder="搜索编号、标题、演员或系列"
+              aria-label="搜索资料"
+              value={filter.q}
+              onChange={(e) => change({ q: e.target.value })}
+            />
+            {!filter.q && (
+              <kbd className="absolute top-2.5 right-3 border text-xs px-1.5 text-muted-foreground pointer-events-none">
+                /
+              </kbd>
             )}
           </div>
           <Button
             variant="outline"
-            aria-pressed={filter.favorite_actor}
-            title="只看至少有一位已收藏演员出演的影片"
             className={
-              filter.favorite_actor
-                ? "bg-selection border-primary text-link hover:bg-selection"
-                : ""
+              "library-filter-toggle " +
+              (filtered ? "border-primary text-link" : "")
             }
-            onClick={() => change({ favorite_actor: !filter.favorite_actor })}
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen(!filtersOpen)}
           >
-            {filter.favorite_actor ? (
-              <RiStarFill className="text-amber-500" aria-hidden />
-            ) : (
-              <RiStarLine className="text-muted-foreground" aria-hidden />
-            )}
-            含收藏演员
-            <span className="font-mono tabular-nums text-xs">
-              · {result?.favorite_total ?? "—"}
+            <RiFilter3Line />
+            <span className="@max-[23rem]/library:sr-only">
+              {filtersOpen ? "收起筛选" : filtered ? "已筛选" : "筛选"}
             </span>
           </Button>
-          <select
-            aria-label="资料分类"
-            value={filter.category_id}
-            onChange={(e) => change({ category_id: +e.target.value })}
-          >
-            <option value={0}>全部分类</option>
-            {catalog.categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <SeriesFilter
-            id={filter.series_id}
-            version={version}
-            favorite={filter.favorite_series}
-            change={(series_id, favorite_series) =>
-              change({ series_id, favorite_series, series_unread: false })
-            }
-          />
-          <select
-            aria-label="资料来源"
-            value={filter.source}
-            onChange={(e) => change({ source: e.target.value })}
-          >
-            <option value="">全部来源</option>
-            {catalog.sources.map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="首次采集任务"
-            value={filter.task_id}
-            onChange={(e) => change({ task_id: +e.target.value })}
-          >
-            <option value={0}>全部任务</option>
-            {catalog.tasks.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-          <Button
-            variant="outline"
-            onClick={() => open("dates")}
+          <div
             className={
-              filter.from || filter.until ? "text-link border-primary" : ""
+              "library-extra-filters " +
+              (filtersOpen
+                ? "contents"
+                : "hidden @min-[44rem]/library:contents")
             }
           >
-            <RiCalendarLine />
-            {filter.from || filter.until
-              ? [filter.from || "不限", filter.until || "不限"].join(" – ")
-              : "采集日期"}
-            <RiArrowDownSLine />
-          </Button>
+            <div className="flex items-center">
+              <Button
+                variant="outline"
+                className={
+                  currentActor ? "text-link border-primary max-w-56" : " "
+                }
+                onClick={() => pick(true)}
+              >
+                <span className="truncate">
+                  {currentActor
+                    ? actorName || "演员 #" + currentActor
+                    : "全部演员"}
+                </span>
+                <RiArrowDownSLine />
+              </Button>
+              {currentActor > 0 && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="清除演员筛选"
+                  onClick={() => change({ unread: false, actor_id: 0 })}
+                >
+                  <RiCloseLine />
+                </Button>
+              )}
+            </div>
+            <Button
+              variant="outline"
+              aria-pressed={filter.favorite_actor}
+              title="只看至少有一位已收藏演员出演的影片"
+              className={
+                filter.favorite_actor
+                  ? "bg-selection border-primary text-link hover:bg-selection"
+                  : ""
+              }
+              onClick={() => change({ favorite_actor: !filter.favorite_actor })}
+            >
+              {filter.favorite_actor ? (
+                <RiStarFill className="text-amber-500" aria-hidden />
+              ) : (
+                <RiStarLine className="text-muted-foreground" aria-hidden />
+              )}
+              含收藏演员
+              <span className="font-mono tabular-nums text-xs">
+                · {result?.favorite_total ?? "—"}
+              </span>
+            </Button>
+            <select
+              aria-label="资料分类"
+              value={filter.category_id}
+              onChange={(e) => change({ category_id: +e.target.value })}
+            >
+              <option value={0}>全部分类</option>
+              {catalog.categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <SeriesFilter
+              id={filter.series_id}
+              version={version}
+              favorite={filter.favorite_series}
+              change={(series_id, favorite_series) =>
+                change({ series_id, favorite_series, series_unread: false })
+              }
+            />
+            <select
+              aria-label="资料来源"
+              value={filter.source}
+              onChange={(e) => change({ source: e.target.value })}
+            >
+              <option value="">全部来源</option>
+              {catalog.sources.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="首次采集任务"
+              value={filter.task_id}
+              onChange={(e) => change({ task_id: +e.target.value })}
+            >
+              <option value={0}>全部任务</option>
+              {catalog.tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="outline"
+              title={dateRange}
+              onClick={() => open("dates")}
+              className={
+                filter.from || filter.until ? "text-link border-primary" : ""
+              }
+            >
+              <RiCalendarLine />
+              <span className="truncate">{dateRange || "采集日期"}</span>
+              <RiArrowDownSLine />
+            </Button>
+          </div>
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2 max-sm:contents">
-          {chosen.length > 0 && (
-            <>
+        {chosen.length > 0 && (
+          <div
+            role="group"
+            aria-label="批量操作"
+            className="library-batch bg-selection p-2 mb-4 flex gap-2 items-center justify-between flex-wrap"
+          >
+            <div className="flex items-center gap-2 flex-wrap">
               <Button
                 variant="link"
                 className="px-1"
@@ -695,35 +754,10 @@ export function Library({
                 <RiFileCopyLine />
                 复制优选
               </Button>
-            </>
-          )}
-          <ImageJob
-            configured={configured}
-            filter={filter}
-            refresh={refresh}
-            ids={chosen.map((it) => it.id)}
-          />
-          {magnetSource && (
-            <Button
-              variant="outline"
-              disabled={!configured || !total || !!error}
-              onClick={() => checkMagnets(chosen.map((it) => it.id))}
-            >
-              <RiRefreshLine />
-              {chosen.length ? "刷新所选磁力" : "磁力补全"}
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            disabled={!total || !!error}
-            onClick={() => open("export")}
-          >
-            <RiDownload2Line />
-            {chosen.length ? "导出所选" : "导出"}
-            <RiArrowDownSLine />
-          </Button>
-          {toggle}
-        </div>
+            </div>
+            {actions}
+          </div>
+        )}
       </div>
       {error && (
         <p role="alert" className="text-destructive mb-4">
@@ -1079,11 +1113,11 @@ export function Library({
           if (!v) details(undefined);
         }}
       >
-        <SheetContent>
+        <SheetContent className="library-detail">
           {item && (
             <>
               <SheetTitle>资料详情</SheetTitle>
-              <div className="flex-1 overflow-auto p-6 space-y-4 break-words">
+              <div className="flex-1 min-h-0 overflow-auto p-4 sm:p-6 space-y-5 break-words">
                 <div className="flex gap-3 justify-between items-center">
                   <span className="font-mono text-link break-all">
                     {item.number}
@@ -1091,101 +1125,115 @@ export function Library({
                   {bookmarks.button(item, true)}
                 </div>
                 <h2>{item.title}</h2>
-                <div className="grid justify-items-end gap-1">
-                  <CoverPreview item={item} full />
-                  <Suspense fallback={null}>
-                    <ImageManager
-                      key={item.id}
-                      id={item.id}
-                      locked={item.cover_locked}
-                      refresh={() => {
-                        returnToItem();
-                        retry((v) => v + 1);
-                        refresh();
-                      }}
-                      configured={configured}
-                    />
-                  </Suspense>
-                </div>
-                <p>
-                  分类　　　{item.category_name}{" "}
-                  {item.category_locked && (
-                    <span className="hint inline-flex items-center gap-1">
-                      <RiLockLine size={14} />
-                      已锁定
-                    </span>
-                  )}
-                  <Button
-                    variant="link"
-                    onClick={() => {
-                      move([item.id]);
-                      details(undefined);
-                      open("move");
-                    }}
-                  >
-                    修改分类
-                  </Button>
-                </p>
-                <p>
-                  首次采集　{item.task_name || "历史导入"}{" "}
-                  {item.run_id > 0 && " · #" + item.run_id}
-                </p>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 hint">
-                  <span>
-                    采集时间　
-                    <time className="font-mono">{timestamp(item.created)}</time>
-                  </span>
-                  {item.bookmarked_at && (
-                    <span>
-                      收藏时间　
-                      <time className="font-mono">
-                        {timestamp(item.bookmarked_at)}
-                      </time>
-                    </span>
-                  )}
-                </div>
-                <section aria-label="所属系列" className="border-t pt-3">
-                  <div className="flex items-center gap-3">
-                    <strong>所属系列</strong>
-                    {item.series_locked && (
-                      <span className="hint inline-flex gap-1 items-center">
-                        <RiLockLine size={14} />
-                        已锁定
-                      </span>
-                    )}
-                    <Button
-                      className="ml-auto"
-                      variant="link"
-                      size="sm"
-                      onClick={() => setEditSeries(true)}
-                    >
-                      修改系列
-                    </Button>
+                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-4 sm:gap-6 items-start">
+                  <div className="grid grid-cols-1 justify-items-end gap-1 [&_img]:max-h-80">
+                    <CoverPreview item={item} full />
+                    <Suspense fallback={null}>
+                      <ImageManager
+                        key={item.id}
+                        id={item.id}
+                        locked={item.cover_locked}
+                        refresh={() => {
+                          returnToItem();
+                          retry((v) => v + 1);
+                          refresh();
+                        }}
+                        configured={configured}
+                      />
+                    </Suspense>
                   </div>
-                  {item.series?.length ? (
-                    item.series.map((g) => (
-                      <div
-                        key={g.id}
-                        className="flex items-center justify-between gap-3 py-1"
-                      >
-                        <button
-                          className="min-w-0 flex gap-2 items-center text-link text-left py-1 hover:underline"
-                          onClick={() => viewSeries(g.id)}
+                  <div className="min-w-0 space-y-4">
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 items-baseline [&_dt]:text-muted-foreground">
+                      <dt>分类</dt>
+                      <dd className="flex items-center gap-x-2 flex-wrap">
+                        <span className="break-all">{item.category_name}</span>
+                        {item.category_locked && (
+                          <span className="hint inline-flex items-center gap-1">
+                            <RiLockLine size={14} />
+                            已锁定
+                          </span>
+                        )}
+                        <Button
+                          className="ml-auto px-0"
+                          size="sm"
+                          variant="link"
+                          onClick={() => {
+                            move([item.id]);
+                            details(undefined);
+                            open("move");
+                          }}
                         >
-                          <SeriesIcon group={g} />
-                          <span className="min-w-0 break-words">{g.name}</span>
-                        </button>
-                        <SeriesFavorite group={g} changed={seriesChanged} />
+                          修改分类
+                        </Button>
+                      </dd>
+                      <dt>首次采集</dt>
+                      <dd>
+                        {item.task_name || "历史导入"}
+                        {item.run_id > 0 && " · #" + item.run_id}
+                      </dd>
+                      <dt>采集时间</dt>
+                      <dd>
+                        <time className="font-mono">
+                          {timestamp(item.created)}
+                        </time>
+                      </dd>
+                      {item.bookmarked_at && (
+                        <>
+                          <dt>收藏时间</dt>
+                          <dd>
+                            <time className="font-mono">
+                              {timestamp(item.bookmarked_at)}
+                            </time>
+                          </dd>
+                        </>
+                      )}
+                    </dl>
+                    <section aria-label="所属系列" className="border-t pt-3">
+                      <div className="flex items-center gap-3">
+                        <strong>所属系列</strong>
+                        {item.series_locked && (
+                          <span className="hint inline-flex gap-1 items-center">
+                            <RiLockLine size={14} />
+                            已锁定
+                          </span>
+                        )}
+                        <Button
+                          className="ml-auto px-0"
+                          variant="link"
+                          size="sm"
+                          onClick={() => setEditSeries(true)}
+                        >
+                          修改系列
+                        </Button>
                       </div>
-                    ))
-                  ) : (
-                    <p className="hint">
-                      {item.series_locked
-                        ? "已手动设为无系列"
-                        : "暂未识别到系列"}
-                    </p>
-                  )}
-                </section>
+                      {item.series?.length ? (
+                        item.series.map((g) => (
+                          <div
+                            key={g.id}
+                            className="flex items-center justify-between gap-3 py-1"
+                          >
+                            <button
+                              className="min-w-0 flex gap-2 items-center text-link text-left py-1 hover:underline"
+                              onClick={() => viewSeries(g.id)}
+                            >
+                              <SeriesIcon group={g} />
+                              <span className="min-w-0 break-words">
+                                {g.name}
+                              </span>
+                            </button>
+                            <SeriesFavorite group={g} changed={seriesChanged} />
+                          </div>
+                        ))
+                      ) : (
+                        <p className="hint">
+                          {item.series_locked
+                            ? "已手动设为无系列"
+                            : "暂未识别到系列"}
+                        </p>
+                      )}
+                    </section>
+                  </div>
+                </div>
                 <section aria-label="出演演员" className="border-y py-3">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
                     <strong>演员 · {item.actors.length} 人</strong>

@@ -104,6 +104,7 @@ export function useBookmarks(changed?: (film: Film) => void) {
 
 type View = "all" | "saved" | "unread";
 export function CollectionViews({
+  className = "mb-4 border-b",
   series = false,
   view,
   allCount,
@@ -111,6 +112,7 @@ export function CollectionViews({
   unreadCount,
   change,
 }: {
+  className?: string;
   series?: boolean;
   view: View;
   allCount?: number;
@@ -130,7 +132,7 @@ export function CollectionViews({
       ];
   return (
     <div
-      className="flex gap-3 sm:gap-7 mb-4 border-b flex-wrap"
+      className={"flex gap-3 sm:gap-7 flex-wrap " + className}
       role="group"
       aria-label={series ? "系列视图" : "影片视图"}
     >

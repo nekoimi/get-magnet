@@ -340,11 +340,11 @@ export default function ImageSettings() {
     );
   }
   return (
-    <div className="grid grid-cols-1 gap-5 pb-8">
+    <div className="grid grid-cols-1 @5xl/settings:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-5 pb-8">
       {error && (
         <p
           role="alert"
-          className="sticky top-2 z-10 border border-destructive/30 bg-popover p-3 text-destructive"
+          className="col-span-full sticky top-2 z-10 border border-destructive/30 bg-popover p-3 text-destructive"
         >
           {error}
         </p>
@@ -373,8 +373,43 @@ export default function ImageSettings() {
         </div>
         {data.stats && <Summary stats={data.stats} />}
       </section>
+      <section className="border bg-popover flex flex-col">
+        <div className="grid gap-1 p-5">
+          <h2 className="flex items-center gap-2">
+            <RiHardDrive2Line size={20} />
+            图片存储
+          </h2>
+          <p className="hint">本地图片目录</p>
+        </div>
+        <div className="bg-muted border-y p-5 break-all font-mono text-xs">
+          {data.directory}
+        </div>
+        <div className="flex flex-col items-start gap-3 p-5 flex-1">
+          <div className="flex items-center justify-between flex-wrap w-full gap-2">
+            <strong>清理无引用图片</strong>
+            {data.stats && (
+              <span className="hint tabular-nums">
+                {data.stats.storage.unused.files} 个文件 ·{" "}
+                {bytes(data.stats.storage.unused.bytes)}
+              </span>
+            )}
+          </div>
+          <p className="hint">
+            保留候选图、锁定图和合并前的头像。只在确认后删除文件。
+          </p>
+          <Button
+            className="mt-auto self-end"
+            variant="outline"
+            disabled={!!busy}
+            onClick={() => perform("preview")}
+          >
+            <RiDeleteBinLine />
+            预览清理
+          </Button>
+        </div>
+      </section>
       <form
-        className="border bg-popover"
+        className="col-span-full border bg-popover"
         onSubmit={(e) => {
           e.preventDefault();
           void perform("save");
@@ -398,56 +433,62 @@ export default function ImageSettings() {
               远程浏览器未配置，目前仅可维护已绑定的 AVBase 头像。
             </p>
           )}
-          <div className="grid gap-2">
-            <strong>新增时自动补图</strong>
-            <div className="flex gap-x-6 gap-y-2 flex-wrap">
-              {toggle("discover_avatars", "新演员头像")}
-              {toggle("discover_covers", "新影片封面")}
+          <div className="grid grid-cols-1 @4xl/settings:grid-cols-2 gap-5 @4xl/settings:gap-10">
+            <div className="grid grid-cols-1 content-start gap-5">
+              <div className="grid gap-2">
+                <strong>新增时自动补图</strong>
+                <div className="flex gap-x-6 gap-y-2 flex-wrap">
+                  {toggle("discover_avatars", "新演员头像")}
+                  {toggle("discover_covers", "新影片封面")}
+                </div>
+                <p className="hint">
+                  头像开关同时控制 AVBase 档案绑定或同步后的补图。
+                </p>
+              </div>
+              <Schedule
+                task={{ cron: draft.cron, schedule_enabled: draft.enabled }}
+                set={(p) =>
+                  patch({
+                    enabled: p.schedule_enabled ?? draft.enabled,
+                    cron: p.cron ?? draft.cron,
+                  })
+                }
+              />
             </div>
-            <p className="hint">
-              头像开关同时控制 AVBase 档案绑定或同步后的补图。
-            </p>
-          </div>
-          <Schedule
-            task={{ cron: draft.cron, schedule_enabled: draft.enabled }}
-            set={(p) =>
-              patch({
-                enabled: p.schedule_enabled ?? draft.enabled,
-                cron: p.cron ?? draft.cron,
-              })
-            }
-          />
-          <div className="grid gap-3">
-            <strong>维护范围</strong>
-            <div className="flex gap-x-6 gap-y-2 flex-wrap">
-              {toggle("avatars", "演员头像")}
-              {toggle("covers", "影片封面")}
-              {toggle("favorites_only", "仅收藏")}
+            <div className="grid grid-cols-1 content-start gap-5">
+              <div className="grid gap-2">
+                <strong>维护范围</strong>
+                <div className="flex gap-x-6 gap-y-2 flex-wrap">
+                  {toggle("avatars", "演员头像")}
+                  {toggle("covers", "影片封面")}
+                  {toggle("favorites_only", "仅收藏")}
+                </div>
+                <p className="hint">
+                  优先补缺和处理到期重试，收藏优先。跳过已锁定的图片和暂停维护的演员。
+                </p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-3">
+                {field("avatar_days", "头像刷新周期（天）")}
+                {field("cover_days", "封面刷新周期（天）")}
+                {field("limit", "每批上限（条）")}
+              </div>
+              <label className="field">
+                失败重试间隔（天）
+                <Input
+                  placeholder="留空关闭自动重试"
+                  value={delays}
+                  onChange={(e) => {
+                    type(e.target.value);
+                    warn("");
+                  }}
+                />
+              </label>
+              <p className="hint -mt-3">
+                按次填写，用逗号分隔，最多 10
+                次。留空关闭网络失败重试。来源明确无图时，30 天后复查。
+              </p>
             </div>
-            <p className="hint">
-              优先补缺和处理到期重试，收藏优先。跳过已锁定的图片和暂停维护的演员。
-            </p>
           </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {field("avatar_days", "头像刷新周期（天）")}
-            {field("cover_days", "封面刷新周期（天）")}
-            {field("limit", "每批上限（条）")}
-          </div>
-          <label className="field">
-            失败重试间隔（天）
-            <Input
-              placeholder="留空关闭自动重试"
-              value={delays}
-              onChange={(e) => {
-                type(e.target.value);
-                warn("");
-              }}
-            />
-          </label>
-          <p className="hint -mt-3">
-            按次填写，用逗号分隔，最多 10
-            次。留空关闭网络失败重试。来源明确无图时，30 天后复查。
-          </p>
           {data.latest?.length > 0 && (
             <div className="grid gap-2 p-3 bg-muted">
               <strong>最近维护</strong>
@@ -500,31 +541,6 @@ export default function ImageSettings() {
           </Button>
         </div>
       </form>
-      <section className="p-5 border bg-popover grid gap-4 grid-cols-1">
-        <h2 className="flex items-center gap-2">
-          <RiHardDrive2Line size={20} />
-          图片存储
-        </h2>
-        <div className="bg-muted p-3 break-all font-mono text-xs">
-          {data.directory}
-        </div>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <strong>清理无引用图片</strong>
-            <p className="hint mt-1">
-              保留候选图、锁定图和合并前的头像。只在确认后删除文件。
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            disabled={!!busy}
-            onClick={() => perform("preview")}
-          >
-            <RiDeleteBinLine />
-            预览清理
-          </Button>
-        </div>
-      </section>
       <Dialog
         open={!!plan}
         onOpenChange={(v) => {
