@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>get-magnet · 资料库</title>
+    <link rel="stylesheet" href="assets/icons.css" />
+    <link rel="stylesheet" href="console.css" />
+    <script src="console.js" defer></script>
+  </head>
+  <body>
+    <div id="scrim"></div>
+    <aside id="side" aria-label="主导航">
+      <div class="brand">
+        <i class="ri-stack-fill"></i><strong>get-magnet</strong
+        ><button class="icon mobile" data-a="fold" aria-label="关闭导航">
+          <i class="ri-close-line"></i>
+        </button>
+      </div>
+      <div class="group">工作区</div>
+      <nav>
+        <a id="library" href="#library" title="资料库"
+          ><i class="ri-database-2-line"></i><span>资料库</span></a
+        >
+        <a id="runs" href="#runs" title="采集记录"
+          ><i class="ri-history-line"></i><span>采集记录</span></a
+        >
+      </nav>
+      <div class="bottom">
+        <div class="group">采集环境</div>
+        <div class="server" title="浏览器已连接 · 演示状态">
+          <i class="ri-window-line"></i
+          ><span
+            >远程浏览器<small><b class="dot"></b>已连接</small></span
+          >
+        </div>
+      </div>
+    </aside>
+    <div id="workspace">
+      <header>
+        <button
+          class="icon"
+          id="fold"
+          data-a="fold"
+          aria-label="切换侧栏"
+          title="切换侧栏"
+        >
+          <i class="ri-sidebar-fold-line"></i>
+        </button>
+        <span class="divider"></span><span class="crumb">工作区</span
+        ><i class="ri-arrow-right-s-line crumb"></i
+        ><strong id="current">资料库</strong>
+        <div class="grow"></div>
+        <span class="demo">演示数据</span
+        ><button
+          class="icon"
+          data-a="theme"
+          title="切换明暗主题"
+          aria-label="切换明暗主题"
+        >
+          <i class="ri-moon-line"></i>
+        </button>
+        <span class="divider"></span
+        ><button
+          data-a="account"
+          class="plain account"
+          title="演示账号"
+          aria-label="演示账号"
+        >
+          <i class="ri-user-3-line"></i><span>admin</span
+          ><i class="ri-arrow-down-s-line"></i>
+        </button>
+      </header>
+      <main>
+        <div class="heading">
+          <h1 id="title">资料库</h1>
+          <div id="primary"></div>
+        </div>
+        <div id="status"></div>
+        <section id="records">
+          <div class="tools">
+            <label class="search"
+              ><i class="ri-search-line"></i
+              ><input
+                type="search"
+                aria-label="搜索资料"
+                placeholder="搜索编号、标题或演员"
+                id="q"
+                autocomplete="off"
+              /><kbd>/</kbd></label
+            >
+            <button data-a="date" id="date">
+              <i class="ri-calendar-line"></i><span>采集日期</span
+              ><i class="ri-arrow-down-s-line"></i>
+            </button>
+            <div class="grow"></div>
+            <div id="batch"></div>
+          </div>
+          <div id="items"></div>
+        </section>
+        <section id="history" hidden></section>
+      </main>
+    </div>
+    <dialog aria-labelledby="dialog-title" id="modal"></dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

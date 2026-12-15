@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>收藏演员 · get-magnet 资料库交互稿</title>
+<link rel="stylesheet" href="favorites.css">
+</head>
+<body>
+<header>
+ <div class="brand"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="27" height="27" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M20.0833 10.4999L21.2854 11.2212C21.5221 11.3633 21.5989 11.6704 21.4569 11.9072C21.4146 11.9776 21.3557 12.0365 21.2854 12.0787L11.9999 17.6499L2.71451 12.0787C2.47772 11.9366 2.40093 11.6295 2.54301 11.3927C2.58523 11.3223 2.64413 11.2634 2.71451 11.2212L3.9166 10.4999L11.9999 15.3499L20.0833 10.4999ZM20.0833 15.1999L21.2854 15.9212C21.5221 16.0633 21.5989 16.3704 21.4569 16.6072C21.4146 16.6776 21.3557 16.7365 21.2854 16.7787L12.5144 22.0412C12.1977 22.2313 11.8021 22.2313 11.4854 22.0412L2.71451 16.7787C2.47772 16.6366 2.40093 16.3295 2.54301 16.0927C2.58523 16.0223 2.64413 15.9634 2.71451 15.9212L3.9166 15.1999L11.9999 20.0499L20.0833 15.1999ZM12.5144 1.30864L21.2854 6.5712C21.5221 6.71327 21.5989 7.0204 21.4569 7.25719C21.4146 7.32757 21.3557 7.38647 21.2854 7.42869L11.9999 12.9999L2.71451 7.42869C2.47772 7.28662 2.40093 6.97949 2.54301 6.7427C2.58523 6.67232 2.64413 6.61343 2.71451 6.5712L11.4854 1.30864C11.8021 1.11864 12.1977 1.11864 12.5144 1.30864Z"></path></svg>get-magnet</div>
+ <nav><button class="current" data-act="reset"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M5 12.5C5 12.8134 5.46101 13.3584 6.53047 13.8931C7.91405 14.5849 9.87677 15 12 15C14.1232 15 16.0859 14.5849 17.4695 13.8931C18.539 13.3584 19 12.8134 19 12.5V10.3287C17.35 11.3482 14.8273 12 12 12C9.17273 12 6.64996 11.3482 5 10.3287V12.5ZM19 15.3287C17.35 16.3482 14.8273 17 12 17C9.17273 17 6.64996 16.3482 5 15.3287V17.5C5 17.8134 5.46101 18.3584 6.53047 18.8931C7.91405 19.5849 9.87677 20 12 20C14.1232 20 16.0859 19.5849 17.4695 18.8931C18.539 18.3584 19 17.8134 19 17.5V15.3287ZM3 17.5V7.5C3 5.01472 7.02944 3 12 3C16.9706 3 21 5.01472 21 7.5V17.5C21 19.9853 16.9706 22 12 22C7.02944 22 3 19.9853 3 17.5ZM12 10C14.1232 10 16.0859 9.58492 17.4695 8.89313C18.539 8.3584 19 7.81342 19 7.5C19 7.18658 18.539 6.6416 17.4695 6.10687C16.0859 5.41508 14.1232 5 12 5C9.87677 5 7.91405 5.41508 6.53047 6.10687C5.46101 6.6416 5 7.18658 5 7.5C5 7.81342 5.46101 8.3584 6.53047 8.89313C7.91405 9.58492 9.87677 10 12 10Z"></path></svg>资料库</button><button data-act="people"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M2 22C2 17.5817 5.58172 14 10 14C14.4183 14 18 17.5817 18 22H16C16 18.6863 13.3137 16 10 16C6.68629 16 4 18.6863 4 22H2ZM10 13C6.685 13 4 10.315 4 7C4 3.685 6.685 1 10 1C13.315 1 16 3.685 16 7C16 10.315 13.315 13 10 13ZM10 11C12.21 11 14 9.21 14 7C14 4.79 12.21 3 10 3C7.79 3 6 4.79 6 7C6 9.21 7.79 11 10 11ZM18.2837 14.7028C21.0644 15.9561 23 18.752 23 22H21C21 19.564 19.5483 17.4671 17.4628 16.5271L18.2837 14.7028ZM17.5962 3.41321C19.5944 4.23703 21 6.20361 21 8.5C21 11.3702 18.8042 13.7252 16 13.9776V11.9646C17.6967 11.7222 19 10.264 19 8.5C19 7.11935 18.2016 5.92603 17.041 5.35635L17.5962 3.41321Z"></path></svg>演员管理</button></nav>
+ <span class="muted end">交互样稿 · 示例数据</span>
+ <button class="plain" id="theme" data-act="theme" aria-label="切换明暗主题"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M10 7C10 10.866 13.134 14 17 14C18.9584 14 20.729 13.1957 21.9995 11.8995C22 11.933 22 11.9665 22 12C22 17.5228 17.5228 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C12.0335 2 12.067 2 12.1005 2.00049C10.8043 3.27098 10 5.04157 10 7ZM4 12C4 16.4183 7.58172 20 12 20C15.0583 20 17.7158 18.2839 19.062 15.7621C18.3945 15.9187 17.7035 16 17 16C12.0294 16 8 11.9706 8 7C8 6.29648 8.08133 5.60547 8.2379 4.938C5.71611 6.28423 4 8.9417 4 12Z"></path></svg></button>
+</header>
+<main>
+ <div class="row heading"><div><h1>资料库</h1><p id="summary"></p></div>
+ <button class="primary wide" data-act="people"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M2 22C2 17.5817 5.58172 14 10 14C14.4183 14 18 17.5817 18 22H16C16 18.6863 13.3137 16 10 16C6.68629 16 4 18.6863 4 22H2ZM10 13C6.685 13 4 10.315 4 7C4 3.685 6.685 1 10 1C13.315 1 16 3.685 16 7C16 10.315 13.315 13 10 13ZM10 11C12.21 11 14 9.21 14 7C14 4.79 12.21 3 10 3C7.79 3 6 4.79 6 7C6 9.21 7.79 11 10 11ZM18.2837 14.7028C21.0644 15.9561 23 18.752 23 22H21C21 19.564 19.5483 17.4671 17.4628 16.5271L18.2837 14.7028ZM17.5962 3.41321C19.5944 4.23703 21 6.20361 21 8.5C21 11.3702 18.8042 13.7252 16 13.9776V11.9646C17.6967 11.7222 19 10.264 19 8.5C19 7.11935 18.2016 5.92603 17.041 5.35635L17.5962 3.41321Z"></path></svg>管理收藏演员</button></div>
+ <div class="filters">
+ <label class="search"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M18.031 16.6168L22.3137 20.8995L20.8995 22.3137L16.6168 18.031C15.0769 19.263 13.124 20 11 20C6.032 20 2 15.968 2 11C2 6.032 6.032 2 11 2C15.968 2 20 6.032 20 11C20 13.124 19.263 15.0769 18.031 16.6168ZM16.0247 15.8748C17.2475 14.6146 18 12.8956 18 11C18 7.1325 14.8675 4 11 4C7.1325 4 4 7.1325 4 11C4 14.8675 7.1325 18 11 18C12.8956 18 14.6146 17.2475 15.8748 16.0247L16.0247 15.8748Z"></path></svg><input type="search" id="search" aria-label="搜索资料" placeholder="搜索编号、标题或演员"></label>
+ <select id="actor" aria-label="演员筛选"><option value="">全部演员</option></select>
+ <select id="category" aria-label="资料分类"><option value="">全部分类</option><option>中文字幕</option><option>有码磁力</option></select>
+ <button id="only" aria-pressed="false" data-act="only"></button>
+ <button id="reset" class="plain" data-act="reset" hidden>清空筛选</button>
+ <button class="end" data-act="export"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M13 10H18L12 16L6 10H11V3H13V10ZM4 19H20V12H22V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V12H4V19Z"></path></svg>导出</button>
+ </div>
+ <div class="box">
+ <table aria-label="影片资料"><thead><tr><th class="code">编号</th><th>标题</th><th class="cast">演员</th><th class="cat">分类 / 来源</th><th class="date">采集时间 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M13.0001 16.1716L18.3641 10.8076L19.7783 12.2218L12.0001 20L4.22192 12.2218L5.63614 10.8076L11.0001 16.1716V4H13.0001V16.1716Z"></path></svg></th><th class="action">操作</th></tr></thead>
+ <tbody id="rows"></tbody></table>
+ <section class="empty" id="empty" hidden><h3 id="emptyTitle"></h3><p class="muted" id="emptyHint"></p><button data-act="reset">清空筛选</button> <button data-act="people">管理收藏演员</button></section>
+ </div>
+ <footer><span id="count"></span><span class="end">示例数据 · 刷新后恢复初始收藏</span></footer>
+</main>
+<dialog id="sheet" aria-labelledby="sheetTitle"><div class="bar"><button class="plain" id="back" data-act="back" aria-label="返回"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M7.82843 10.9999H20V12.9999H7.82843L13.1924 18.3638L11.7782 19.778L4 11.9999L11.7782 4.22168L13.1924 5.63589L7.82843 10.9999Z"></path></svg></button><h2 id="sheetTitle"></h2><button class="plain end" data-act="close" aria-label="关闭"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M11.9997 10.5865L16.9495 5.63672L18.3637 7.05093L13.4139 12.0007L18.3637 16.9504L16.9495 18.3646L11.9997 13.4149L7.04996 18.3646L5.63574 16.9504L10.5855 12.0007L5.63574 7.05093L7.04996 5.63672L11.9997 10.5865Z"></path></svg></button></div><div id="content"></div></dialog>
+<div role="status" id="toast" hidden></div>
+<script>
+const $=id=>document.getElementById(id);
+const names=['林夏','周远','沈青','陈雨','许澄','罗嘉','苏遥','顾宁','陆一','白溪'];
+const films=[
+ ['LUM-018','沿海公路',[1,3,0,2],0,'14:42'],
+ ['MOR-102','河岸边的旧书店',[4,5],1,'14:36'],
+ ['DAY-026','夏日停靠站',[0],0,'13:28'],
+ ['FLO-203','风从海上来',[3,4,2,6,0],1,'11:52'],
+ ['NTH-071','冬天的第一班列车',[7],0,'10:47'],
+ ['SKY-039','夜航日记',[2,5],0,'09:36'],
+ ['VIA-117','山间来信',[1,8,9],1,'09:21'],
+ ['BAY-205','雨停之前',[6,1,5],0,'08:47'],
+ ['FLM-061','旧日放映室',[],1,'08:11']
+].map(([code,title,cast,cat,time],i)=>({code,title,cast,cat:['中文字幕','有码磁力'][cat],time:'2026-12-14 '+time,i}));
+const fav=new Set([0,2,6]), stack=[];
+let only=false, matched=[], timer;
+const star='<span class="star" aria-hidden="true"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26Z"></path></svg></span>';
+const hits=f=>f.cast.filter(id=>fav.has(id));
+const label=id=>'<button class="actor link" data-act="actor" data-id="'+id+'" aria-label="'+names[id]+(fav.has(id)?'，已收藏演员':'')+'">'+(fav.has(id)?star:'')+'<span>'+names[id]+'</span></button>';
+const filmLink=f=>'<button class="title" data-act="film" data-id="'+f.i+'">'+f.title+'</button>';
+function cast(f,narrow){
+ const liked=hits(f);
+ if(narrow&&!liked.length)return '';
+ const ids=narrow?liked:f.cast;
+ if(!ids.length)return '<small>待补全</small>';
+ const front=[...liked,...ids.filter(id=>!fav.has(id))].slice(0,narrow?1:2);
+ const more=ids.length-front.length;
+ const tooltip=liked.length?'已收藏演员 · '+liked.map(i=>names[i]).join('、'):'';
+ return '<div class="'+(narrow?'compact':'row')+'" title="'+tooltip+'">'+front.map(label).join('')+(more?'<button class="more plain" aria-label="查看全部演员'+(tooltip?'，'+tooltip:'')+'" data-act="film" data-id="'+f.i+'">+'+more+'</button>':'')+'</div>';
+}
+names.forEach((name,id)=>$('actor').add(new Option(name,id)));
+function draw(){
+ const q=$('search').value.trim().toLowerCase(),cat=$('category').value,act=$('actor').value;
+ const base=films.filter(f=>(!cat||cat===f.cat)&&(!act||f.cast.includes(+act))&&[f.code,f.title,...f.cast.map(i=>names[i])].join(' ').toLowerCase().includes(q));
+ const liked=base.filter(f=>hits(f).length);
+ matched=only?liked:base;
+ $('only').setAttribute('aria-pressed',only);
+ $('only').innerHTML=(only?star:'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26ZM12.0006 15.968L16.2473 18.3451L15.2988 13.5717L18.8719 10.2674L14.039 9.69434L12.0006 5.27502L9.96214 9.69434L5.12921 10.2674L8.70231 13.5717L7.75383 18.3451L12.0006 15.968Z"></path></svg>')+'含收藏演员 · '+liked.length;
+ $('summary').innerHTML=star+'星标代表已收藏的演员，点击姓名查看档案。';
+ $('reset').hidden=!(q||cat||act||only);
+ $('rows').innerHTML=matched.map(f=>'<tr><td class="code"><button class="mono link" data-act="film" data-id="'+f.i+'">'+f.code+'</button></td><td><span class="mobile"><b class="mono">'+f.code+'</b>'+f.cat+'</span>'+filmLink(f)+cast(f,true)+'</td><td class="cast">'+cast(f,false)+'</td><td class="stack cat">'+f.cat+'<small>JavDB</small></td><td class="date mono">'+f.time+'</td><td class="action"><button class="plain" data-act="copy" data-id="'+f.i+'" title="复制示例链接"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M6.9998 6V3C6.9998 2.44772 7.44752 2 7.9998 2H19.9998C20.5521 2 20.9998 2.44772 20.9998 3V17C20.9998 17.5523 20.5521 18 19.9998 18H16.9998V20.9991C16.9998 21.5519 16.5499 22 15.993 22H4.00666C3.45059 22 3 21.5554 3 20.9991L3.0026 7.00087C3.0027 6.44811 3.45264 6 4.00942 6H6.9998ZM5.00242 8L5.00019 20H14.9998V8H5.00242ZM8.9998 6H16.9998V16H18.9998V4H8.9998V6Z"></path></svg>复制</button></td></tr>').join('');
+ $('count').textContent='共 '+matched.length+' 部影片';
+ $('empty').hidden=!!matched.length;
+ $('emptyTitle').textContent=only&&!fav.size?'还没有收藏演员':'当前条件下没有匹配的影片';
+ $('emptyHint').textContent=only&&!fav.size?'在演员管理中点亮星标，相关影片会自动出现在这里。':'试试移除演员、分类或关键词筛选。';
+}
+function person(id){
+ const yes=fav.has(id);
+ return '<div class="person"><span class="initial">'+names[id][0]+'</span>'+label(id)+'<small>'+films.filter(f=>f.cast.includes(id)).length+' 部</small><button class="plain end" data-act="toggle" data-id="'+id+'" aria-pressed="'+yes+'" aria-label="'+(yes?'取消收藏':'收藏')+names[id]+'">'+(yes?star+'已收藏':'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M12.0006 18.26L4.94715 22.2082L6.52248 14.2799L0.587891 8.7918L8.61493 7.84006L12.0006 0.5L15.3862 7.84006L23.4132 8.7918L17.4787 14.2799L19.054 22.2082L12.0006 18.26ZM12.0006 15.968L16.2473 18.3451L15.2988 13.5717L18.8719 10.2674L14.039 9.69434L12.0006 5.27502L9.96214 9.69434L5.12921 10.2674L8.70231 13.5717L7.75383 18.3451L12.0006 15.968Z"></path></svg>收藏')+'</button></div>';
+}
+function panel(){
+ if(!stack.length){$('sheet').close();return}
+ const [kind,id]=stack.at(-1);
+ $('back').hidden=stack.length===1;
+ $('sheetTitle').textContent={film:'资料详情',actor:'演员详情',people:'演员管理'}[kind];
+ let html='';
+ if(kind==='film'){
+   const f=films[id],n=hits(f).length;
+   html='<section class="chunk"><span class="mono muted">'+f.code+'</span><h2>'+f.title+'</h2><p>'+f.cat+'　·　JavDB</p><p class="muted mono">'+f.time+'</p></section><section class="chunk"><div class="row"><h3>演员 · '+f.cast.length+'</h3>'+(n?'<h3 class="end pill">'+star+'已收藏 '+n+' 位</h3>':'')+'</div>'+(f.cast.map(person).join('')||'<p class="muted">尚未补全演员资料</p>')+'</section><section class="chunk"><h3>磁力链接</h3><p class="muted">优选链接　·　'+(f.cat==='中文字幕'?'高清　中文字幕':'高清')+'</p><p class="mono">https://example.invalid/'+f.code+'</p></section>';
+ }else if(kind==='actor'){
+   const own=films.filter(f=>f.cast.includes(id));
+   html='<div class="chunk">'+person(id)+'</div><div class="chunk"><h3>关联影片 · '+own.length+'</h3>'+own.map(f=>'<div class="person"><span class="mono muted">'+f.code+'</span>'+filmLink(f)+'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M13.1717 12.0007L8.22192 7.05093L9.63614 5.63672L16.0001 12.0007L9.63614 18.3646L8.22192 16.9504L13.1717 12.0007Z"></path></svg></div>').join('')+'</div><div class="chunk"><button class="primary" data-act="view" data-id="'+id+'">在资料库查看全部作品 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z"></path></svg></button></div>';
+ }else{
+   html='<h3>我的收藏 · '+fav.size+' 位</h3><p class="muted" style="margin:8px 0 14px">更改收藏会同步更新资料库中所有已关联的影片。</p>'+names.map((_,i)=>person(i)).join('');
+ }
+ $('content').innerHTML=html;
+ if(!$('sheet').open)$('sheet').showModal();
+}
+function reset(){
+ $('category').value=$('actor').value=$('search').value='';only=false;
+}
+function notice(msg){
+ clearTimeout(timer);$('toast').textContent=msg;$('toast').hidden=false;
+ timer=setTimeout(()=>$('toast').hidden=true,2100);
+}
+$('sheet').addEventListener('close',()=>stack.length=0);
+$('sheet').addEventListener('click',e=>{if(e.target===$('sheet')&&e.clientX<$('sheet').getBoundingClientRect().left)$('sheet').close()});
+document.addEventListener('click',async e=>{
+ const btn=e.target.closest('[data-act]');if(!btn)return;
+ const act=btn.dataset.act,id=Number(btn.dataset.id);
+ switch(act){
+ case 'theme':btn.innerHTML=document.documentElement.classList.toggle('dark')?'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M12 18C8.68629 18 6 15.3137 6 12C6 8.68629 8.68629 6 12 6C15.3137 6 18 8.68629 18 12C18 15.3137 15.3137 18 12 18ZM12 16C14.2091 16 16 14.2091 16 12C16 9.79086 14.2091 8 12 8C9.79086 8 8 9.79086 8 12C8 14.2091 9.79086 16 12 16ZM11 1H13V4H11V1ZM11 20H13V23H11V20ZM3.51472 4.92893L4.92893 3.51472L7.05025 5.63604L5.63604 7.05025L3.51472 4.92893ZM16.9497 18.364L18.364 16.9497L20.4853 19.0711L19.0711 20.4853L16.9497 18.364ZM19.0711 3.51472L20.4853 4.92893L18.364 7.05025L16.9497 5.63604L19.0711 3.51472ZM5.63604 16.9497L7.05025 18.364L4.92893 20.4853L3.51472 19.0711L5.63604 16.9497ZM23 11V13H20V11H23ZM4 11V13H1V11H4Z"></path></svg>':'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width="17" height="17" fill="currentColor" aria-hidden="true" class="remixicon "><path d="M10 7C10 10.866 13.134 14 17 14C18.9584 14 20.729 13.1957 21.9995 11.8995C22 11.933 22 11.9665 22 12C22 17.5228 17.5228 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C12.0335 2 12.067 2 12.1005 2.00049C10.8043 3.27098 10 5.04157 10 7ZM4 12C4 16.4183 7.58172 20 12 20C15.0583 20 17.7158 18.2839 19.062 15.7621C18.3945 15.9187 17.7035 16 17 16C12.0294 16 8 11.9706 8 7C8 6.29648 8.08133 5.60547 8.2379 4.938C5.71611 6.28423 4 8.9417 4 12Z"></path></svg>';return;
+ case 'reset':reset();break;
+ case 'only':only=!only;break;
+ case 'film':case 'actor':case 'people':
+   if(stack.at(-1)?.[0]===act&&stack.at(-1)?.[1]===id)return;
+   stack.push([act,id]);panel();$('content').scrollTop=0;return;
+ case 'toggle':
+   if(fav.has(id))fav.delete(id);else fav.add(id);
+   panel();$('content').querySelector('[data-act=toggle][data-id="'+id+'"]').focus({preventScroll:true});break;
+ case 'back':stack.pop();panel();return;
+ case 'close':$('sheet').close();return;
+ case 'view':reset();$('actor').value=String(id);$('sheet').close();break;
+ case 'copy':{
+   const url='https://example.invalid/'+films[id].code;
+   try{await navigator.clipboard.writeText(url);notice('已复制示例链接')}catch{prompt('复制示例链接',url)}
+   return;
+ }
+ case 'export':{
+   if(!matched.length){notice('没有可导出的资料');return}
+   const rows=matched.map(f=>[f.code,f.title,f.cast.map(i=>names[i]).join('、'),f.cat].join(','));
+   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff编号,标题,演员,分类\r\n'+rows.join('\r\n')],{type:'text/csv'}));a.download='get-magnet-示例资料.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return;
+ }
+ }
+ draw();
+});
+$('search').oninput=$('actor').onchange=$('category').onchange=draw;
+draw();
+</script>
+</body>
+</html>

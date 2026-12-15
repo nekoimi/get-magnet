@@ -18,4 +18,4 @@ docker compose -f docker-compose.example.yaml up -d --build
 
 打开 [管理控制台](http://localhost:8093)，使用 `admin` 和首次设置的密码登录。
 
-[使用指南](docs/guide.md) · [本地开发](docs/guide.md#本地开发) · [配置说明](docs/guide.md#环境变量) · [升级与迁移](docs/guide.md#升级已有单体版本)
+[使用指南](docs/guide.md) · [设计与原型](docs/design/README.md) · [本地开发](docs/guide.md#本地开发) · [配置说明](docs/guide.md#环境变量) · [升级与迁移](docs/guide.md#升级已有单体版本)

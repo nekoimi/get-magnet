@@ -1,0 +1,26 @@
+/* Remix Icon v4.6.0 - Apache-2.0. Local subset of icon class rules. */
+@font-face{font-family:remixicon;src:url(remixicon.woff2) format("woff2")}
+i[class^="ri-"]{font-family:remixicon;font-weight:normal;-webkit-font-smoothing:antialiased}
+.ri-stack-fill:before { content: "\f180"; }
+.ri-close-line:before { content: "\eb99"; }
+.ri-database-2-line:before { content: "\ec16"; }
+.ri-history-line:before { content: "\ee17"; }
+.ri-window-line:before { content: "\f2c6"; }
+.ri-sidebar-fold-line:before { content: "\f45c"; }
+.ri-arrow-right-s-line:before { content: "\ea6e"; }
+.ri-moon-line:before { content: "\ef75"; }
+.ri-user-3-line:before { content: "\f256"; }
+.ri-arrow-down-s-line:before { content: "\ea4e"; }
+.ri-search-line:before { content: "\f0d1"; }
+.ri-calendar-line:before { content: "\eb27"; }
+.ri-sidebar-unfold-line:before { content: "\f45e"; }
+.ri-sun-line:before { content: "\f1bf"; }
+.ri-arrow-down-line:before { content: "\ea4c"; }
+.ri-arrow-left-s-line:before { content: "\ea64"; }
+.ri-arrow-right-line:before { content: "\ea6c"; }
+.ri-add-line:before { content: "\ea13"; }
+.ri-play-line:before { content: "\f00b"; }
+.ri-download-2-line:before { content: "\ec54"; }
+.ri-file-copy-line:before { content: "\ecd5"; }
+.ri-loader-4-line:before { content: "\eec6"; }
+.ri-stop-circle-line:before { content: "\f19f"; }
