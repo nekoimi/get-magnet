@@ -52,9 +52,12 @@ func initAdmin(e *xorm.Engine) error {
 	if err != nil || ok {
 		return err
 	}
-	pw := os.Getenv("SCRAPIO_ADMIN_PASSWORD")
+	pw := os.Getenv("GET_MAGNET_ADMIN_PASSWORD")
 	if pw == "" {
-		return errors.New("首次启动请设置 SCRAPIO_ADMIN_PASSWORD")
+		pw = os.Getenv("SCRAPIO_ADMIN_PASSWORD")
+	}
+	if pw == "" {
+		return errors.New("首次启动请设置 GET_MAGNET_ADMIN_PASSWORD")
 	}
 	hash, err := util.BcryptEncode(util.Sha256Encode(pw))
 	if err != nil {

@@ -1,6 +1,6 @@
-# Scrapio 项目上下文
+# get-magnet 项目上下文
 
-Scrapio 是一个 Go 1.26 采集服务，模块路径沿用 `github.com/nekoimi/get-magnet`。首版提供 JavDB 采集、去重、查询、复制和导出。运行期依赖 PostgreSQL，采集按需连接 CloakBrowser-Manager 提供的远程 Chromium。
+get-magnet 是一个 Go 1.26 采集服务，模块路径沿用 `github.com/nekoimi/get-magnet`。首版提供 JavDB 采集、去重、查询、复制和导出。运行期依赖 PostgreSQL，采集按需连接 CloakBrowser-Manager 提供的远程 Chromium。
 
 ## 目录与运行方式
 
@@ -25,9 +25,9 @@ pnpm --dir web test
 pnpm --dir web build
 go test ./...
 go vet ./...
-go build -o output/scrapio ./cmd
+go build -o output/get-magnet ./cmd
 ```
 
 `go run ./cmd` 启动应用。`pnpm --dir web dev` 提供前端热更新，并将 API 代理给本机 8093。前端构建后需要重新编译 Go 才能更新嵌入资源。
 
-`SCRAPIO_TEST_DSN` 指向独立 PostgreSQL 测试库时启用集成测试，可另设 `CHECK_UI=1` 检查已构建的内嵌首页。具体配置见 [使用指南](docs/guide.md#验证)。
+`GET_MAGNET_TEST_DSN` 指向独立 PostgreSQL 测试库时启用集成测试，可另设 `CHECK_UI=1` 检查已构建的内嵌首页。具体配置见 [使用指南](docs/guide.md#验证)。

@@ -15,15 +15,15 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 COPY web/embed.go web/
 COPY --from=ui /app/web/dist/ web/dist/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/scrapio ./cmd
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/get-magnet ./cmd
 
 FROM alpine:3.23
-RUN apk add --no-cache ca-certificates tzdata && adduser -D scrapio
+RUN apk add --no-cache ca-certificates tzdata && adduser -D get-magnet
 WORKDIR /workspace
-RUN mkdir -p /workspace/data/images && chown scrapio /workspace/data/images
-COPY --from=builder /out/scrapio /usr/local/bin/scrapio
-USER scrapio
+RUN mkdir -p /workspace/data/images && chown get-magnet /workspace/data/images
+COPY --from=builder /out/get-magnet /usr/local/bin/get-magnet
+USER get-magnet
 ENV TZ=Asia/Shanghai
 EXPOSE 8093
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget -q --spider http://127.0.0.1:8093/healthz || exit 1
-ENTRYPOINT ["/usr/local/bin/scrapio"]
+ENTRYPOINT ["/usr/local/bin/get-magnet"]

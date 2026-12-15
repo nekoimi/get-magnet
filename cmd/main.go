@@ -78,7 +78,7 @@ func run() error {
 		return err
 	}
 	if !locked {
-		return errors.New("已有 Scrapio 实例正在运行")
+		return errors.New("已有 get-magnet 实例正在运行")
 	}
 	if err = data.Init(seed); err != nil {
 		return err
@@ -101,7 +101,7 @@ func run() error {
 		return err
 	}
 	srv := http.Server{Addr: ":" + strconv.Itoa(cfg.Port), Handler: server.Router(scheduler, cfg.Manager != "" && cfg.Profile != ""), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
-	log.Printf("Scrapio 正在监听 %s", srv.Addr)
+	log.Printf("get-magnet 正在监听 %s", srv.Addr)
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	select {

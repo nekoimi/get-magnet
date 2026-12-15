@@ -7,7 +7,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: scrapio-release
+  group: get-magnet-release
   cancel-in-progress: false
 
 jobs:
@@ -65,10 +65,10 @@ jobs:
           make ui
           mkdir -p output
           for arch in amd64 arm64; do
-            GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "output/scrapio-linux-$arch" ./cmd
+            GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "output/get-magnet-linux-$arch" ./cmd
           done
           cd output
-          sha256sum scrapio-linux-* > SHA256SUMS
+          sha256sum get-magnet-linux-* > SHA256SUMS
 
       - name: Publish release
         if: steps.version.outputs.tag != ''
@@ -76,5 +76,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$TAG" output/scrapio-linux-* output/SHA256SUMS \
-            --target "$GITHUB_SHA" --title "Scrapio $TAG" --generate-notes
+          gh release create "$TAG" output/get-magnet-linux-* output/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "get-magnet $TAG" --generate-notes

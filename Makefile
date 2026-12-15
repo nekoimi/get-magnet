@@ -4,7 +4,7 @@ ui:
 	pnpm --dir web build
 
 build: ui
-	go build -o output/scrapio ./cmd
+	go build -o output/get-magnet ./cmd
 
 test:
 	go test ./...

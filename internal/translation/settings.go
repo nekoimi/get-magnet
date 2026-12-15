@@ -41,6 +41,7 @@ type Settings struct {
 }
 
 func Open(ctx context.Context, repo Repository, secret string, legacy Config) (*Settings, error) {
+	// The v1 derivation label is part of the stored key format, independent of the project name.
 	key, err := hkdf.Key(sha256.New, []byte(secret), nil, "scrapio/translation/api-key/v1", 32)
 	if err != nil {
 		return nil, err
@@ -79,7 +80,7 @@ func Open(ctx context.Context, repo Repository, secret string, legacy Config) (*
 	if len(sealed) > 0 {
 		raw, e := aead.Open(nil, nil, sealed, []byte(c.BaseURL))
 		if e != nil {
-			// A rotated application secret should not prevent the rest of Scrapio starting.
+			// A rotated application secret should not prevent the application from starting.
 			c.Enabled = false
 			unavailable = true
 		} else {

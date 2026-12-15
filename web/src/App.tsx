@@ -71,9 +71,9 @@ import "./index.css";
 
 function Brand() {
   return (
-    <div className="brand flex h-16 items-center gap-2 border-b px-5 text-2xl font-bold tracking-tight">
+    <div className="brand flex whitespace-nowrap h-16 items-center gap-2 border-b px-5 text-2xl font-bold tracking-tight">
       <RiStackFill className="size-7 shrink-0 text-primary" />
-      Scrapio
+      get-magnet
     </div>
   );
 }
@@ -186,7 +186,7 @@ function Console({ logout }: { logout: () => void }) {
     return () => removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
-    document.title = (actorId ? "演员详情" : title) + " · Scrapio";
+    document.title = (actorId ? "演员详情" : title) + " · get-magnet";
   }, [title, actorId]);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);

@@ -1,6 +1,6 @@
-# Scrapio
+# get-magnet
 
-Scrapio 是一个自托管的 JavDB 资料库。支持手动或定时采集，按影片编号去重，可按演员、系列和分类检索，复制磁力链接或导出 CSV / TXT。
+get-magnet 是一个自托管的 JavDB 资料库。支持手动或定时采集，按影片编号去重，可按演员、系列和分类检索，复制磁力链接或导出 CSV / TXT。
 
 ## 快速启动
 
@@ -9,9 +9,9 @@ Scrapio 是一个自托管的 JavDB 资料库。支持手动或定时采集，�
 替换示例值后，在项目根目录运行 [Docker Compose](docker-compose.example.yaml)。
 
 ```sh
-export DB_DSN='postgres://用户:密码@数据库地址:5432/scrapio'
+export DB_DSN='postgres://用户:密码@数据库地址:5432/get_magnet'
 export JWT_SECRET='随机生成的签名密钥'
-export SCRAPIO_ADMIN_PASSWORD='首次登录密码'
+export GET_MAGNET_ADMIN_PASSWORD='首次登录密码'
 
 docker compose -f docker-compose.example.yaml up -d --build
 ```

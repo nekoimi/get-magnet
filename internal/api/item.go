@@ -154,7 +154,7 @@ func (h handler) export() http.HandlerFunc {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		w.Header().Set("Content-Disposition", "attachment; filename=scrapio."+f.Format)
+		w.Header().Set("Content-Disposition", "attachment; filename=get-magnet."+f.Format)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		cw := csv.NewWriter(w)
 		cw.UseCRLF = true

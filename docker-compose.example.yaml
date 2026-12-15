@@ -1,5 +1,5 @@
 services:
-  scrapio:
+  get-magnet:
     build: .
     restart: unless-stopped
     ports:
@@ -9,7 +9,7 @@ services:
     environment:
       DB_DSN: ${DB_DSN:?set DB_DSN}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
-      SCRAPIO_ADMIN_PASSWORD: ${SCRAPIO_ADMIN_PASSWORD:-}
+      GET_MAGNET_ADMIN_PASSWORD: ${GET_MAGNET_ADMIN_PASSWORD:-${SCRAPIO_ADMIN_PASSWORD:-}}
       CLOAK_MANAGER_URL: ${CLOAK_MANAGER_URL:-}
       CLOAK_PROFILE_ID: ${CLOAK_PROFILE_ID:-}
       CLOAK_AUTH_TOKEN: ${CLOAK_AUTH_TOKEN:-}

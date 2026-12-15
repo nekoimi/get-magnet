@@ -292,7 +292,7 @@ export async function download(filter: Filter, ids: number[], format: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(await r.blob());
   a.download =
-    "scrapio-" +
+    "get-magnet-" +
     timestamp(new Date().toISOString()).slice(0, 10) +
     "." +
     format;

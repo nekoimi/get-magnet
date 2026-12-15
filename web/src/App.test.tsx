@@ -599,11 +599,13 @@ test("等待年龄确认时保留停止操作和继续提示", async () => {
 });
 test("登录并搜索，保留查询条件", async () => {
   const { user, fetcher } = setup();
+  expect(screen.getByText("get-magnet")).toBeTruthy();
   await user.type(screen.getByLabelText("用户名"), "admin");
   await user.type(screen.getByLabelText("密码"), "test");
   await user.click(screen.getByText("登录"));
   await user.type(await screen.findByLabelText("搜索资料"), "ABC");
   await screen.findByText("沿海公路");
+  expect(document.title).toBe("资料库 · get-magnet");
   expect(location.hash).toContain("q=ABC");
   expect(fetcher.mock.calls.at(-1)?.[1].headers).toMatchObject({
     Authorization: "sample",

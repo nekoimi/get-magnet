@@ -13,12 +13,21 @@ import (
 	"github.com/nekoimi/get-magnet/internal/config"
 )
 
+func testBrowser(t *testing.T) (string, string) {
+	t.Helper()
+	manager, profile := os.Getenv("GET_MAGNET_TEST_MANAGER"), os.Getenv("GET_MAGNET_TEST_PROFILE")
+	if manager == "" && profile == "" {
+		manager, profile = os.Getenv("SCRAPIO_TEST_MANAGER"), os.Getenv("SCRAPIO_TEST_PROFILE")
+	}
+	if manager == "" || profile == "" {
+		t.Skip("requires GET_MAGNET_TEST_MANAGER and GET_MAGNET_TEST_PROFILE")
+	}
+	return manager, profile
+}
+
 // TestRenderedPrompts uses a dedicated test profile and inline documents only.
 func TestRenderedPrompts(t *testing.T) {
-	manager, profile := os.Getenv("SCRAPIO_TEST_MANAGER"), os.Getenv("SCRAPIO_TEST_PROFILE")
-	if manager == "" || profile == "" {
-		t.Skip("requires SCRAPIO_TEST_MANAGER and SCRAPIO_TEST_PROFILE")
-	}
+	manager, profile := testBrowser(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	client := browser.Client{Config: config.Config{Manager: manager, Profile: profile}}
@@ -69,10 +78,7 @@ func TestRenderedPrompts(t *testing.T) {
 }
 
 func TestAutoConfirmRejectsNonSitePage(t *testing.T) {
-	manager, profile := os.Getenv("SCRAPIO_TEST_MANAGER"), os.Getenv("SCRAPIO_TEST_PROFILE")
-	if manager == "" || profile == "" {
-		t.Skip("requires SCRAPIO_TEST_MANAGER and SCRAPIO_TEST_PROFILE")
-	}
+	manager, profile := testBrowser(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	client := browser.Client{Config: config.Config{Manager: manager, Profile: profile, AutoConfirmAge: true}}

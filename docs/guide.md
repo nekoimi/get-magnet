@@ -1,4 +1,4 @@
-# Scrapio 使用指南
+# get-magnet 使用指南
 
 ## 管理后台
 
@@ -161,6 +161,8 @@ AVBase 的作品编号仅在本地比对，证据限于主页首批作品及本�
 
 ## 升级已有单体版本
 
+从旧版 Scrapio 升级时，沿用原数据库、图片卷和 `JWT_SECRET`。使用 Compose 示例的部署请先停止旧的 `scrapio` 服务，保留原 Compose 项目名，以便新的 `get-magnet` 服务复用图片卷。
+
 先停止旧服务，备份 PostgreSQL 和部署配置。启动新版时自动执行 `internal/store/migrations` 中未应用的 SQL，事务成功后记录版本。迁移 007 将原「无中文字幕」改为「有码磁力」，使用内置分类的 JavDB 任务切换为自动分类。名称和入口仍为旧默认值的任务会改用全部有码磁力入口，保留定时设置。历史自定义分类会锁定。升级时不会访问站点或按旧磁力属性重分资料，建议先在资料库执行一次「磁力补全 → 仅补全缺失属性」。
 
 旧版 `COLLECT_CRON` 或 `collect.cron` 仅在首次执行任务迁移时读取。若要继承原周期，首次升级时保留原配置和环境变量传递，升级完成后移除。后续以数据库中的任务配置为准。若需回滚，请停止服务并恢复升级前的数据库备份和旧构建，提前另存升级后新增的数据。
@@ -181,7 +183,7 @@ AVBase 的作品编号仅在本地比对，证据限于主页首批作品及本�
 
 ### 本地开发
 
-准备 Go 1.26、Node.js 22.12+、pnpm 10 和一个 PostgreSQL 数据库。复制 [配置示例](../config/dev.yaml.example) 为 `config/dev.yaml`，填写数据库连接和 JWT 密钥。首次启动空库前设置环境变量 `SCRAPIO_ADMIN_PASSWORD`，已有账号沿用原密码。
+准备 Go 1.26、Node.js 22.12+、pnpm 10 和一个 PostgreSQL 数据库。复制 [配置示例](../config/dev.yaml.example) 为 `config/dev.yaml`，填写数据库连接和 JWT 密钥。首次启动空库前设置环境变量 `GET_MAGNET_ADMIN_PASSWORD`，已有账号沿用原密码。
 
 ```sh
 pnpm --dir web install --frozen-lockfile
@@ -199,14 +201,14 @@ go run ./cmd
 | --- | --- |
 | `DB_DSN` | PostgreSQL 连接串，首次启动需要建表权限 |
 | `JWT_SECRET` | 独立随机签名密钥 |
-| `SCRAPIO_ADMIN_PASSWORD` | 初始化管理员的密码，创建后可移除 |
+| `GET_MAGNET_ADMIN_PASSWORD` | 初始化管理员的密码，创建后可移除。未设置时兼容 `SCRAPIO_ADMIN_PASSWORD` |
 | `PORT` | HTTP 端口，默认 8093 |
 | `IMAGE_DIR` | 本地图片目录，默认 `data/images`，对应 YAML 的 `image_dir` |
 | `CLOAK_MANAGER_URL`、`CLOAK_PROFILE_ID` | 采集用的 Manager 基地址和专用 Profile |
 | `CLOAK_AUTH_TOKEN` | 可选的 Manager API 令牌 |
 | `COLLECT_AUTO_CONFIRM_AGE` | 对应 YAML 的 `collect.auto_confirm_age`，默认 `false`。仅用于已授权的专用 Profile |
 
-[Compose 示例](../docker-compose.example.yaml) 通过环境变量配置，使用根目录的 [Dockerfile](../Dockerfile) 构建。镜像只运行 Scrapio，数据库与远程浏览器由外部提供。
+[Compose 示例](../docker-compose.example.yaml) 通过环境变量配置，使用根目录的 [Dockerfile](../Dockerfile) 构建。镜像只运行 get-magnet，数据库与远程浏览器由外部提供。
 
 ```sh
 docker compose -f docker-compose.example.yaml up -d --build
@@ -238,7 +240,7 @@ docker compose -f docker-compose.example.yaml up -d --build
 
 1. 备份原数据库和配置，先在副本演练。正式切换前停用旧采集和下载调度。
 2. 确认旧 `magnets` 表与 master 字段一致，`links` 为 JSON 字符串数组。无时区的时间按上海时间解释，带时区的时间保留原时刻。原部署使用其他时区时，先核对 [导入 SQL](../internal/store/import.go) 和跨日记录。
-3. 停用服务后，在目标库配置下运行 `go run ./cmd -import-legacy`。容器部署使用 `docker compose -f docker-compose.example.yaml run --rm scrapio -import-legacy`。命令按原 ID 顺序导入，可重复运行，已有记录不会被覆盖。
+3. 停用服务后，在目标库配置下运行 `go run ./cmd -import-legacy`。容器部署使用 `docker compose -f docker-compose.example.yaml run --rm get-magnet -import-legacy`。命令按原 ID 顺序导入，可重复运行，已有记录不会被覆盖。
 4. 核对新增、补充、重复和待核对数量，按旧 ID 检查异常，抽查时间和优选链接。使用专用 Profile 试采一页，验证重复采集、人工确认、停止和标签页回收。
 5. 回滚前导出新增资料，停止新版，恢复升级前备份、原构建与配置。新数据不会回写到旧表。如需禁用下载，保持旧调度关闭。
 
@@ -251,9 +253,9 @@ pnpm --dir web test
 pnpm --dir web build
 ```
 
-指定独立测试数据库 URL 到 `SCRAPIO_TEST_DSN` 会启用 PostgreSQL 集成测试。测试创建临时 schema，结束后移除。构建 web 后可另设 `CHECK_UI=1` 核对嵌入首页。测试使用离线页面样例，不连接第三方站点。
+指定独立测试数据库 URL 到 `GET_MAGNET_TEST_DSN` 会启用 PostgreSQL 集成测试。测试创建临时 schema，结束后移除。构建 web 后可另设 `CHECK_UI=1` 核对嵌入首页。测试使用离线页面样例，不连接第三方站点。
 
-设置 `SCRAPIO_TEST_MANAGER` 和 `SCRAPIO_TEST_PROFILE` 后，运行 `go test -count=1 ./internal/source/javdb -run TestRenderedPrompts` 可以在专用的 Manager 测试 Profile 中验证提示框识别和 WebSocket 心跳。测试仅打开内联样例页面，结束后关闭测试标签页。
+设置 `GET_MAGNET_TEST_MANAGER` 和 `GET_MAGNET_TEST_PROFILE` 后，运行 `go test -count=1 ./internal/source/javdb -run TestRenderedPrompts` 可以在专用的 Manager 测试 Profile 中验证提示框识别和 WebSocket 心跳。测试仅打开内联样例页面，结束后关闭测试标签页。
 
 ## 设计备忘
 

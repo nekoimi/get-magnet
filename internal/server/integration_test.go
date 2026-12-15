@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -93,9 +94,9 @@ func (b fakeBrowser) Open(ctx context.Context, onAge func(bool) error) (browser.
 }
 
 func TestIntegration(t *testing.T) {
-	dsn := os.Getenv("SCRAPIO_TEST_DSN")
+	dsn := cmp.Or(os.Getenv("GET_MAGNET_TEST_DSN"), os.Getenv("SCRAPIO_TEST_DSN"))
 	if dsn == "" {
-		t.Skip("requires SCRAPIO_TEST_DSN (PostgreSQL URL)")
+		t.Skip("requires GET_MAGNET_TEST_DSN (PostgreSQL URL)")
 	}
 	ctx := context.Background()
 	base, err := sql.Open("postgres", dsn)
@@ -103,7 +104,7 @@ func TestIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer base.Close()
-	schema := fmt.Sprintf("test_scrapio_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("test_get_magnet_%d", time.Now().UnixNano())
 	if _, err = base.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestIntegration(t *testing.T) {
 	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
-	t.Setenv("SCRAPIO_ADMIN_PASSWORD", "test-only")
+	t.Setenv("GET_MAGNET_ADMIN_PASSWORD", "test-only")
 	engine, err := database.Open(dsn + sep + "search_path=" + schema)
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +159,9 @@ func TestIntegration(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
+		if path == "/api/items/export" && !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment; filename=get-magnet.") {
+			t.Fatal("unexpected export filename", w.Header().Get("Content-Disposition"))
+		}
 		return w.Body.String()
 	}
 	var login struct{ Data jwt.TokenResult }
@@ -169,7 +173,7 @@ func TestIntegration(t *testing.T) {
 		t.Fatal("missing admin")
 	}
 	if os.Getenv("CHECK_UI") == "1" {
-		if !strings.Contains(call("GET", "/", ""), "assets/") {
+		if ui := call("GET", "/", ""); !strings.Contains(ui, "assets/") || !strings.Contains(ui, "<title>get-magnet</title>") {
 			t.Fatal("UI missing")
 		}
 	}

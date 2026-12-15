@@ -1,3 +1,3 @@
-# Scrapio
+# get-magnet
 
 @AGENTS.md

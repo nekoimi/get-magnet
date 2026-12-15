@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
 	"os"
@@ -13,9 +14,9 @@ import (
 
 func isolatedDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("SCRAPIO_TEST_DSN")
+	dsn := cmp.Or(os.Getenv("GET_MAGNET_TEST_DSN"), os.Getenv("SCRAPIO_TEST_DSN"))
 	if dsn == "" {
-		t.Skip("requires SCRAPIO_TEST_DSN")
+		t.Skip("requires GET_MAGNET_TEST_DSN")
 	}
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {

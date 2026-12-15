@@ -82,7 +82,7 @@ func (a *Client) Lookup(ctx context.Context, site Site, raw string) ([]model.Pro
 		if e != nil {
 			return nil, e
 		}
-		req.Header.Set("User-Agent", "Scrapio/1.0 (https://github.com/nekoimi/get-magnet; actor profile lookup)")
+		req.Header.Set("User-Agent", "get-magnet/1.0 (https://github.com/nekoimi/get-magnet; actor profile lookup)")
 		res, e := client.Do(req)
 		if e != nil {
 			if ctx.Err() != nil {
