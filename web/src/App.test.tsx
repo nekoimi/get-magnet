@@ -406,6 +406,10 @@ function setup(
           timeout_seconds: 60,
         },
       });
+    if (path === "/api/translation/models")
+      return Response.json({
+        data: { models: ["test-model", "chat-lite", "chat-plus"] },
+      });
     if (path === "/api/translation/test")
       return Response.json({ data: "你好，世界！" });
     if (path === "/api/actors/maintenance")
@@ -1672,7 +1676,7 @@ test("平台连接测试与演员自动翻译独立配置", async () => {
   sessionStorage.setItem("token", "sample");
   history.replaceState(null, "", "/#settings");
   const { user, fetcher } = setup();
-  await screen.findByDisplayValue("test-model");
+  await screen.findByRole("combobox", { name: "模型名称" });
   expect(screen.queryByText("演员中文简介")).toBeNull();
   expect(screen.queryByText("服务端配置")).toBeNull();
   expect(screen.queryByRole("link", { name: "翻译服务" })).toBeNull();
@@ -1938,4 +1942,91 @@ test("刷新全部候选图片限定当前记录", async () => {
     scope: "candidates",
     ids: [1],
   });
+});
+
+test("复用已存密钥获取模型，搜索选择后仍需保存，更换地址清除候选", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#settings");
+  const { user, fetcher } = setup();
+  await screen.findByText(/已获取 3 个模型/);
+  const req = fetcher.mock.calls.find(([p]) => p === "/api/translation/models");
+  expect(JSON.parse(String(req?.[1].body)).draft).not.toHaveProperty("api_key");
+  const input = screen.getByLabelText("模型名称");
+  await user.clear(input);
+  await user.type(input, "lite");
+  await user.click(await screen.findByRole("option", { name: "chat-lite" }));
+  expect((input as HTMLInputElement).value).toBe("chat-lite");
+  await user.type(screen.getByLabelText("接口地址"), "x");
+  expect(screen.queryByText(/已获取 3 个模型/)).toBeNull();
+  expect(screen.getByLabelText("刷新模型列表").hasAttribute("disabled")).toBe(
+    true,
+  );
+});
+
+test("切换菜单不重取全局数据，返回资料库保留查询和结果，刷新失败不清空", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#library?q=ABC");
+  const { user, fetcher } = setup();
+  await screen.findByText("ABC-01");
+  const original = fetcher.getMockImplementation()!;
+  await user.click(screen.getByRole("link", { name: "分类管理" }));
+  await screen.findByText("示例分类");
+  fetcher.mockImplementation(async (path, init) =>
+    path.startsWith("/api/items?")
+      ? new Response("暫时不可用", { status: 503 })
+      : original(path, init),
+  );
+  await user.click(screen.getByRole("link", { name: "资料库" }));
+  await screen.findByText(/当前显示上次结果/);
+  expect((screen.getByLabelText("搜索资料") as HTMLInputElement).value).toBe(
+    "ABC",
+  );
+  expect(screen.getByText("ABC-01")).toBeTruthy();
+  for (const url of [
+    "/api/v1/me",
+    "/api/runs",
+    "/api/tasks",
+    "/api/categories",
+    "/api/sources",
+  ]) {
+    expect(fetcher.mock.calls.filter(([p]) => p === url)).toHaveLength(1);
+  }
+});
+test("基础数据未返回时保留表头，不提前提示远程浏览器未配置或列表为空", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#tasks");
+  const { fetcher } = setup();
+  fetcher.mockImplementation(() => new Promise(() => {}));
+  expect(screen.getByText("任务名称 / 采集源")).toBeTruthy();
+  expect(screen.queryByText("还没有采集任务")).toBeNull();
+  expect(screen.queryByText(/请在服务端配置远程浏览器/)).toBeNull();
+  expect(screen.queryByText("正在加载…")).toBeNull();
+});
+test("模型接口不可用时保留模型允许手填，刷新改用草稿密钥", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#settings");
+  const { fetcher, user } = setup();
+  const original = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((path, init) =>
+    path === "/api/translation/models"
+      ? Promise.resolve(new Response("不支持模型接口", { status: 400 }))
+      : original(path, init),
+  );
+  await screen.findByText(/不支持模型接口/);
+  const input = screen.getByLabelText("模型名称") as HTMLInputElement;
+  expect(input.value).toBe("test-model");
+  await user.clear(input);
+  await user.type(input, "custom");
+  await user.type(screen.getByLabelText("API 密钥"), "draft-key");
+  await screen.findByText(/不支持模型接口/);
+  const requests = fetcher.mock.calls.filter(
+    ([path]) => path === "/api/translation/models",
+  );
+  expect(JSON.parse(String(requests.at(-1)?.[1].body)).draft.api_key).toBe(
+    "draft-key",
+  );
+  expect(input.value).toBe("custom");
+  expect(fetcher.mock.calls.some(([, init]) => init.method === "PUT")).toBe(
+    false,
+  );
 });

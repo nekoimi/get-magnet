@@ -153,7 +153,7 @@ export type Series = SeriesSummary & {
   sources: { source: string; name: string; url: string; external_id: string }[];
 };
 export type Item = {
- title_zh?:string;
+  title_zh?: string;
   cover_version?: number;
   cover_locked?: boolean;
   series: SeriesSummary[];
@@ -277,6 +277,15 @@ export async function request(
     if (r.headers.get("content-type")?.includes("application/json"))
       throw new Error(JSON.parse(t).msg);
     throw new Error(t.slice(0, 160) || "请求失败");
+  }
+  // Invalidate task/category counts only after writes that can change them.
+  if (
+    method !== "GET" &&
+    /^\/(?:tasks(?:$|\/\d+)|categories(?:$|\/)|(?:actors|series)\/favorite-tasks|items\/(?:move|auto-category))/.test(
+      path,
+    )
+  ) {
+    window.dispatchEvent(new Event("catalog-changed"));
   }
   return r;
 }

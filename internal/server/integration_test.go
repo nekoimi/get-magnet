@@ -927,6 +927,13 @@ func testMaintenance(t *testing.T, runner *collect.Runner, call func(string, str
 	// scheduled translation. No actor fields other than the original are sent.
 	var sent []string
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" && r.Method == "GET" {
+			if r.Header.Get("Authorization") != "Bearer provider-secret" {
+				t.Error("expected saved translation key")
+			}
+			fmt.Fprint(w, `{"data":[{"id":"model-a"},{"id":"mock-model"}]}`)
+			return
+		}
 		var req struct{ Messages []struct{ Content string } }
 		if e := json.NewDecoder(r.Body).Decode(&req); e != nil || len(req.Messages) != 2 {
 			t.Error("bad translation request")
@@ -952,6 +959,10 @@ func testMaintenance(t *testing.T, runner *collect.Runner, call func(string, str
 	}
 	if v := call("GET", "/api/translation", ""); strings.Contains(v, "provider-secret") || !strings.Contains(v, "mock-model") {
 		t.Fatal(v)
+	}
+	models := call("POST", "/api/translation/models", fmt.Sprintf(`{"draft":{"revision":2,"timeout_seconds":10,"base_url":%q}}`, provider.URL))
+	if !strings.Contains(models, `"models":["mock-model","model-a"]`) || strings.Contains(models, "provider-secret") {
+		t.Fatal(models)
 	}
 	call("POST", "/api/translation/test", "{}")
 	const settings = "/api/actors/maintenance"

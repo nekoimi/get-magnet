@@ -37,7 +37,13 @@ func (h handler) films(api *mux.Router) {
 			return
 		}
 		h.normalize(&j.Filter)
-		n, total, e := h.Runner.EnqueueFilm(r.Context(), j, r.URL.Query().Get("preview") == "1")
+		preview := r.URL.Query().Get("preview") == "1"
+		n, total, e := h.Runner.EnqueueFilm(r.Context(), j, preview)
+		if e == nil && preview {
+			v, err := h.db.FilmPreview(r.Context(), j, total)
+			result(w, v, err)
+			return
+		}
 		result(w, map[string]any{"id": n, "total": total}, e)
 	}).Methods("POST")
 	api.HandleFunc("/items/{id:[0-9]+}/metadata", func(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +58,14 @@ func (h handler) films(api *mux.Router) {
 			}
 		}
 		m, e := h.db.Film(r.Context(), id(r))
-		result(w, m, e)
+		if e != nil {
+			result(w, nil, e)
+			return
+		}
+		jobs, e := h.db.ActiveFilmJobs(r.Context(), m.ID)
+		result(w, struct {
+			store.Film
+			Active []store.FilmActivity `json:"active_jobs"`
+		}{m, jobs}, e)
 	}).Methods("GET", "PATCH")
 }

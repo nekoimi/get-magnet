@@ -1,3 +1,5 @@
+import { useResource, useListScroll, useView } from "./lib/resources";
+import { Cards, Rows, Refreshing } from "./components/Loading";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   RiStackFill,
@@ -246,9 +248,11 @@ export function Library({
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { cards, toggle } = useCards("libraryView");
-  const [query, set] = useState(() => initial(route)),
-    [result, setResult] = useState<Result>(),
-    [error, setError] = useState(""),
+  const memory = useView<ReturnType<typeof initial>>("library");
+  const [query, set] = useState(() =>
+      route === "#library" && memory.initial ? memory.initial : initial(route),
+    ),
+    [detailError, setError] = useState(""),
     [tick, retry] = useState(0);
   const [selected, select] = useState<number[]>([]),
     [item, details] = useState<Item>(),
@@ -290,6 +294,23 @@ export function Library({
     retry((v) => v + 1);
     refresh();
   }
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v) params.set(k, String(v));
+  }
+  const path = "/items?" + params;
+  const {
+    data: result,
+    error: readError,
+    set: setResult,
+    refreshing,
+  } = useResource<Result>(
+    path,
+    [version, tick, bookmarks.revision].join(":"),
+    200,
+  );
+  const error = readError || detailError;
+  useListScroll("library", path, !!result);
   const currentActor = filter.actor_id;
   useEffect(() => {
     showActor("");
@@ -354,53 +375,40 @@ export function Library({
   function change(patch: Partial<typeof query>) {
     set((prev) => ({ ...prev, page: 1, ...patch }));
     select([]);
-    setResult(undefined);
+    setError("");
   }
+  const lastRoute = useRef(route);
   useEffect(() => {
+    if (lastRoute.current === route) return;
+    lastRoute.current = route;
     change(initial(route));
   }, [route]);
   useEffect(() => {
-    const params = new URLSearchParams();
-    for (const [k, v] of Object.entries(query)) {
-      if (v) params.set(k, String(v));
-    }
+    memory.save(query);
     if (!location.hash || location.hash.startsWith("#library")) {
       history.replaceState(history.state, "", "#library?" + params);
     }
-    const a = new AbortController();
-    setError("");
-    const timer = setTimeout(() => {
-      api<Result>("/items?" + params, undefined, a.signal)
-        .then((r) => {
-          if (a.signal.aborted) return;
-          const lastPage = Math.max(1, Math.ceil(r.total / size));
-          if (page > lastPage) change({ page: lastPage });
-          else {
-            setResult(r);
-            details((prev) => {
-              if (!prev) return prev;
-              const updated = r.items.find((it) => it.id === prev.id);
-              return updated &&
-                (updated.title_zh !== prev.title_zh ||
-                  updated.cover_version !== prev.cover_version ||
-                  updated.cover_locked !== prev.cover_locked)
-                ? updated
-                : prev;
-            });
-            select((prev) =>
-              prev.filter((id) => r.items.some((it) => it.id === id)),
-            );
-          }
-        })
-        .catch((e) => {
-          if (!a.signal.aborted) setError(message(e));
-        });
-    }, 200);
-    return () => {
-      a.abort();
-      clearTimeout(timer);
-    };
-  }, [query, version, tick, bookmarks.revision]);
+  }, [query]);
+  useEffect(() => {
+    if (!result || refreshing) return;
+    if (page > max) {
+      change({ page: max });
+      return;
+    }
+    details((prev) => {
+      if (!prev) return prev;
+      const updated = result.items.find((it) => it.id === prev.id);
+      return updated &&
+        (updated.title_zh !== prev.title_zh ||
+          updated.cover_version !== prev.cover_version ||
+          updated.cover_locked !== prev.cover_locked)
+        ? updated
+        : prev;
+    });
+    select((prev) =>
+      prev.filter((id) => result.items.some((it) => it.id === id)),
+    );
+  }, [result, refreshing]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -465,10 +473,32 @@ export function Library({
   const allBox = (
     <Checkbox
       aria-label="全选本页"
-      checked={chosen.length === rows.length}
+      disabled={!rows.length}
+      checked={!!rows.length && chosen.length === rows.length}
       indeterminate={chosen.length > 0 && chosen.length !== rows.length}
       onCheckedChange={(v) => select(v ? rows.map((it) => it.id) : [])}
     />
+  );
+  const tableHead = (
+    <TableHeader>
+      <TableRow>
+        <TableHead className="w-9 sm:w-12">{allBox}</TableHead>
+        <TableHead className="w-10" aria-label="影片收藏" />
+        <TableHead className="hidden md:table-cell w-[13%]">编号</TableHead>
+        <TableHead className="hidden lg:table-cell w-20">封面</TableHead>
+        <TableHead>标题</TableHead>
+        <TableHead className="hidden xl:table-cell w-[16%]">演员</TableHead>
+        <TableHead className="hidden md:table-cell w-32">分类 / 来源</TableHead>
+        <TableHead className="hidden md:table-cell w-22 text-right">
+          磁力
+        </TableHead>
+        <TableHead className="hidden min-[1500px]:table-cell w-48">
+          {filter.bookmarked ? "收藏时间" : "采集时间"}{" "}
+          <RiArrowDownLine size={15} className="inline" />
+        </TableHead>
+        <TableHead className="w-20 sm:w-22">操作</TableHead>
+      </TableRow>
+    </TableHeader>
   );
   const chooseItem = (it: Item) => (
     <Checkbox
@@ -776,11 +806,18 @@ export function Library({
           </Button>
         </p>
       )}
-      <div className={cards && total ? "" : "bg-popover border"}>
+      {refreshing && <Refreshing />}
+      <div className={cards && (total || !result) ? "" : "bg-popover border"}>
         {!result ? (
-          <p className="py-14 text-center text-muted-foreground">
-            {error ? "读取失败" : "正在读取…"}
-          </p>
+          !error &&
+          (cards ? (
+            <Cards />
+          ) : (
+            <>
+              <Table className="table-fixed">{tableHead}</Table>
+              <Rows />
+            </>
+          ))
         ) : !total ? (
           <div className="grid justify-items-center text-center gap-4 px-3 py-20">
             {noBookmarks ? (
@@ -926,33 +963,7 @@ export function Library({
               </div>
             ) : (
               <Table className="table-fixed">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-9 sm:w-12">{allBox}</TableHead>
-                    <TableHead className="w-10" aria-label="影片收藏" />
-                    <TableHead className="hidden md:table-cell w-[13%]">
-                      编号
-                    </TableHead>
-                    <TableHead className="hidden lg:table-cell w-20">
-                      封面
-                    </TableHead>
-                    <TableHead>标题</TableHead>
-                    <TableHead className="hidden xl:table-cell w-[16%]">
-                      演员
-                    </TableHead>
-                    <TableHead className="hidden md:table-cell w-32">
-                      分类 / 来源
-                    </TableHead>
-                    <TableHead className="hidden md:table-cell w-22 text-right">
-                      磁力
-                    </TableHead>
-                    <TableHead className="hidden min-[1500px]:table-cell w-48">
-                      {filter.bookmarked ? "收藏时间" : "采集时间"}{" "}
-                      <RiArrowDownLine size={15} className="inline" />
-                    </TableHead>
-                    <TableHead className="w-20 sm:w-22">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
+                {tableHead}
                 <TableBody>
                   {rows.map((it) => (
                     <TableRow

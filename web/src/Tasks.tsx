@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Rows } from "./components/Loading";
+import { useEffect, useState } from "react";
 import {
   RiMoreLine,
   RiPlayLine,
@@ -30,11 +31,17 @@ import { CategoryLabel } from "./Categories";
 import { TaskEditor, scheduleName } from "./TaskEditor";
 
 export function Tasks({
+  retryCatalog,
+  loadError,
+  loading,
   catalog,
   history,
   refresh,
   route,
 }: {
+  retryCatalog: () => void;
+  loadError: boolean;
+  loading: boolean;
   catalog: Catalog;
   history?: History;
   refresh: () => void;
@@ -46,6 +53,11 @@ export function Tasks({
     [category, select] = useState(
       Number(new URLSearchParams(route.split("?")[1]).get("category_id")) || 0,
     );
+  useEffect(() => {
+    select(
+      Number(new URLSearchParams(route.split("?")[1]).get("category_id")) || 0,
+    );
+  }, [route]);
   const [error, warn] = useState(""),
     [editing, edit] = useState<Task>(),
     [deleting, remove] = useState<Task>(),
@@ -134,12 +146,15 @@ export function Tasks({
           variant="outline"
           size="icon"
           aria-label="刷新"
-          onClick={refresh}
+          onClick={() => {
+            retryCatalog();
+            refresh();
+          }}
         >
           <RiRefreshLine />
         </Button>
       </div>
-      {!history?.configured && (
+      {history && !history.configured && (
         <p className="mb-4 text-warning">
           请在服务端配置远程浏览器后再执行任务。
         </p>
@@ -324,13 +339,14 @@ export function Tasks({
             })}
           </TableBody>
         </Table>
-        {rows.length === 0 && (
+        {loading && <Rows />}
+        {!loading && !loadError && rows.length === 0 && (
           <div className="text-center py-14 text-muted-foreground">
             {catalog.tasks.length ? "没有匹配的任务" : "还没有采集任务"}
           </div>
         )}
         <div className="border-t py-3 px-4 text-muted-foreground">
-          共 {rows.length} 个任务
+          {!loading && !loadError && "共 " + rows.length + " 个任务"}
         </div>
       </div>
       {editing && (

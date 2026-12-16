@@ -1,3 +1,4 @@
+import { Rows } from "./components/Loading";
 import { useState } from "react";
 import { RiDeleteBinLine, RiEditLine } from "@remixicon/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -131,9 +132,11 @@ export function CategoryEditor({
 }
 
 export function Categories({
+  loading,
   categories,
   refresh,
 }: {
+  loading: boolean;
   categories: Category[];
   refresh: () => void;
 }) {
@@ -218,6 +221,7 @@ export function Categories({
             ))}
           </TableBody>
         </Table>
+        {loading && <Rows />}
       </div>
       {editing && (
         <CategoryEditor

@@ -26,6 +26,22 @@ func (h handler) translation(api *mux.Router) {
 		status, e := settings.Save(r.Context(), u)
 		result(w, status, e)
 	}).Methods("GET", "PUT")
+	api.HandleFunc("/translation/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		settings := h.Runner.Translation
+		if settings == nil {
+			result(w, nil, translation.ErrDisabled)
+			return
+		}
+		var input struct {
+			Draft translation.Update `json:"draft"`
+		}
+		if !parse(w, r, &input) {
+			return
+		}
+		ids, e := settings.Models(r.Context(), input.Draft)
+		result(w, map[string]any{"models": ids}, e)
+	}).Methods("POST")
 	api.HandleFunc("/translation/test", func(w http.ResponseWriter, r *http.Request) {
 		settings := h.Runner.Translation
 		if settings == nil {

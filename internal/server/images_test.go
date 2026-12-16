@@ -107,7 +107,26 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 		t.Fatal(response)
 	}
 	call("GET", "/api/items/metadata/settings", "")
-	call("POST", "/api/items/metadata/jobs?preview=1", fmt.Sprintf(`{"provider":"javdb","mode":"refresh","filter":{"ids":[%d]}}`, it.ID))
+	job := fmt.Sprintf(`{"provider":"javdb","mode":"refresh","filter":{"ids":[%d]}}`, it.ID)
+	var lastID int64
+	for range 2 {
+		preview := call("POST", "/api/items/metadata/jobs?preview=1", job)
+		if !strings.Contains(preview, `"eligible":true`) {
+			t.Fatal(preview)
+		}
+		var result struct{ Data struct{ ID int64 } }
+		if e = json.Unmarshal([]byte(call("POST", "/api/items/metadata/jobs", job)), &result); e != nil || result.Data.ID <= lastID {
+			t.Fatal(e, result)
+		}
+		lastID = result.Data.ID
+		r.Wait()
+		if e = json.Unmarshal([]byte(call("GET", metaPath, "")), &film); e != nil || film.Data.Fields["title_zh"] != "测试中文标题" || !film.Data.Locks["title_zh"] {
+			t.Fatal(e, film)
+		}
+	}
+	if f.visits != 4 {
+		t.Fatalf("expected two explicit metadata refreshes, visits=%d", f.visits)
+	}
 	for path, width := range map[string]int{fmt.Sprintf("/api/items/%d/cover", it.ID): 640, fmt.Sprintf("/api/items/%d/cover?size=thumb", it.ID): 360, fmt.Sprintf("/api/actors/%d/avatar", it.Actors[0].ID): 320} {
 		cfg, e := jpeg.DecodeConfig(strings.NewReader(call("GET", path, "")))
 		if e != nil || cfg.Width != width {

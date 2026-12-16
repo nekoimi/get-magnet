@@ -1,4 +1,11 @@
-import { useEffect, useState } from "react";
+import { useResource } from "./lib/resources";
+import {
+  Cards,
+  ProfileSkeleton,
+  LoadError,
+  Refreshing,
+} from "./components/Loading";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   RiExternalLinkLine,
   RiArrowLeftLine,
@@ -20,7 +27,9 @@ import {
 import { useBookmarks } from "./Bookmarks";
 import { Favorite, Avatar, MergeActor } from "./ActorActions";
 import { CoverPreview, Preview } from "./Images";
-import { ImageManager } from "./ImageManager";
+const ImageManager = lazy(() =>
+  import("./ImageManager").then((m) => ({ default: m.ImageManager })),
+);
 import { TaskEditor } from "./TaskEditor";
 import { ActorEditor } from "./ActorEditor";
 
@@ -133,7 +142,7 @@ export function ActorDetail({
         </p>
       )}
       {!actor ? (
-        !error && <p className="hint">正在读取…</p>
+        !error && <ProfileSkeleton />
       ) : (
         <article
           aria-label="演员档案"
@@ -155,14 +164,16 @@ export function ActorDetail({
                 >
                   <Avatar actor={actor} size="size-20 sm:size-28 text-4xl" />
                 </Preview>
-                <ImageManager
-                  avatar
-                  configured={configured}
-                  key={actor.id}
-                  id={actor.id}
-                  locked={actor.avatar_locked}
-                  refresh={refresh}
-                />
+                <Suspense fallback={<span className="h-8" />}>
+                  <ImageManager
+                    avatar
+                    configured={configured}
+                    key={actor.id}
+                    id={actor.id}
+                    locked={actor.avatar_locked}
+                    refresh={refresh}
+                  />
+                </Suspense>
               </div>
               <div className="min-w-0 grid grid-cols-1 gap-2">
                 <div className="flex items-center flex-wrap gap-2">
@@ -540,37 +551,20 @@ function FilmPage({
   version,
   bookmarks,
 }: FilmListProps & { version: string }) {
-  const [page, go] = useState(1),
-    [data, set] = useState<FilmResult>(),
-    [error, warn] = useState("");
-  useEffect(() => {
-    const ac = new AbortController();
-    warn("");
-    api<FilmResult>(
-      "/items?" + target.split("?")[1] + "&page=" + page + "&size=20",
-      undefined,
-      ac.signal,
-    )
-      .then((v) => {
-        if (!ac.signal.aborted) set(v);
-      })
-      .catch((e) => {
-        if (!ac.signal.aborted) warn(message(e));
-      });
-    return () => ac.abort();
-  }, [target, page, bookmarks.revision, version]);
-  if (error)
-    return (
-      <p className="text-destructive" role="alert">
-        {error}
-      </p>
-    );
-  if (!data) return <p className="hint">正在读取…</p>;
+  const [page, go] = useState(1);
+  const { data, error, retry, refreshing } = useResource<FilmResult>(
+    "/items?" + target.split("?")[1] + "&page=" + page + "&size=20",
+    version + ":" + bookmarks.revision,
+  );
+  if (!data)
+    return error ? <LoadError error={error} retry={retry} /> : <Cards small />;
   return (
     <section className="grid gap-5 min-w-0">
       <a className="text-link" href={target}>
         在资料库中筛选和导出 ↗
       </a>
+      {error && <LoadError error={error} retry={retry} />}
+      {refreshing && <Refreshing />}
       <Films target={target} items={data.items} bookmarks={bookmarks} />
       {data.total > 20 && (
         <div className="flex gap-3 items-center justify-end">

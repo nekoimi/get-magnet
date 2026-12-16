@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useCatalog, useRunStatus } from "./lib/workspace";
+import { Resources, createResources, useResource } from "./lib/resources";
+import { useEffect, useState } from "react";
 import {
   RiStackFill,
   RiSettings3Line,
@@ -24,28 +26,15 @@ import { Toaster } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import {
-  api,
-  isActive,
-  message,
-  timestamp,
-  type History,
-  type Catalog,
-} from "@/lib/api";
-const Settings = lazy(() => import("./Settings"));
-const ActorDetail = lazy(() =>
-  import("./ActorDetail").then((m) => ({ default: m.ActorDetail })),
-);
-const Actors = lazy(() =>
-  import("./Actors").then((m) => ({ default: m.Actors })),
-);
+import { api, isActive, message, timestamp } from "@/lib/api";
+import Settings from "./Settings";
+import { ActorDetail } from "./ActorDetail";
+import { Actors } from "./Actors";
 import { SeriesDirectory } from "./Series";
-const Library = lazy(() =>
-  import("./Library").then((m) => ({ default: m.Library })),
-);
-const Runs = lazy(() => import("./Runs").then((m) => ({ default: m.Runs })));
+import { Library } from "./Library";
+import { Runs } from "./Runs";
 import { Categories, CategoryEditor } from "./Categories";
-const Tasks = lazy(() => import("./Tasks").then((m) => ({ default: m.Tasks })));
+import { Tasks } from "./Tasks";
 import { TaskEditor } from "./TaskEditor";
 const runLabels: Record<string, string> = {
   film_metadata: "影片资料",
@@ -139,18 +128,20 @@ function Login({ done }: { done: () => void }) {
 function Console({ logout }: { logout: () => void }) {
   const [route, setRoute] = useState(location.hash),
     [dark, setDark] = useState(localStorage.theme === "dark");
-  const [username, setUsername] = useState(""),
-    [fold, setFold] = useState(false),
+  const [fold, setFold] = useState(false),
     [mobile, setMobile] = useState(false);
   const [modal, setModal] = useState(""),
-    [error, setError] = useState(""),
-    [history, setHistory] = useState<History>(),
+    [issue, setError] = useState(""),
     [revision, reload] = useState(0);
-  const [catalog, setCatalog] = useState<Catalog>({
-    categories: [],
-    sources: [],
-    tasks: [],
-  });
+  const account = useResource<{ username: string }>("/v1/me", 0);
+  const username = account.data?.username;
+  const directory = useCatalog();
+  const { ready, catalog } = directory;
+  const runsPath =
+    route.split("?")[0] === "#runs" ? route.replace("#", "/") : "/runs";
+  const status = useRunStatus(runsPath, revision, directory.refresh);
+  const { history, version } = status;
+  const error = issue || account.error || directory.error || status.error;
   const path = route.split("?")[0];
   const actorId = Number(/^#actors\/([1-9]\d{0,17})$/.exec(path)?.[1]) || 0;
   const section = actorId
@@ -178,7 +169,10 @@ function Console({ logout }: { logout: () => void }) {
         : profileActive
           ? "执行中"
           : "采集中";
-  const refresh = () => reload((i) => i + 1);
+  const refresh = () => {
+    setError("");
+    reload((i) => i + 1);
+  };
   useEffect(() => {
     const change = () => {
       setRoute(location.hash);
@@ -196,51 +190,6 @@ function Console({ logout }: { logout: () => void }) {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.theme = dark ? "dark" : "light";
   }, [dark]);
-  useEffect(() => {
-    api<{ username: string }>("/v1/me")
-      .then((u) => setUsername(u.username))
-      .catch((e) => setError(message(e)));
-  }, []);
-  useEffect(() => {
-    const ac = new AbortController();
-    let timer: number;
-    let reloadCatalog = true;
-    async function load() {
-      try {
-        const h = await api<History>(
-          runs ? route.replace("#", "/") : "/runs",
-          undefined,
-          ac.signal,
-        );
-        if (ac.signal.aborted) return;
-        if (reloadCatalog || !h.active.length) {
-          const [sources, categories, tasks] = await Promise.all([
-            api<Catalog["sources"]>("/sources", undefined, ac.signal),
-            api<Catalog["categories"]>("/categories", undefined, ac.signal),
-            api<Catalog["tasks"]>("/tasks", undefined, ac.signal),
-          ]);
-          if (ac.signal.aborted) return;
-          setCatalog({ sources, categories, tasks });
-          reloadCatalog = false;
-        }
-        setHistory(h);
-        setError("");
-        timer = window.setTimeout(load, h.active.length ? 2000 : 30000);
-      } catch (e) {
-        if (!ac.signal.aborted) {
-          setError(message(e));
-          timer = window.setTimeout(load, 15000);
-        }
-      }
-    }
-    load();
-    window.addEventListener("focus", refresh);
-    return () => {
-      ac.abort();
-      clearTimeout(timer);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [route, revision]);
   const updates: Record<string, number> = {
     "#actors": history?.actor_updates || 0,
     "#series": history?.series_updates || 0,
@@ -474,7 +423,7 @@ function Console({ logout }: { logout: () => void }) {
                 )}
                 {(tasks || categories) && (
                   <Button
-                    disabled={!history}
+                    disabled={!ready || !history}
                     onClick={() => setModal(tasks ? "task" : "category")}
                   >
                     <RiAddLine />
@@ -487,135 +436,114 @@ function Console({ logout }: { logout: () => void }) {
           {error && (
             <div role="alert" className="text-destructive my-3">
               {error}{" "}
-              <Button variant="link" onClick={refresh}>
+              <Button
+                variant="link"
+                onClick={() => {
+                  if (account.error) account.retry();
+                  if (directory.error) directory.retry();
+                  refresh();
+                }}
+              >
                 重新读取
               </Button>
             </div>
           )}
-          <Suspense fallback={<p className="hint">正在加载…</p>}>
-            {settings ? (
-              <Settings />
-            ) : actorId ? (
-              <ActorDetail
-                key={actorId}
-                id={actorId}
+
+          {settings ? (
+            <Settings />
+          ) : actorId ? (
+            <ActorDetail
+              key={actorId}
+              id={actorId}
+              route={route}
+              catalog={catalog}
+              configured={!!history?.configured}
+              changed={refresh}
+              version={version}
+            />
+          ) : actors ? (
+            <Actors
+              route={route}
+              catalog={catalog}
+              updates={history?.actor_updates || 0}
+              modal={modal}
+              close={() => setModal("")}
+              configured={!!history?.configured}
+              refresh={refresh}
+              version={version}
+            />
+          ) : series ? (
+            <SeriesDirectory
+              catalog={catalog}
+              modal={modal}
+              close={() => setModal("")}
+              configured={!!history?.configured}
+              refresh={refresh}
+              version={version}
+            />
+          ) : categories ? (
+            <Categories
+              loading={!ready && !directory.error}
+              categories={catalog.categories}
+              refresh={refresh}
+            />
+          ) : tasks ? (
+            <Tasks
+              retryCatalog={directory.refresh}
+              loadError={!!directory.error}
+              loading={!ready && !directory.error}
+              route={route}
+              catalog={catalog}
+              history={history}
+              refresh={refresh}
+            />
+          ) : runs ? (
+            <Runs
+              loadError={!!status.error}
+              history={history}
+              route={route}
+              catalog={catalog}
+              refresh={refresh}
+            />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-muted-foreground mb-6">
+                {last ? (
+                  <>
+                    {active ? activeLabel : "最近采集"}{" "}
+                    <time className="font-mono">
+                      {timestamp(last.started || last.queued_at)}
+                    </time>
+                    <span className="h-3 border-l mx-1" />
+                    {runLabels[last.kind] || "新增"}{" "}
+                    <strong className="text-foreground font-mono">
+                      {runLabels[last.kind]
+                        ? last.updated_items + (last.translated || 0)
+                        : last.added}
+                    </strong>{" "}
+                    条{" "}
+                    <a
+                      href="#runs"
+                      className="text-link inline-flex gap-1 items-center hover:underline"
+                    >
+                      查看记录
+                      <RiArrowRightLine size={15} />
+                    </a>
+                  </>
+                ) : (
+                  "按编号、标题、演员或系列查找已采集的资料。"
+                )}
+              </div>
+              <Library
+                configured={!!history?.configured}
                 route={route}
                 catalog={catalog}
-                configured={!!history?.configured}
-                changed={refresh}
-                version={[
-                  revision,
-                  history?.actor_updates,
-                  last?.id,
-                  last?.added,
-                  last?.updated_items,
-                  last?.translated,
-                  last?.pending_profiles,
-                  last?.status,
-                ].join(":")}
-              />
-            ) : actors ? (
-              <Actors
-                key={route}
-                catalog={catalog}
-                updates={history?.actor_updates || 0}
-                modal={modal}
-                close={() => setModal("")}
-                configured={!!history?.configured}
                 refresh={refresh}
-                version={[
-                  revision,
-                  last?.id,
-                  last?.added,
-                  last?.updated_items,
-                  last?.translated,
-                  last?.pending_profiles,
-                  last?.status,
-                ].join(":")}
+                version={version}
+                start={() => setModal("new")}
               />
-            ) : series ? (
-              <SeriesDirectory
-                catalog={catalog}
-                modal={modal}
-                close={() => setModal("")}
-                configured={!!history?.configured}
-                refresh={refresh}
-                version={[
-                  revision,
-                  history?.series_updates,
-                  last?.id,
-                  last?.added,
-                  last?.updated_items,
-                  last?.status,
-                ].join(":")}
-              />
-            ) : categories ? (
-              <Categories categories={catalog.categories} refresh={refresh} />
-            ) : tasks ? (
-              <Tasks
-                key={route}
-                route={route}
-                catalog={catalog}
-                history={history}
-                refresh={refresh}
-              />
-            ) : runs ? (
-              <Runs
-                history={history}
-                route={route}
-                catalog={catalog}
-                refresh={refresh}
-              />
-            ) : (
-              <>
-                <div className="flex flex-wrap items-center gap-2 text-muted-foreground mb-6">
-                  {last ? (
-                    <>
-                      {active ? activeLabel : "最近采集"}{" "}
-                      <time className="font-mono">
-                        {timestamp(last.started || last.queued_at)}
-                      </time>
-                      <span className="h-3 border-l mx-1" />
-                      {runLabels[last.kind] || "新增"}{" "}
-                      <strong className="text-foreground font-mono">
-                        {runLabels[last.kind]
-                          ? last.updated_items + (last.translated || 0)
-                          : last.added}
-                      </strong>{" "}
-                      条{" "}
-                      <a
-                        href="#runs"
-                        className="text-link inline-flex gap-1 items-center hover:underline"
-                      >
-                        查看记录
-                        <RiArrowRightLine size={15} />
-                      </a>
-                    </>
-                  ) : (
-                    "按编号、标题、演员或系列查找已采集的资料。"
-                  )}
-                </div>
-                <Library
-                  configured={!!history?.configured}
-                  route={route}
-                  catalog={catalog}
-                  refresh={refresh}
-                  version={
-                    last?.id +
-                    ":" +
-                    last?.added +
-                    ":" +
-                    last?.updated_items +
-                    ":" +
-                    last?.status +
-                    ":" +
-                    revision
-                  }
-                  start={() => setModal("new")}
-                />
-              </>
-            )}
-          </Suspense>
+            </>
+          )}
         </main>
       </div>
       {(modal === "new" || modal === "task") && (
@@ -656,6 +584,14 @@ function Console({ logout }: { logout: () => void }) {
     </>
   );
 }
+function Session({ logout }: { logout: () => void }) {
+  const [resources] = useState(createResources);
+  return (
+    <Resources.Provider value={resources}>
+      <Console logout={logout} />
+    </Resources.Provider>
+  );
+}
 export function App() {
   const [logged, setLogged] = useState(!!sessionStorage.getItem("token"));
   function logout() {
@@ -667,7 +603,7 @@ export function App() {
     return () => removeEventListener("signed-out", logout);
   }, []);
   return logged ? (
-    <Console logout={logout} />
+    <Session logout={logout} />
   ) : (
     <Login done={() => setLogged(true)} />
   );

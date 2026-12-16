@@ -1,3 +1,5 @@
+import { useListScroll, useView } from "./lib/resources";
+import { Cards, Rows, LoadError, Refreshing } from "./components/Loading";
 import { useEffect, useState } from "react";
 import {
   RiDeleteBinLine,
@@ -38,6 +40,7 @@ import { ProfileJob } from "./ProfileSync";
 
 export function Actors({
   catalog,
+  route,
   updates,
   version,
   refresh,
@@ -46,6 +49,7 @@ export function Actors({
   configured,
 }: {
   catalog: Catalog;
+  route: string;
   updates: number;
   version: string;
   refresh: () => void;
@@ -54,7 +58,10 @@ export function Actors({
   configured: boolean;
 }) {
   const { sources } = catalog;
-  const saved = actorOrigin()?.directory;
+  const { initial, save } =
+    useView<import("./lib/actorRoute").DirectoryState>("actors");
+  const saved =
+    actorOrigin()?.directory ?? (route === "#actors" ? initial : undefined);
   const [scope, select] = useState(
       saved?.scope ??
         (location.hash === "#actors?pending_profile=1"
@@ -87,6 +94,17 @@ export function Actors({
   const queryKey = params.toString();
   useEffect(() => pick([]), [queryKey]);
   const result = useActors(params, version);
+  useListScroll("actors", queryKey, !!result.data);
+  useEffect(
+    () => save({ scope, query, source, sort, page, avatar }),
+    [queryKey, scope],
+  );
+  useEffect(() => {
+    if (route === "#actors?pending_profile=1") {
+      select("pending_profile");
+      go(1);
+    }
+  }, [route]);
   function selectActor(a: Actor) {
     return (
       <Checkbox
@@ -259,6 +277,7 @@ export function Actors({
             </div>
           </div>
           <div className="border bg-popover">
+            {result.refreshing && <Refreshing />}
             {cards ? (
               <div className="grid sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-px overflow-hidden">
                 {data?.actors.map((a) => (
@@ -435,9 +454,11 @@ export function Actors({
                 </TableBody>
               </Table>
             )}
-            {!data?.actors.length && (
+            {result.error && <LoadError error={result.error} retry={refresh} />}
+            {!data && !result.error && (cards ? <Cards actor /> : <Rows />)}
+            {data && !data.actors.length && (
               <div className="text-center p-10 text-muted-foreground">
-                {result.error || (data ? "没有匹配的演员" : "正在读取…")}
+                没有匹配的演员
               </div>
             )}
             {data && (

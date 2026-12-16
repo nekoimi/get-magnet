@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useResource } from "./lib/resources";
+import { useState } from "react";
 import {
   RiArrowUpLine,
   RiCloseLine,
@@ -23,30 +24,7 @@ export function useActors(
   params: URLSearchParams,
   version: string | number = 0,
 ) {
-  const [data, set] = useState<Page>(),
-    [error, warn] = useState("");
-  const query = params.toString();
-  useEffect(() => set(undefined), [query]);
-  useEffect(() => {
-    const controller = new AbortController();
-    warn("");
-    const timer = setTimeout(
-      () =>
-        api<Page>("/actors?" + query, undefined, controller.signal)
-          .then((v) => {
-            if (!controller.signal.aborted) set(v);
-          })
-          .catch((e) => {
-            if (!controller.signal.aborted) warn(message(e));
-          }),
-      180,
-    );
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query, version]);
-  return { data, error };
+  return useResource<Page>("/actors?" + params, version, 180);
 }
 
 export function ActorEditor({

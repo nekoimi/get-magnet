@@ -1,3 +1,4 @@
+import { Rows } from "./components/Loading";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -167,11 +168,13 @@ const duration = (r: Run) =>
         ),
       ) + " 秒";
 export function Runs({
+  loadError,
   history,
   catalog,
   route,
   refresh,
 }: {
+  loadError: boolean;
   history?: History;
   catalog: Catalog;
   route: string;
@@ -307,88 +310,88 @@ export function Runs({
         )}
       </div>
       <div className="border bg-popover">
-        {!history || !runs.length ? (
-          <p className="text-center p-12 text-muted-foreground">
-            {history ? "还没有采集记录" : "正在读取…"}
-          </p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>入队时间</TableHead>
-                <TableHead>任务 / 触发方式</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead className="text-right">新增 / 更新</TableHead>
-                {["重复", "失败", "耗时"].map((s) => (
-                  <TableHead
-                    key={s}
-                    className="hidden md:table-cell text-right"
-                  >
-                    {s}
-                  </TableHead>
-                ))}
-                <TableHead className="text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {runs.map((run) => (
-                <TableRow key={run.id}>
-                  <TableCell className="font-mono text-xs">
-                    <span className="sm:hidden">
-                      {timestamp(run.queued_at).slice(5, 10)}
-                      <br />
-                      {timestamp(run.queued_at).slice(11)}
-                    </span>
-                    <span className="hidden sm:inline">
-                      {timestamp(run.queued_at)}
-                    </span>
-                  </TableCell>
-                  <TableCell className="max-w-[25vw] truncate">
-                    <div className="truncate">{run.task_name}</div>
-                    <span className="hint">
-                      {triggerLabel(run)} ·{" "}
-                      {run.kind === "actor_match"
-                        ? "身份匹配"
-                        : run.kind === "actor_profile"
-                          ? "档案刷新"
-                          : isMaintenance(run)
-                            ? "信息补全"
-                            : run.category_name}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <Status run={run} />
-                  </TableCell>
-                  <TableCell className="text-right font-mono">
-                    {isMaintenance(run)
-                      ? run.updated_items + (run.translated || 0)
-                      : run.added + " / " + (run.updated_items || 0)}
-                  </TableCell>
-                  {[run.duplicates, run.failed, duration(run)].map((v, i) => (
-                    <TableCell
-                      key={i}
-                      className="hidden md:table-cell text-right font-mono"
-                    >
-                      {v}
-                    </TableCell>
-                  ))}
-                  <TableCell className="text-right">
-                    <Button
-                      variant="link"
-                      className="px-1 text-link"
-                      onClick={() => setCurrent(run.id)}
-                    >
-                      详情
-                    </Button>
-                  </TableCell>
-                </TableRow>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>入队时间</TableHead>
+              <TableHead>任务 / 触发方式</TableHead>
+              <TableHead>状态</TableHead>
+              <TableHead className="text-right">新增 / 更新</TableHead>
+              {["重复", "失败", "耗时"].map((s) => (
+                <TableHead key={s} className="hidden md:table-cell text-right">
+                  {s}
+                </TableHead>
               ))}
-            </TableBody>
-          </Table>
-        )}
+              <TableHead className="text-right">操作</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {runs.map((run) => (
+              <TableRow key={run.id}>
+                <TableCell className="font-mono text-xs">
+                  <span className="sm:hidden">
+                    {timestamp(run.queued_at).slice(5, 10)}
+                    <br />
+                    {timestamp(run.queued_at).slice(11)}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {timestamp(run.queued_at)}
+                  </span>
+                </TableCell>
+                <TableCell className="max-w-[25vw] truncate">
+                  <div className="truncate">{run.task_name}</div>
+                  <span className="hint">
+                    {triggerLabel(run)} ·{" "}
+                    {run.kind === "actor_match"
+                      ? "身份匹配"
+                      : run.kind === "actor_profile"
+                        ? "档案刷新"
+                        : isMaintenance(run)
+                          ? "信息补全"
+                          : run.category_name}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <Status run={run} />
+                </TableCell>
+                <TableCell className="text-right font-mono">
+                  {isMaintenance(run)
+                    ? run.updated_items + (run.translated || 0)
+                    : run.added + " / " + (run.updated_items || 0)}
+                </TableCell>
+                {[run.duplicates, run.failed, duration(run)].map((v, i) => (
+                  <TableCell
+                    key={i}
+                    className="hidden md:table-cell text-right font-mono"
+                  >
+                    {v}
+                  </TableCell>
+                ))}
+                <TableCell className="text-right">
+                  <Button
+                    variant="link"
+                    className="px-1 text-link"
+                    onClick={() => setCurrent(run.id)}
+                  >
+                    详情
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {!history
+          ? !loadError && <Rows />
+          : !runs.length && (
+              <p className="text-center p-12 text-muted-foreground">
+                还没有采集记录
+              </p>
+            )}
       </div>
       <div className="flex items-center justify-end gap-3 py-3">
-        <span className="mr-auto hint">共 {history?.total || 0} 条</span>
+        <span className="mr-auto hint">
+          {history && "共 " + history.total + " 条"}
+        </span>
         <Button
           variant="outline"
           disabled={page <= 1}

@@ -1,3 +1,4 @@
+import { SettingsSkeleton } from "./components/Loading";
 import { useEffect, useState } from "react";
 import {
   RiDeleteBinLine,
@@ -232,7 +233,10 @@ export default function ImageSettings() {
         </Button>
       </p>
     ) : (
-      <p className="hint">正在读取图片设置…</p>
+      <SettingsSkeleton
+        title="图片管理"
+        fields={["图片存储", "自动维护", "演员头像", "影片封面"]}
+      />
     );
   const dirty =
     JSON.stringify(data.settings) !== JSON.stringify(draft) ||

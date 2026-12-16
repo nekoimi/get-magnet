@@ -1,5 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { RiTranslate2, RiCheckLine, RiPlugLine } from "@remixicon/react";
+import { LoadError, SettingsSkeleton } from "./components/Loading";
+import { useEffect, useState } from "react";
+import { Autocomplete } from "@base-ui/react/autocomplete";
+import {
+  RiArrowDownSLine,
+  RiRefreshLine,
+  RiTranslate2,
+  RiCheckLine,
+  RiPlugLine,
+} from "@remixicon/react";
 import { api, message } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,12 +24,13 @@ type Status = {
   revision: number;
 };
 
-const ImageSettings = lazy(() => import("./ImageSettings"));
+import ImageSettings from "./ImageSettings";
 export default function Settings() {
   const [tab, select] = useState(
     location.hash === "#settings?tab=images" ? "images" : "translation",
   );
   const [visited, visit] = useState(tab === "images");
+  const [seenTranslation, visitTranslation] = useState(tab === "translation");
   return (
     <div className="@container/settings min-w-0">
       <nav aria-label="设置分区" className="flex gap-6 mb-5 border-b">
@@ -43,6 +52,7 @@ export default function Settings() {
             onClick={() => {
               select(key);
               if (key === "images") visit(true);
+              else visitTranslation(true);
               history.replaceState(
                 history.state,
                 "",
@@ -55,13 +65,11 @@ export default function Settings() {
         ))}
       </nav>
       <div hidden={tab !== "translation"}>
-        <TranslationSettings />
+        {seenTranslation && <TranslationSettings />}
       </div>
       {visited && (
         <div hidden={tab !== "images"}>
-          <Suspense fallback={<p className="hint">正在加载图片设置…</p>}>
-            <ImageSettings />
-          </Suspense>
+          <ImageSettings />
         </div>
       )}
     </div>
@@ -70,22 +78,28 @@ export default function Settings() {
 function TranslationSettings() {
   const [status, set] = useState<Status>(),
     [error, warn] = useState("");
+  const [tick, retry] = useState(0);
   useEffect(() => {
     const ac = new AbortController();
+    warn("");
     api<Status>("/translation", undefined, ac.signal)
-      .then(set)
+      .then((v) => {
+        if (!ac.signal.aborted) set(v);
+      })
       .catch((e) => {
         if (!ac.signal.aborted) warn(message(e));
       });
     return () => ac.abort();
-  }, []);
+  }, [tick]);
   if (error)
+    return <LoadError error={error} retry={() => retry((i) => i + 1)} />;
+  if (!status)
     return (
-      <p role="alert" className="text-destructive">
-        {error}
-      </p>
+      <SettingsSkeleton
+        title="翻译服务"
+        fields={["接口地址", "API 密钥", "模型名称", "请求超时（秒）"]}
+      />
     );
-  if (!status) return <p className="hint">正在读取系统设置…</p>;
   return <TranslationForm key={status.revision} saved={status} onSave={set} />;
 }
 
@@ -107,6 +121,50 @@ function TranslationForm({
     [sample, show] = useState("");
   const changedAddress = baseURL.trim().replace(/\/+$/, "") !== saved.base_url;
   const needsKey = saved.key_unavailable || (saved.has_key && changedAddress);
+  const [models, setModels] = useState<string[]>(),
+    [modelError, report] = useState(""),
+    [loading, fetching] = useState(false),
+    [attempt, retry] = useState(0),
+    [typing, filter] = useState(false);
+  const endpoint = baseURL.trim().replace(/\/+$/, "");
+  const canLoad =
+    /^https?:\/\/[^/]+/i.test(endpoint) &&
+    !remove &&
+    !!(key.trim() || (!needsKey && saved.has_key)) &&
+    Number(seconds) >= 1 &&
+    Number(seconds) <= 300;
+  useEffect(() => {
+    setModels(undefined);
+    report("");
+    fetching(canLoad);
+    if (!canLoad) return;
+    const ac = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await api<{ models: string[] }>(
+          "/translation/models",
+          {
+            draft: {
+              revision: saved.revision,
+              base_url: endpoint,
+              timeout_seconds: Number(seconds),
+              api_key: key.trim() || undefined,
+            },
+          },
+          ac.signal,
+        );
+        if (!ac.signal.aborted) setModels(result.models);
+      } catch (e) {
+        if (!ac.signal.aborted) report(message(e));
+      } finally {
+        if (!ac.signal.aborted) fetching(false);
+      }
+    }, 450);
+    return () => {
+      clearTimeout(timer);
+      ac.abort();
+    };
+  }, [canLoad, endpoint, key, seconds, saved.revision, attempt]);
   const dirty =
     enabled !== saved.enabled ||
     baseURL !== saved.base_url ||
@@ -210,7 +268,10 @@ function TranslationForm({
             required={enabled}
             maxLength={2048}
             value={baseURL}
-            onChange={(e) => setURL(e.target.value)}
+            onChange={(e) => {
+              setURL(e.target.value);
+              setKey("");
+            }}
             placeholder="https://api.openai.com/v1"
           />
           <p className="hint">
@@ -268,18 +329,104 @@ function TranslationForm({
             </p>
           )}
         </div>
-        <div className="grid col-span-full gap-5 sm:gap-6 sm:grid-cols-2">
-          <label className="field">
-            模型名称
-            <Input
-              value={model}
-              required={enabled}
-              spellCheck={false}
-              maxLength={256}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="服务商提供的模型名称"
-            />
-          </label>
+        <div className="grid col-span-full gap-5 sm:gap-6 sm:grid-cols-2 items-start">
+          <div className="field">
+            <label htmlFor="translation-model">模型名称</label>
+            <div className="flex gap-2">
+              <Autocomplete.Root
+                items={models || []}
+                value={model}
+                disabled={!!busy}
+                filter={(id, q) =>
+                  !typing || id.toLowerCase().includes(q.trim().toLowerCase())
+                }
+                onOpenChange={(open) => {
+                  if (!open) filter(false);
+                }}
+                onValueChange={(v, details) => {
+                  filter(details.reason === "input-change");
+                  setModel(v);
+                  resetFeedback();
+                }}
+              >
+                <Autocomplete.InputGroup className="flex min-w-0 flex-1 relative">
+                  <Autocomplete.Input
+                    id="translation-model"
+                    data-slot="input"
+                    required={enabled}
+                    spellCheck={false}
+                    maxLength={256}
+                    placeholder="搜索或手动输入模型名称"
+                    className="w-full min-w-0 border border-input px-2.5 pr-8 dark:bg-input/30 focus-visible:outline-ring"
+                  />
+                  <Autocomplete.Trigger
+                    aria-label="展开模型列表"
+                    className="absolute inset-y-0 right-0 px-2"
+                  >
+                    <RiArrowDownSLine size={16} />
+                  </Autocomplete.Trigger>
+                </Autocomplete.InputGroup>
+                <Autocomplete.Portal>
+                  <Autocomplete.Positioner sideOffset={4} className="z-50">
+                    <Autocomplete.Popup className="w-[var(--anchor-width)] max-h-[min(16rem,var(--available-height))] overflow-y-auto border bg-popover text-popover-foreground p-1 shadow-md text-xs">
+                      <Autocomplete.Empty className="empty:hidden p-2 hint">
+                        {loading
+                          ? "正在获取模型…"
+                          : "没有匹配的模型，可直接手动输入"}
+                      </Autocomplete.Empty>
+                      <Autocomplete.List>
+                        {(id: string) => (
+                          <Autocomplete.Item
+                            key={id}
+                            value={id}
+                            className="flex gap-2 p-2 cursor-pointer items-center break-all data-highlighted:bg-selection"
+                          >
+                            <RiCheckLine
+                              className={
+                                model === id
+                                  ? "size-4 shrink-0 text-link"
+                                  : "size-4 shrink-0 invisible"
+                              }
+                            />
+                            {id}
+                          </Autocomplete.Item>
+                        )}
+                      </Autocomplete.List>
+                    </Autocomplete.Popup>
+                  </Autocomplete.Positioner>
+                </Autocomplete.Portal>
+              </Autocomplete.Root>
+              <Button
+                type="button"
+                variant="outline"
+                aria-label="刷新模型列表"
+                title="刷新模型列表"
+                disabled={!canLoad || loading}
+                onClick={() => retry((i) => i + 1)}
+              >
+                <RiRefreshLine className={loading ? "animate-spin" : ""} />
+              </Button>
+            </div>
+            <p
+              role="status"
+              className={modelError ? "text-xs text-warning" : "hint"}
+            >
+              {loading
+                ? "正在获取模型…"
+                : modelError
+                  ? modelError + "，可重试或手动输入。"
+                  : models?.length
+                    ? "已获取 " +
+                      models.length +
+                      " 个模型" +
+                      (model && !models.includes(model)
+                        ? "，当前模型不在列表中，仍可手动使用。"
+                        : "，请测试所选模型是否支持翻译。")
+                    : models
+                      ? "未返回可用模型，可手动输入。"
+                      : "填写接口地址和密钥后自动获取，也可手动输入。"}
+            </p>
+          </div>
           <label className="field">
             请求超时（秒）
             <Input

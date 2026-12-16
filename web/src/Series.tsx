@@ -1,3 +1,5 @@
+import { useResource, useListScroll, useView } from "./lib/resources";
+import { Rows, Cards, Refreshing, LoadError } from "./components/Loading";
 import { useEffect, useState } from "react";
 import {
   RiStackLine,
@@ -118,31 +120,6 @@ export function SeriesFavorite({
 type Films = { items: Item[]; total: number };
 type Close = { close: () => void };
 
-function useResource<T>(path: string, version: string, delay = 0) {
-  const [data, set] = useState<T>();
-  const [error, warn] = useState("");
-  useEffect(() => set(undefined), [path]);
-  useEffect(() => {
-    warn("");
-    if (!path) return;
-    const ac = new AbortController();
-    const timer = setTimeout(() => {
-      api<T>(path, undefined, ac.signal)
-        .then((v) => {
-          if (!ac.signal.aborted) set(v);
-        })
-        .catch((e) => {
-          if (!ac.signal.aborted) warn(message(e));
-        });
-    }, delay);
-    return () => {
-      clearTimeout(timer);
-      ac.abort();
-    };
-  }, [path, version, delay]);
-  return { data, error, set };
-}
-
 function Pages({
   page,
   total,
@@ -197,11 +174,19 @@ function SeriesList({
   onFavorite?: FavoriteChanged;
   compact?: boolean;
 }) {
-  const [q, search] = useState(""),
-    [page, go] = useState(1);
-  const [view, setView] = useState<"all" | "saved" | "unread">("all");
+  const { initial, save } = useView<{
+    q: string;
+    page: number;
+    view: "all" | "saved" | "unread";
+  }>(compact ? "" : "series");
+  const [q, search] = useState(initial?.q ?? ""),
+    [page, go] = useState(initial?.page ?? 1);
+  const [view, setView] = useState<"all" | "saved" | "unread">(
+    initial?.view ?? "all",
+  );
+  useEffect(() => save({ q, page, view }), [q, page, view]);
   const size = compact ? 5 : 10;
-  const { data, error, set } = useResource<List>(
+  const { data, error, set, retry, refreshing } = useResource<List>(
     "/series?" +
       new URLSearchParams({
         q,
@@ -215,6 +200,11 @@ function SeriesList({
       }),
     version,
     180,
+  );
+  useListScroll(
+    compact ? "" : "series",
+    JSON.stringify([q, page, view]),
+    !!data,
   );
   return (
     <>
@@ -259,12 +249,10 @@ function SeriesList({
           </a>
         )}
       </div>
-      {error ? (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      ) : !data ? (
-        <p className="hint">正在读取…</p>
+      {error && <LoadError error={error} retry={retry} />}
+      {refreshing && <Refreshing />}
+      {!data ? (
+        !error && <Rows count={compact ? 3 : 5} />
       ) : (
         <>
           <div className="border divide-y">
@@ -568,11 +556,16 @@ export function SeriesDetail({
   const revision = version + ":" + bookmarks.revision;
   const {
     data: g,
+    retry,
     error,
     set,
   } = useResource<Series>("/series/" + id, revision);
   const target = "#library?series_id=" + id;
-  const { data: films, error: issue } = useResource<Films>(
+  const {
+    data: films,
+    error: issue,
+    retry: retryFilms,
+  } = useResource<Films>(
     "/items?series_id=" + id + "&size=10&page=" + page,
     revision,
   );
@@ -598,12 +591,9 @@ export function SeriesDetail({
           系列详情
         </SheetTitle>
         <div className="divide-y px-6 overflow-auto flex-1 break-words">
-          {error ? (
-            <p role="alert" className="text-destructive py-6">
-              {error}
-            </p>
-          ) : !g ? (
-            <p className="hint py-6">正在读取…</p>
+          {error && <LoadError error={error} retry={retry} />}
+          {!g ? (
+            !error && <Rows count={3} />
           ) : (
             <>
               <section className="py-6 grid gap-3">
@@ -754,12 +744,9 @@ export function SeriesDetail({
                     在资料库查看本系列
                   </a>
                 </div>
-                {issue ? (
-                  <p role="alert" className="text-destructive">
-                    {issue}
-                  </p>
-                ) : !films ? (
-                  <p className="hint">正在读取…</p>
+                {issue && <LoadError error={issue} retry={retryFilms} />}
+                {!films ? (
+                  !issue && <Cards small />
                 ) : (
                   <>
                     {!films.total && (

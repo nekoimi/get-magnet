@@ -147,3 +147,57 @@ func (s Store) ReadJob(ctx context.Context, id int64, data any) error {
 	}
 	return json.Unmarshal(b, data)
 }
+
+type FilmActivity struct {
+	ID       int64  `json:"id"`
+	Provider string `json:"provider"`
+	Status   string `json:"status"`
+}
+
+// ActiveFilmJobs includes batches containing this item, even after closing the drawer.
+func (s Store) ActiveFilmJobs(ctx context.Context, id int64) ([]FilmActivity, error) {
+	rows, err := s.QueryContext(ctx, `SELECT id,source,status FROM collection_runs WHERE kind='film_metadata' AND `+active+` AND job_data->'IDs' @> to_jsonb($1::bigint) ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	jobs := []FilmActivity{}
+	for rows.Next() {
+		var j FilmActivity
+		if err := rows.Scan(&j.ID, &j.Provider, &j.Status); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, rows.Err()
+}
+
+func (s Store) FilmPreview(ctx context.Context, j FilmJob, total int) (map[string]any, error) {
+	out := map[string]any{"total": total, "eligible": total > 0, "reason": "", "active_job": nil}
+	if len(j.Filter.IDs) != 1 {
+		return out, nil
+	}
+	id := j.Filter.IDs[0]
+	var check json.RawMessage
+	if err := s.QueryRowContext(ctx, `SELECT coalesce((SELECT row_to_json(c) FROM item_metadata_checks c WHERE item_id=$1 AND provider=$2),'null'::json)`, id, j.Provider).Scan(&check); err != nil {
+		return nil, err
+	}
+	out["last_check"] = check
+	jobs, err := s.ActiveFilmJobs(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
+		if job.Provider == j.Provider {
+			out["active_job"], out["reason"], out["eligible"], out["total"] = job, "already_running", false, 0
+			return out, nil
+		}
+	}
+	if total == 0 {
+		out["reason"] = "no_targets"
+		if j.Mode == "refresh" {
+			out["reason"] = "unsupported"
+		}
+	}
+	return out, nil
+}

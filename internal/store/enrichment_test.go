@@ -75,6 +75,36 @@ func TestFilmMetadata(t *testing.T) {
 	if m.Fields["tags"] != "a\nb" || m.Fields["runtime_minutes"] != "88" || m.Revision != 1 {
 		t.Fatal(m)
 	}
+	single := FilmJob{Provider: "javdb", Mode: "refresh", Filter: Filter{IDs: []int64{1}}}
+	batch, e := s.FilmTargets(ctx, single)
+	must(e)
+	if batch.Total != 1 {
+		t.Fatal(batch)
+	}
+	run, e := s.AddJob(ctx, "film_metadata", "javdb", "refresh", "manual", batch, 1)
+	must(e)
+	blocked, e := s.FilmTargets(ctx, single)
+	must(e)
+	preview, e := s.FilmPreview(ctx, single, blocked.Total)
+	must(e)
+	if blocked.Total != 0 || preview["reason"] != "already_running" || preview["active_job"].(FilmActivity).ID != run {
+		t.Fatal(preview)
+	}
+	_, e = s.ExecContext(ctx, "UPDATE collection_runs SET status='completed' WHERE id=$1", run)
+	must(e)
+	for _, status := range []string{"ok", "failed", "missing"} {
+		must(s.FilmCheck(ctx, 1, "javdb", status, ""))
+		for _, mode := range []string{"missing", "refresh"} {
+			single.Mode = mode
+			targets, err := s.FilmTargets(ctx, single)
+			must(err)
+			preview, err := s.FilmPreview(ctx, single, targets.Total)
+			must(err)
+			if preview["eligible"] != (mode == "refresh") || preview["last_check"] == nil {
+				t.Fatal(preview)
+			}
+		}
+	}
 	f := model.FilmSource{Provider: "official", Key: "SONE001", Number: "SONE-1", Fields: model.FilmFields{"studio": "B", "description": "sample"}}
 	if _, e = s.ObserveFilm(ctx, m, f, true); !errors.Is(e, ErrConflict) {
 		t.Fatal(e)

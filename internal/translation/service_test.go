@@ -72,3 +72,51 @@ func TestConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestModels(t *testing.T) {
+	const key = "test-provider-secret"
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != "GET" || r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer "+key {
+			t.Error("wrong model request")
+		}
+		switch calls {
+		case 1, 2:
+			w.Write([]byte(`{"data":[{"id":"z"},{"id":"a"},{"id":" z "},{"id":""},{"id":"test-provider-secret"}]}`))
+		case 3:
+			http.Error(w, key, 401)
+		case 4:
+			http.Redirect(w, r, "/other", 307)
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	s := new(Settings)
+	cfg := Config{BaseURL: srv.URL + "/v1", Timeout: 5, APIKey: key}
+	svc, _ := New(cfg)
+	s.current.Store(svc)
+	u := Update{Config: svc.Status()}
+	for _, value := range []string{"", key} {
+		u.Key = value
+		ids, e := s.Models(t.Context(), u)
+		if e != nil || strings.Join(ids, ",") != "a,z" {
+			t.Fatal(ids, e)
+		}
+	}
+	u.Key = ""
+	u.BaseURL = srv.URL + "/new"
+	if _, e := s.Models(t.Context(), u); e == nil || calls != 2 {
+		t.Fatal("reused key across endpoints")
+	}
+	u.BaseURL = cfg.BaseURL
+	for range 3 {
+		if _, e := s.Models(t.Context(), u); e == nil || strings.Contains(e.Error(), key) {
+			t.Fatal(e)
+		}
+	}
+	if calls != 5 || s.Current() != svc {
+		t.Fatal("configuration or redirect changed")
+	}
+}

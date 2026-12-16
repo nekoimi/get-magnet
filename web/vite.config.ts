@@ -10,6 +10,11 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.endsWith("/three/build/three.core.js")) return "three-core";
+          // Shared UI dependencies can be cached across page code updates.
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id))
+            return "react";
+          if (id.includes("/node_modules/") && !id.includes("/three/"))
+            return "vendor";
         },
       },
     },

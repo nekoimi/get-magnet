@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -145,4 +146,48 @@ func (s *Service) Translate(ctx context.Context, source string) (string, error) 
 		return "", errors.New("翻译服务未返回完整译文")
 	}
 	return value, nil
+}
+
+// Models uses the same credentials, URL policy and timeout as translation.
+// Discovery is read-only and does not require a configured model.
+func (s *Settings) Models(ctx context.Context, draft Update) ([]string, error) {
+	draft.Enabled = false
+	draft.Model = ""
+	svc, err := s.prepare(draft)
+	if err != nil {
+		return nil, err
+	}
+	if svc.cfg.BaseURL == "" || svc.cfg.APIKey == "" {
+		return nil, errors.New("请填写接口地址和 API 密钥")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, svc.cfg.BaseURL+"/models", nil)
+	if err != nil {
+		return nil, errors.New("翻译服务地址无效")
+	}
+	req.Header.Set("Authorization", "Bearer "+svc.cfg.APIKey)
+	resp, err := svc.client.Do(req)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.New("获取模型列表超时")
+		}
+		return nil, errors.New("无法连接翻译服务")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("获取模型列表失败（HTTP %d）", resp.StatusCode)
+	}
+	var payload struct{ Data []struct{ ID string } }
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil || json.Unmarshal(raw, &payload) != nil || payload.Data == nil {
+		return nil, errors.New("模型列表格式无效")
+	}
+	ids := []string{}
+	for _, m := range payload.Data {
+		id := strings.TrimSpace(m.ID)
+		if id != "" && len(id) <= 256 && !strings.ContainsAny(id, "\x00\r\n") && !strings.Contains(id, svc.cfg.APIKey) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
 }
