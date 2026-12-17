@@ -205,6 +205,7 @@ function setup(
     const series = summaries.filter((g) => (manual ?? [7]).includes(g.id));
     const film = {
       ...item,
+      release_date: "2025-04-21",
       cover_version: images ? 9 : 0,
       actors: cast,
       bookmarked_at,
@@ -650,7 +651,7 @@ test("影片书签切换视图保留筛选、清空勾选并按收藏条件导�
     }),
   );
   await screen.findByText("收藏时间");
-  expect(screen.getByText("2026-12-14 15:30")).toBeTruthy();
+  expect(await screen.findByText("2026-12-14 15:30")).toBeTruthy();
   expect(location.hash).toContain("bookmarked=true");
   expect(location.hash).toContain("favorite_actor=true");
   expect(screen.queryByText("导出所选")).toBeNull();
@@ -2029,4 +2030,56 @@ test("模型接口不可用时保留模型允许手填，刷新改用草稿密�
   expect(fetcher.mock.calls.some(([, init]) => init.method === "PUT")).toBe(
     false,
   );
+});
+
+test("发行日期和采集日期可以叠加，排序同步到列表、地址和导出", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#library?from=2026-01-01&sort=release_desc");
+  const { user, fetcher } = setup();
+  expect(await screen.findByText("发行 2025-04-21")).toBeTruthy();
+  const sort = screen.getByLabelText("影片排序") as HTMLSelectElement;
+  expect(sort.value).toBe("release_desc");
+  await user.click(screen.getByText("日期筛选"));
+  const start = await screen.findByLabelText("发行开始日期");
+  const end = screen.getByLabelText("发行结束日期");
+  fireEvent.change(start, { target: { value: "2025-04-21" } });
+  fireEvent.change(end, { target: { value: "2025-04-20" } });
+  await user.click(screen.getByText("应用"));
+  await screen.findByText("发行结束日期不能早于开始日期");
+  fireEvent.change(end, { target: { value: "2025-04-30" } });
+  await user.click(screen.getByText("应用"));
+  await user.selectOptions(sort, "release_asc");
+  await screen.findByText("发行 2025-04-21");
+  expect(location.hash).toContain("sort=release_asc");
+  expect(location.hash).toContain("from=2026-01-01");
+  expect(location.hash).toContain("release_from=2025-04-21");
+  expect(location.hash).toContain("release_until=2025-04-30");
+  expect(
+    fetcher.mock.calls.some(
+      ([path]) =>
+        path.startsWith("/api/items?") &&
+        path.includes("release_until=2025-04-30") &&
+        path.includes("sort=release_asc"),
+    ),
+  ).toBe(true);
+  await user.click(screen.getByLabelText("列表视图"));
+  expect(screen.getByText("发行日期")).toBeTruthy();
+  URL.createObjectURL = vi.fn(() => "blob:test");
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await user.click(screen.getByText("导出"));
+  await user.click(await screen.findByText("确认导出"));
+  const exported = fetcher.mock.calls.find(
+    ([path]) => path === "/api/items/export",
+  );
+  expect(JSON.parse(String(exported?.[1].body))).toMatchObject({
+    sort: "release_asc",
+    from: "2026-01-01",
+    release_from: "2025-04-21",
+    release_until: "2025-04-30",
+  });
+  await user.click(screen.getByLabelText("清除发行日期"));
+  await waitFor(() => expect(location.hash).not.toContain("release_from"));
+  expect(location.hash).toContain("from=2026-01-01");
+  expect(sort.value).toBe("release_asc");
 });

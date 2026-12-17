@@ -5,6 +5,7 @@ import {
   RiStackFill,
   RiFilter3Line,
   RiArrowDownLine,
+  RiArrowUpLine,
   RiBookmarkLine,
   RiBookmarkFill,
   RiArrowDownSLine,
@@ -193,6 +194,9 @@ const empty: Omit<Filter, "bookmarked"> = {
   q: "",
   from: "",
   until: "",
+  release_from: "",
+  release_until: "",
+  sort: "",
   run: 0,
   category_id: 0,
   series_id: 0,
@@ -202,8 +206,14 @@ const empty: Omit<Filter, "bookmarked"> = {
   source: "",
   task_id: 0,
 };
+function rangeLabel(from: string, until: string) {
+  if (!from && !until) return "";
+  if (from === until) return from;
+  return (from || "不限") + " – " + (until || "不限");
+}
 function initial(route: string) {
   const p = new URLSearchParams(route.split("?")[1]);
+  const sort = p.get("sort");
   const favorite_series = ["true", "1"].includes(
     p.get("favorite_series") || "",
   );
@@ -226,6 +236,9 @@ function initial(route: string) {
     q: p.get("q") || "",
     from: p.get("from") || "",
     until: p.get("until") || "",
+    release_from: p.get("release_from") || "",
+    release_until: p.get("release_until") || "",
+    sort: sort === "release_desc" || sort === "release_asc" ? sort : "",
     run: Number(p.get("run")) || 0,
     page: Math.max(1, Number(p.get("page")) || 1),
     size: [20, 50].includes(Number(p.get("size"))) ? Number(p.get("size")) : 10,
@@ -399,7 +412,8 @@ export function Library({
       if (!prev) return prev;
       const updated = result.items.find((it) => it.id === prev.id);
       return updated &&
-        (updated.title_zh !== prev.title_zh ||
+        (updated.release_date !== prev.release_date ||
+          updated.title_zh !== prev.title_zh ||
           updated.cover_version !== prev.cover_version ||
           updated.cover_locked !== prev.cover_locked)
         ? updated
@@ -461,6 +475,8 @@ export function Library({
     filter.q ||
     filter.from ||
     filter.until ||
+    filter.release_from ||
+    filter.release_until ||
     filter.run ||
     filter.source ||
     filter.series_id ||
@@ -479,6 +495,18 @@ export function Library({
       onCheckedChange={(v) => select(v ? rows.map((it) => it.id) : [])}
     />
   );
+  const collectedRange = rangeLabel(filter.from, filter.until);
+  const releaseRange = rangeLabel(filter.release_from, filter.release_until);
+  const byRelease = !!filter.sort;
+  const defaultLabel = filter.bookmarked ? "收藏时间" : "采集时间";
+  const SortArrow =
+    filter.sort === "release_asc" ? RiArrowUpLine : RiArrowDownLine;
+  function displayDate(it: Item) {
+    if (byRelease) return it.release_date || "发行日期未知";
+    return timestamp(
+      filter.bookmarked && it.bookmarked_at ? it.bookmarked_at : it.created,
+    );
+  }
   const tableHead = (
     <TableHeader>
       <TableRow>
@@ -493,8 +521,8 @@ export function Library({
           磁力
         </TableHead>
         <TableHead className="hidden min-[1500px]:table-cell w-48">
-          {filter.bookmarked ? "收藏时间" : "采集时间"}{" "}
-          <RiArrowDownLine size={15} className="inline" />
+          {byRelease ? "发行日期" : defaultLabel}{" "}
+          <SortArrow size={15} className="inline" />
         </TableHead>
         <TableHead className="w-20 sm:w-22">操作</TableHead>
       </TableRow>
@@ -513,10 +541,6 @@ export function Library({
     warn("");
     show(name);
   }
-  const dateRange =
-    filter.from || filter.until
-      ? [filter.from || "不限", filter.until || "不限"].join(" – ")
-      : undefined;
   const actions = (
     <div
       className="library-actions flex gap-2 items-center"
@@ -751,14 +775,14 @@ export function Library({
             </select>
             <Button
               variant="outline"
-              title={dateRange}
+              title="筛选采集日期和发行日期"
               onClick={() => open("dates")}
               className={
-                filter.from || filter.until ? "text-link border-primary" : ""
+                collectedRange || releaseRange ? "text-link border-primary" : ""
               }
             >
               <RiCalendarLine />
-              <span className="truncate">{dateRange || "采集日期"}</span>
+              <span className="truncate">日期筛选</span>
               <RiArrowDownSLine />
             </Button>
           </div>
@@ -806,6 +830,49 @@ export function Library({
           </Button>
         </p>
       )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3 text-xs text-muted-foreground">
+        {cards && total > 0 && (
+          <div className="flex gap-2 items-center">{allBox}全选本页</div>
+        )}
+        {collectedRange && (
+          <button
+            className="bg-selection text-link px-2 py-1 flex items-center gap-1"
+            aria-label="清除采集日期"
+            onClick={() => change({ from: "", until: "" })}
+          >
+            采集 {collectedRange}
+            <RiCloseLine size={14} />
+          </button>
+        )}
+        {releaseRange && (
+          <button
+            className="bg-selection text-link px-2 py-1 flex items-center gap-1"
+            aria-label="清除发行日期"
+            onClick={() => change({ release_from: "", release_until: "" })}
+          >
+            发行 {releaseRange}
+            <RiCloseLine size={14} />
+          </button>
+        )}
+        <label
+          className={
+            "ml-auto flex items-center gap-1.5 hover:text-link " +
+            (byRelease ? "text-link" : "")
+          }
+        >
+          <SortArrow size={15} aria-hidden />
+          <select
+            className="border-0 bg-transparent h-8 pl-0 pr-1 text-sm font-medium"
+            aria-label="影片排序"
+            value={filter.sort}
+            onChange={(e) => change({ sort: e.target.value })}
+          >
+            <option value="">{defaultLabel}</option>
+            <option value="release_desc">最新发行</option>
+            <option value="release_asc">最早发行</option>
+          </select>
+        </label>
+      </div>
       {refreshing && <Refreshing />}
       <div className={cards && (total || !result) ? "" : "bg-popover border"}>
         {!result ? (
@@ -871,13 +938,6 @@ export function Library({
           <>
             {cards ? (
               <div>
-                <div className="flex items-center gap-2 mb-3 text-xs text-muted-foreground">
-                  {allBox}全选本页{" "}
-                  <span className="ml-auto">
-                    {filter.bookmarked ? "收藏时间" : "采集时间"}
-                  </span>
-                  <RiArrowDownLine size={14} />
-                </div>
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,265px),1fr))] gap-4">
                   {rows.map((it) => (
                     <article
@@ -924,6 +984,9 @@ export function Library({
                         >
                           {filmTitle(it)}
                         </button>
+                        {!byRelease && releaseRange && it.release_date && (
+                          <span className="hint">发行 {it.release_date}</span>
+                        )}
                         <CastPreview
                           item={it}
                           viewActor={viewActor}
@@ -936,13 +999,10 @@ export function Library({
                         />
                       </div>
                       <div className="mt-auto px-3 py-1.5 border-t flex items-center gap-2 text-xs text-muted-foreground">
-                        <time className="font-mono truncate">
-                          {timestamp(
-                            filter.bookmarked && it.bookmarked_at
-                              ? it.bookmarked_at
-                              : it.created,
-                          )}
-                        </time>
+                        <span className="font-mono truncate">
+                          {byRelease && it.release_date ? "发行 " : ""}
+                          {displayDate(it)}
+                        </span>
                         <span className="whitespace-nowrap" title={origins(it)}>
                           {it.links.length} 条磁力
                         </span>
@@ -1002,6 +1062,18 @@ export function Library({
                           </span>
                           {filmTitle(it)}
                         </button>
+                        {(byRelease || releaseRange) && (
+                          <div
+                            className={
+                              "hint mt-1 " +
+                              (byRelease ? "min-[1500px]:hidden" : "")
+                            }
+                          >
+                            {it.release_date
+                              ? "发行 " + it.release_date
+                              : "发行日期未知"}
+                          </div>
+                        )}
                         <SeriesPreview
                           item={it}
                           viewSeries={viewSeries}
@@ -1040,11 +1112,7 @@ export function Library({
                         </div>
                       </TableCell>
                       <TableCell className="hidden min-[1500px]:table-cell text-[13px] font-mono">
-                        {timestamp(
-                          filter.bookmarked && it.bookmarked_at
-                            ? it.bookmarked_at
-                            : it.created,
-                        )}
+                        {displayDate(it)}
                       </TableCell>
                       <TableCell>
                         <Button
@@ -1497,7 +1565,7 @@ export function Library({
               {
                 magnets: "检查并补全磁力",
                 move: "移动分类",
-                dates: "采集日期",
+                dates: "日期筛选",
                 export: "导出资料",
                 manual: "手动复制",
               }[modal]
@@ -1511,10 +1579,20 @@ export function Library({
                 const from = String(form.get("from")),
                   until = String(form.get("until"));
                 if (from && until && from > until) {
-                  warn("结束日期不能早于开始日期");
+                  warn("采集结束日期不能早于开始日期");
                   return;
                 }
-                change({ from, until });
+                const release_from = String(form.get("release_from")),
+                  release_until = String(form.get("release_until"));
+                if (
+                  release_from &&
+                  release_until &&
+                  release_from > release_until
+                ) {
+                  warn("发行结束日期不能早于开始日期");
+                  return;
+                }
+                change({ from, until, release_from, release_until });
               }
               if (modal === "magnets") {
                 pending(true);
@@ -1629,18 +1707,42 @@ export function Library({
                 </label>
               ) : modal === "dates" ? (
                 <>
-                  <label>
-                    开始日期
-                    <Input type="date" name="from" defaultValue={filter.from} />
-                  </label>
-                  <label>
-                    结束日期
-                    <Input
-                      type="date"
-                      name="until"
-                      defaultValue={filter.until}
-                    />
-                  </label>
+                  {(["发行", "采集"] as const).map((label) => {
+                    const start = label === "发行" ? "release_from" : "from";
+                    const end = label === "发行" ? "release_until" : "until";
+                    return (
+                      <fieldset key={label} className="min-w-0">
+                        <legend className="font-medium mb-2">
+                          {label}日期
+                        </legend>
+                        <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">
+                          <label className="field text-xs text-muted-foreground">
+                            开始日期
+                            <Input
+                              aria-label={label + "开始日期"}
+                              type="date"
+                              name={start}
+                              defaultValue={filter[start]}
+                              className="text-foreground"
+                            />
+                          </label>
+                          <label className="field text-xs text-muted-foreground">
+                            结束日期
+                            <Input
+                              aria-label={label + "结束日期"}
+                              type="date"
+                              name={end}
+                              defaultValue={filter[end]}
+                              className="text-foreground"
+                            />
+                          </label>
+                        </div>
+                      </fieldset>
+                    );
+                  })}
+                  <p className="hint">
+                    可只填开始或结束日期，包含当天。按发行日期筛选时，未记录发行日期的影片会被排除。
+                  </p>
                 </>
               ) : modal === "export" ? (
                 <>
@@ -1688,7 +1790,12 @@ export function Library({
                   type="button"
                   className="mr-auto px-1"
                   onClick={() => {
-                    change({ from: "", until: "" });
+                    change({
+                      from: "",
+                      until: "",
+                      release_from: "",
+                      release_until: "",
+                    });
                     show("");
                   }}
                 >

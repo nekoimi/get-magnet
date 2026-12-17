@@ -179,6 +179,9 @@ type Filter struct {
 	Q              string  `json:"q"`
 	From           string  `json:"from"`
 	Until          string  `json:"until"`
+	ReleaseFrom    string  `json:"release_from"`
+	ReleaseUntil   string  `json:"release_until"`
+	Sort           string  `json:"sort"`
 	Run            int64   `json:"run"`
 	IDs            []int64 `json:"ids"`
 }
@@ -229,6 +232,30 @@ func (f Filter) baseWhere() (string, []any, error) {
 		} else {
 			add("created_at < $%d", d.AddDate(0, 0, 1))
 		}
+	}
+	if f.Sort != "" && f.Sort != "release_desc" && f.Sort != "release_asc" {
+		return "", nil, errors.New("影片排序方式无效")
+	}
+	// Release dates are calendar days. All callers of Where (including jobs) query items directly.
+	if f.ReleaseFrom != "" || f.ReleaseUntil != "" {
+		if f.ReleaseUntil != "" && f.ReleaseFrom > f.ReleaseUntil {
+			return "", nil, errors.New("发行日期范围无效")
+		}
+		w += " AND EXISTS (SELECT FROM item_metadata m WHERE m.item_id=items.id"
+		for i, v := range []string{f.ReleaseFrom, f.ReleaseUntil} {
+			if v == "" {
+				continue
+			}
+			if d, err := time.Parse(time.DateOnly, v); err != nil || d.Year() < 1 {
+				return "", nil, errors.New("发行日期格式无效")
+			}
+			if i == 0 {
+				add("m.release_date >= $%d::date", v)
+			} else {
+				add("m.release_date <= $%d::date", v)
+			}
+		}
+		w += ")"
 	}
 	if f.FavoriteActor {
 		w += " AND " + hasFavoriteActor
@@ -292,7 +319,7 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	if err != nil {
 		return counts, err
 	}
-	query := `SELECT id,origin,number,title,coalesce((SELECT title_zh FROM item_metadata WHERE item_id=items.id),''), ` + coverVersion + `, items.pinned_image IS NOT NULL,
+	query := `SELECT id,origin,number,title,coalesce(md.title_zh,''),coalesce(to_char(md.release_date,'YYYY-MM-DD'),''), ` + coverVersion + `, items.pinned_image IS NOT NULL,
  COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name,'favorite',a.favorite,'avatar_version',` + avatarVersion + `) ORDER BY ia.position,a.id)
  FROM visible_credits ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id),'[]'),source_url,
  ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.magnet_rank,l.id),
@@ -306,11 +333,18 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
  FROM visible_series vs JOIN series g ON g.id=vs.series_id WHERE vs.item_id=items.id),'[]'),
  created_at,bookmarked_at,category_locked,(SELECT max(last_checked_at) FROM item_sources WHERE item_id=items.id),category_id,
  (SELECT name FROM categories WHERE id=items.category_id),coalesce(task_id,0),
- coalesce((SELECT task_name FROM collection_runs WHERE id=items.run_id),''),coalesce(run_id,0) FROM items` + f.viewWhere(base)
+ coalesce((SELECT task_name FROM collection_runs WHERE id=items.run_id),''),coalesce(run_id,0) FROM items LEFT JOIN item_metadata md ON md.item_id=items.id` + f.viewWhere(base)
+	query += " ORDER BY "
+	switch f.Sort {
+	case "release_desc":
+		query += "md.release_date DESC NULLS LAST,"
+	case "release_asc":
+		query += "md.release_date ASC NULLS LAST,"
+	}
 	if f.Bookmarked {
-		query += " ORDER BY bookmarked_at DESC,id DESC"
+		query += "bookmarked_at DESC,id DESC"
 	} else {
-		query += " ORDER BY created_at DESC,id DESC"
+		query += "created_at DESC,id DESC"
 	}
 	if limit > 0 {
 		// Both tabs include every other filter. The actor toggle counts films in the active tab.
@@ -345,7 +379,7 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	for rows.Next() {
 		var it model.Item
 		var cast, links, sources, groups []byte
-		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &it.TitleZH, &it.CoverVersion, &it.CoverLocked, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.SeriesLocked, &groups, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
+		if err = rows.Scan(&it.ID, &it.Origin, &it.Number, &it.Title, &it.TitleZH, &it.ReleaseDate, &it.CoverVersion, &it.CoverLocked, &cast, &it.URL, pq.Array(&it.Links), &links, &sources, &it.SeriesLocked, &groups, &it.Created, &it.BookmarkedAt, &it.CategoryLocked, &it.LastChecked, &it.CategoryID, &it.CategoryName, &it.TaskID, &it.TaskName, &it.RunID); err != nil {
 			return counts, err
 		}
 		if err = json.Unmarshal(groups, &it.Series); err != nil {

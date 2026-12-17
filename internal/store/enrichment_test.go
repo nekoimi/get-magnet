@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -232,5 +234,65 @@ func TestNameOnlyAvatar(t *testing.T) {
 	}
 	if e = s.SaveGF(ctx, 1, x, rev, true, obs); !errors.Is(e, ErrImageChanged) {
 		t.Fatal(e)
+	}
+}
+
+func TestLibraryReleaseDate(t *testing.T) {
+	s := Store{isolatedDB(t)}
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Init(model.Task{Name: "sample", Source: "javdb", URL: "https://javdb.com/censored", Pages: 1}))
+	for i, date := range []string{"2024-02-29", "2025-01-01", "2024-02-29", ""} {
+		number := fmt.Sprintf("QA-%03d", i+1)
+		it := model.Item{Origin: "JavDB", Number: number, Title: "Film", URL: "https://javdb.com/v/" + number, Links: []string{"magnet:?xt=urn:btih:" + strings.Repeat(fmt.Sprint(i+1), 40)}, Created: time.Date(2026, 4, i+1, 1, 0, 0, 0, time.UTC)}
+		if date != "" {
+			it.Metadata = model.FilmFields{"release_date": date}
+		}
+		_, err := s.Ingest(ctx, it, 0)
+		must(err)
+	}
+	_, err := s.ExecContext(ctx, "UPDATE items SET bookmarked_at=created_at WHERE id IN (1,2,4)")
+	must(err)
+	check := func(f Filter, limit, offset int, want ...int64) ItemCounts {
+		t.Helper()
+		var ids []int64
+		counts, e := s.ItemsWithCounts(ctx, f, limit, offset, func(it model.Item) error {
+			ids = append(ids, it.ID)
+			if it.ID == 1 && it.ReleaseDate != "2024-02-29" || it.ID == 4 && it.ReleaseDate != "" {
+				t.Fatal(it.ReleaseDate)
+			}
+			return nil
+		})
+		must(e)
+		if !slices.Equal(ids, want) {
+			t.Fatalf("%+v got %v want %v", f, ids, want)
+		}
+		return counts
+	}
+	check(Filter{}, 10, 0, 4, 3, 2, 1)
+	check(Filter{Sort: "release_desc"}, 10, 0, 2, 3, 1, 4)
+	check(Filter{Sort: "release_asc"}, 0, 0, 3, 1, 2, 4)
+	check(Filter{Sort: "release_desc"}, 1, 2, 1)
+	check(Filter{Sort: "release_asc", Bookmarked: true}, 10, 0, 1, 2, 4)
+	day := Filter{ReleaseFrom: "2024-02-29", ReleaseUntil: "2024-02-29", Q: "Film"}
+	if counts := check(day, 10, 0, 3, 1); counts.Total != 2 || counts.BookmarkedTotal != 1 {
+		t.Fatal(counts)
+	}
+	stats, e := s.FilmCoverage(ctx, day)
+	must(e)
+	if stats["all"] != 2 {
+		t.Fatal(stats)
+	}
+	check(Filter{ReleaseUntil: "2024-12-31", From: "2026-04-02"}, 10, 0, 3)
+	check(Filter{ReleaseFrom: "2025-01-01"}, 10, 0, 2)
+	for _, bad := range []Filter{{ReleaseFrom: "2025-02-29"}, {ReleaseUntil: "invalid"}, {ReleaseFrom: "2026-01-01", ReleaseUntil: "2025-12-31"}, {Sort: "invalid"}} {
+		if _, _, e := bad.Where(); e == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
 	}
 }

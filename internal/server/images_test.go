@@ -127,6 +127,19 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 	if f.visits != 4 {
 		t.Fatalf("expected two explicit metadata refreshes, visits=%d", f.visits)
 	}
+	call("PATCH", metaPath, fmt.Sprintf(`{"revision":%d,"action":"edit","field":"release_date","value":"2025-06-10"}`, film.Data.Revision))
+	if raw := call("GET", "/api/items?q=QA-102&release_from=2025-06-10&sort=release_desc", ""); !strings.Contains(raw, `"release_date":"2025-06-10"`) {
+		t.Fatal(raw)
+	}
+	if raw := call("GET", "/api/items?q=QA-102&release_until=2025-06-09", ""); !strings.Contains(raw, `"total":0`) {
+		t.Fatal(raw)
+	}
+	if csv := call("POST", "/api/items/export", `{"format":"csv","release_from":"2025-06-10","sort":"release_asc","q":"QA-102"}`); !strings.Contains(csv, "发行日期") || !strings.Contains(csv, "2025-06-10") {
+		t.Fatal(csv)
+	}
+	if txt := call("POST", "/api/items/export", `{"format":"txt","release_until":"2025-06-09","q":"QA-102"}`); txt != "" {
+		t.Fatal(txt)
+	}
 	for path, width := range map[string]int{fmt.Sprintf("/api/items/%d/cover", it.ID): 640, fmt.Sprintf("/api/items/%d/cover?size=thumb", it.ID): 360, fmt.Sprintf("/api/actors/%d/avatar", it.Actors[0].ID): 320} {
 		cfg, e := jpeg.DecodeConfig(strings.NewReader(call("GET", path, "")))
 		if e != nil || cfg.Width != width {

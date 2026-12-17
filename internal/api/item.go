@@ -76,6 +76,9 @@ func (h handler) items(api *mux.Router) {
 			Q:              q.Get("q"),
 			From:           q.Get("from"),
 			Until:          q.Get("until"),
+			ReleaseFrom:    q.Get("release_from"),
+			ReleaseUntil:   q.Get("release_until"),
+			Sort:           q.Get("sort"),
 			Run:            number(q.Get("run")),
 			TaskID:         number(q.Get("task_id")),
 			CategoryID:     number(q.Get("category_id")),
@@ -173,7 +176,7 @@ func (h handler) export() http.HandlerFunc {
 				if _, err := io.WriteString(w, "\ufeff"); err != nil {
 					return err
 				}
-				if err := cw.Write([]string{"编号", "标题", "演员", "来源", "分类", "首次采集任务", "来源地址", "采集时间", "优选链接", "全部链接", "系列"}); err != nil {
+				if err := cw.Write([]string{"编号", "标题", "演员", "来源", "分类", "首次采集任务", "来源地址", "采集时间", "优选链接", "全部链接", "系列", "发行日期"}); err != nil {
 					return err
 				}
 			}
@@ -185,7 +188,7 @@ func (h handler) export() http.HandlerFunc {
 				origins = append(origins, src.Origin)
 				urls = append(urls, src.URL)
 			}
-			return cw.Write([]string{safeCSV(it.Number), safeCSV(it.Title), safeCSV(it.ActorNames()), safeCSV(strings.Join(origins, " | ")), safeCSV(it.CategoryName), safeCSV(it.TaskName), safeCSV(strings.Join(urls, " | ")), it.Created.In(time.FixedZone("CST", 8*3600)).Format(time.DateTime), it.Links[0], strings.Join(it.Links, "\n"), safeCSV(strings.Join(series, " | "))})
+			return cw.Write([]string{safeCSV(it.Number), safeCSV(it.Title), safeCSV(it.ActorNames()), safeCSV(strings.Join(origins, " | ")), safeCSV(it.CategoryName), safeCSV(it.TaskName), safeCSV(strings.Join(urls, " | ")), it.Created.In(time.FixedZone("CST", 8*3600)).Format(time.DateTime), it.Links[0], strings.Join(it.Links, "\n"), safeCSV(strings.Join(series, " | ")), it.ReleaseDate})
 		})
 		cw.Flush()
 		if err == nil {

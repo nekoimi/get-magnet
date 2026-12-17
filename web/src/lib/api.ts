@@ -153,6 +153,7 @@ export type Series = SeriesSummary & {
   sources: { source: string; name: string; url: string; external_id: string }[];
 };
 export type Item = {
+  release_date?: string;
   title_zh?: string;
   cover_version?: number;
   cover_locked?: boolean;
@@ -242,6 +243,9 @@ export type Filter = {
   q: string;
   from: string;
   until: string;
+  release_from: string;
+  release_until: string;
+  sort: string;
   run: number;
   task_id: number;
   category_id: number;

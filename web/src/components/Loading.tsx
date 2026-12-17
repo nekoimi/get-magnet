@@ -76,7 +76,6 @@ export function Cards({
 }) {
   return (
     <Loading>
-      {!actor && !small && <div className="h-8" />}
       <div
         className={
           actor

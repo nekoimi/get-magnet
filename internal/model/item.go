@@ -53,6 +53,7 @@ type LinkInfo struct {
 	Size       string `json:"size"`
 }
 type Item struct {
+	ReleaseDate     string              `json:"release_date,omitempty"`
 	TitleZH         string              `json:"title_zh,omitempty"`
 	Metadata        FilmFields          `json:"-"`
 	Extra           map[string]string   `json:"-"`
