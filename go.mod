@@ -16,7 +16,7 @@ require (
 	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.45.0
 	golang.org/x/text v0.45.0
-	xorm.io/xorm v1.4.1
+	xorm.io/xorm v1.4.3
 )
 
 require (
