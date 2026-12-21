@@ -39,17 +39,17 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         if: steps.version.outputs.tag != ''
         with:
           go-version-file: go.mod
 
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         if: steps.version.outputs.tag != ''
         with:
           package_json_file: web/package.json
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         if: steps.version.outputs.tag != ''
         with:
           node-version: 22
