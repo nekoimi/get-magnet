@@ -193,6 +193,8 @@ AVBase 的作品编号仅在本地比对，证据限于主页首批作品及本�
 
 ## 运行方式
 
+- 浏览器对同一站点的页面访问默认至少间隔 10 秒，列表、详情、档案、补图页面及加载失败后的重试共用间隔，跨批次也不会重置。可用 `COLLECT_PAGE_INTERVAL_SECONDS` 或 YAML 的 `collect.page_interval_seconds` 调整为 1 到 3600 秒；遇到限流时建议增大间隔。
+- JavDB 提示 `Please take a rest.` 时立即停止本次任务，不重试该页面，并对该站点冷却 15 分钟。冷却期间后续任务直接报告限流，不访问页面，其他站点和本地任务仍可运行。冷却结束后需重新发起任务；已保存的资料保留。冷却状态保存在当前服务进程内，重启服务会清除该状态。15 分钟是本地保护间隔，不保证站点届时已解除限流。
 - 每批使用同一浏览器 Profile 的独立标签页。若你已在专用 Profile 中亲自确认符合 JavDB 的法定年龄及所在地访问要求，并授权重复确认，可设 `COLLECT_AUTO_CONFIRM_AGE=true`。手动和定时任务都会在已识别的年龄弹窗中点击一次站点的肯定按钮，等待页面恢复最多 30 秒。无法识别或未通过时，本次任务标记为需人工处理。
 - 默认关闭自动确认。手动任务会保留当前标签页最多 3 分钟，在 CloakBrowser Manager 完成确认后自动继续。定时任务遇到年龄提示时直接报告需人工处理。登录、验证码等其他验证始终由本人处理，服务不保存站点账号密码。
 - 支持简体中文、繁体中文和英文页面。访问时保留语言选择，资料去重忽略详情地址中的 `locale` 参数，标题保留首次采集时的原文。
@@ -227,6 +229,7 @@ go run ./cmd
 | `CLOAK_MANAGER_URL`、`CLOAK_PROFILE_ID` | 采集用的 Manager 基地址和专用 Profile |
 | `CLOAK_AUTH_TOKEN` | 可选的 Manager API 令牌 |
 | `COLLECT_AUTO_CONFIRM_AGE` | 对应 YAML 的 `collect.auto_confirm_age`，默认 `false`。仅用于已授权的专用 Profile |
+| `COLLECT_PAGE_INTERVAL_SECONDS` | 对应 YAML 的 `collect.page_interval_seconds`，同站点页面访问最小间隔，默认 `10` 秒，范围 1 到 3600，跨任务及重试共用 |
 
 ### 生产部署
 

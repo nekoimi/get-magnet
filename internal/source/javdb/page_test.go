@@ -49,11 +49,16 @@ func TestRenderedPrompts(t *testing.T) {
 	}{
 		{"hidden form", `<form style="display:none"><input type=password></form>` + list, nil},
 		{"hidden input", `<input type=password style="visibility:hidden">` + list, nil},
+		{"hidden rest message", `<div style="display:none">Please take a rest.</div>` + list, nil},
+		{"rest message", `<h1>Please take a rest.</h1>`, browser.ErrRateLimited},
+		{"rest above content", `<p>PLEASE take<br>a rest.</p>` + list, browser.ErrRateLimited},
 		{"login", `<input type=password>`, browser.ErrManual},
 		{"login above age prompt", `<input type=password><div class="over18-modal is-active"></div>`, browser.ErrManual},
 		{"resume after manual prompt", `<div class="over18-modal is-active">confirm</div>` + list +
 			`<script>setTimeout(() => document.body.innerHTML = '<div class="movie-list"><div><a class="box">confirmed</a></div></div>', 1500)</script>`, nil},
 		{"visible challenge", `<div id="challenge-running">confirm</div>` + list, browser.ErrManual},
+		{"rest after age prompt", `<div class="over18-modal is-active">confirm</div>` + list +
+			`<script>setTimeout(() => document.body.innerHTML = '<h1>Please take a rest.</h1>', 1500)</script>`, browser.ErrRateLimited},
 		{"after heartbeat", list, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,6 +74,10 @@ func TestRenderedPrompts(t *testing.T) {
 			if tc.name == "resume after manual prompt" {
 				if len(events) != 2 || !events[0] || events[1] || !strings.Contains(html, ">confirmed</a>") {
 					t.Fatalf("expected pause and resume, got %v", events)
+				}
+			} else if tc.name == "rest after age prompt" {
+				if len(events) != 2 || !events[0] || events[1] {
+					t.Fatalf("expected pause and resume before rate limit, got %v", events)
 				}
 			} else if len(events) != 0 {
 				t.Fatalf("unexpected age prompt: %v", events)

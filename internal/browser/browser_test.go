@@ -25,7 +25,7 @@ func TestManager(t *testing.T) {
 		}
 	}))
 	defer s.Close()
-	ws, err := (Client{Config: config.Config{Manager: s.URL, Profile: "test"}}).endpoint(context.Background())
+	ws, err := (&Client{Config: config.Config{Manager: s.URL, Profile: "test"}}).endpoint(context.Background())
 	if err != nil || ws != "ws://localhost:1234/profile/cdp" {
 		t.Fatal(ws, err)
 	}

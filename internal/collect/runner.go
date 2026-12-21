@@ -431,6 +431,7 @@ func (r *Runner) progress(ctx context.Context, run *model.Run) error {
 
 func terminal(err error) bool {
 	return errors.Is(err, browser.ErrManual) || errors.Is(err, browser.ErrDisconnected) ||
+		errors.Is(err, browser.ErrRateLimited) ||
 		errors.Is(err, browser.ErrAgeTimeout) || errors.Is(err, browser.ErrAgeRequired) || errors.Is(err, errProgress)
 }
 

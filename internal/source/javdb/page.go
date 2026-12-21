@@ -14,6 +14,7 @@ func rules(detail bool) browser.Rules {
 // Check rendered visibility before treating a password input as a login prompt.
 const pageState = `(content) => {
 	if (document.readyState === "loading") return false;
+	if (/\bplease\s+take\s+a\s+rest\b/i.test(document.body?.innerText || "")) return "limited";
 	const prompts = document.querySelectorAll('input[type=password], .rucaptcha-image, #challenge-running');
 	if (Array.from(prompts).some(el => el.getClientRects().length &&
 			el.checkVisibility({visibilityProperty: true, opacityProperty: true}))) return "manual";

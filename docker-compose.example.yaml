@@ -22,6 +22,7 @@ services:
       CLOAK_PROFILE_ID: "${CLOAK_PROFILE_ID:-}"
       CLOAK_AUTH_TOKEN: "${CLOAK_AUTH_TOKEN:-}"
       COLLECT_AUTO_CONFIRM_AGE: "${COLLECT_AUTO_CONFIRM_AGE:-false}"
+      COLLECT_PAGE_INTERVAL_SECONDS: "${COLLECT_PAGE_INTERVAL_SECONDS:-10}"
 
     # 图片和迁移报告需跨容器保留。旧库连接仅在迁移时通过 run -e 传入。
     volumes:

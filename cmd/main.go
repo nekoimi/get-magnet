@@ -117,7 +117,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	runner := &collect.Runner{NoImageBrowser: cfg.Manager == "" || cfg.Profile == "", Media: &media.Service{Root: cfg.ImageDir}, Translation: translator, DB: data, Parent: ctx, Sources: sources, Browser: browser.Client{Config: cfg}, Profiles: &profile.Client{}}
+	runner := &collect.Runner{NoImageBrowser: cfg.Manager == "" || cfg.Profile == "", Media: &media.Service{Root: cfg.ImageDir}, Translation: translator, DB: data, Parent: ctx, Sources: sources, Browser: &browser.Client{Config: cfg}, Profiles: &profile.Client{}}
 	scheduler := collect.NewScheduler(runner)
 	if err = runner.Resume(); err != nil {
 		return err

@@ -7,4 +7,5 @@ cloak:
   profile_id: ""
   auth_token: ""
 collect:
+  page_interval_seconds: 10 # 页面访问最小间隔（秒），包含重试和不同批次
   auto_confirm_age: false # 仅在本人符合站点要求并授权重复确认的专用 Profile 上开启

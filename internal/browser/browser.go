@@ -14,12 +14,16 @@ import (
 	"github.com/nekoimi/get-magnet/internal/config"
 )
 
-type Client struct{ Config config.Config }
+type Client struct {
+	Config config.Config
+	pacer  pagePacer
+}
 
 var ErrManual = errors.New("请在远程浏览器中完成登录或站点验证，然后重新发起")
 var ErrAgeTimeout = errors.New("等待年龄确认超时，请在远程浏览器中打开入口页并完成确认后重试")
 var ErrAgeRequired = errors.New("年龄确认未完成，请检查专用 Profile 的确认设置和站点提示")
 var ErrDisconnected = errors.New("浏览器连接已断开，已保存的资料会在下次采集时跳过")
+var ErrRateLimited = errors.New("站点提示 Please take a rest.，已停止本次任务并暂停访问 15 分钟，请休息后重新发起")
 
 // Rules are supplied by a compiled source, never by task input.
 type Rules struct {
@@ -36,7 +40,7 @@ type ElementImage struct {
 }
 type Page func(string, Rules) (string, string, error)
 
-func (c Client) endpoint(ctx context.Context) (string, error) {
+func (c *Client) endpoint(ctx context.Context) (string, error) {
 	cfg := c.Config
 	if cfg.Manager == "" || cfg.Profile == "" {
 		return "", errors.New("未配置远程浏览器，请设置 CLOAK_MANAGER_URL 和 CLOAK_PROFILE_ID")
@@ -74,7 +78,7 @@ func (c Client) endpoint(ctx context.Context) (string, error) {
 
 // A remote allocator creates a fresh tab. Cancel the tab before disconnecting;
 // the shared browser and its other tabs belong to the operator.
-func (c Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(), error) {
+func (c *Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(), error) {
 	setup, done := context.WithTimeout(ctx, 40*time.Second)
 	defer done()
 	ws, err := c.endpoint(setup)
@@ -93,6 +97,15 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(),
 		return nil, nil, errors.New("无法连接 Chromium，请检查浏览器状态")
 	}
 	return func(raw string, rules Rules) (string, string, error) {
+		interval := c.Config.PageIntervalSeconds
+		if interval <= 0 {
+			interval = 10
+		}
+		// Share pacing across tabs and batches, including failed-page retries.
+		// Waiting must not consume the page's navigation timeout.
+		if err := c.pacer.wait(tab, raw, time.Duration(interval)*time.Second); err != nil {
+			return "", "", err
+		}
 		page, cancel := context.WithTimeout(tab, 35*time.Second)
 		defer cancel()
 		pageError := func() error {
@@ -134,6 +147,10 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(),
 		if state == "manual" {
 			return "", "", ErrManual
 		}
+		if state == "limited" {
+			c.pacer.limit(raw)
+			return "", "", ErrRateLimited
+		}
 		// Capture the URL and HTML together after any age-confirmation redirect.
 		read, finish := context.WithTimeout(tab, 10*time.Second)
 		defer finish()
@@ -154,7 +171,7 @@ func (c Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(),
 	}, closeAll, nil
 }
 
-func (c Client) handleAge(tab context.Context, rules Rules, onAge func(bool) error) (string, error) {
+func (c *Client) handleAge(tab context.Context, rules Rules, onAge func(bool) error) (string, error) {
 	if c.Config.AutoConfirmAge && rules.Confirm != "" {
 		// Click at most once. A navigation can destroy the evaluation context.
 		clickCtx, cancel := context.WithTimeout(tab, 5*time.Second)
@@ -191,7 +208,7 @@ func waitForAge(tab context.Context, rules Rules, timeout time.Duration) (string
 			return "", ErrAgeTimeout
 		case <-ticker.C:
 			state, err := chromedp.Run(ctx, chromedp.Evaluate[string](expr))
-			if err == nil && (state == "ready" || state == "manual") {
+			if err == nil && (state == "ready" || state == "manual" || state == "limited") {
 				return state, nil
 			}
 		}
