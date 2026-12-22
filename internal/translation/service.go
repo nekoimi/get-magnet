@@ -39,6 +39,7 @@ type Service struct {
 }
 
 var ErrDisabled = errors.New("平台翻译服务未启用")
+var ErrRefused = errors.New("翻译服务拒绝处理此内容，未保存译文")
 
 func New(c Config) (*Service, error) {
 	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
@@ -142,7 +143,10 @@ func (s *Service) Translate(ctx context.Context, source string) (string, error) 
 	}
 	choice := response.Choices[0]
 	value := strings.TrimSpace(choice.Message.Content)
-	if choice.Finish != "" && choice.Finish != "stop" || choice.Message.Refusal != "" || value == "" || strings.ContainsRune(value, 0) || strings.Contains(value, "<think>") || strings.Contains(value, s.cfg.APIKey) {
+	if choice.Message.Refusal != "" || choice.Finish == "content_filter" || refusedText(value) {
+		return "", ErrRefused
+	}
+	if choice.Finish != "" && choice.Finish != "stop" || value == "" || strings.ContainsRune(value, 0) || strings.Contains(value, "<think>") || strings.Contains(value, s.cfg.APIKey) {
 		return "", errors.New("翻译服务未返回完整译文")
 	}
 	return value, nil

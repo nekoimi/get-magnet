@@ -107,6 +107,64 @@ func TestFilmQueue(t *testing.T) {
 	}
 }
 
+func TestFilmRefusalPreservesTranslation(t *testing.T) {
+	r, _ := enrichmentRunner(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"## 抱歉，我不能翻译这段内容。"}}]}`)
+	}))
+	defer server.Close()
+	var err error
+	r.Translation, err = translation.Open(ctx, r.DB, "test", translation.Config{BaseURL: server.URL, Model: "test", APIKey: "test-private-value", Enabled: true})
+	must(err)
+	_, err = r.DB.Ingest(ctx, model.Item{URL: "https://javdb.com/v/test", Origin: "JavDB", Number: "ABC-001", Title: "Sample title",
+		Links: []string{"magnet:?xt=urn:btih:" + strings.Repeat("1", 40)}, Metadata: model.FilmFields{"description": "Sample description"}}, 0)
+	must(err)
+	for _, existing := range []string{"", "已有中文译文"} {
+		for _, field := range []string{"title_zh", "description_zh"} {
+			before, err := r.DB.Film(ctx, 1)
+			must(err)
+			if existing != "" {
+				must(r.DB.SaveFilmTranslation(ctx, before, field, existing))
+				before, err = r.DB.Film(ctx, 1)
+				must(err)
+			}
+			id, n, err := r.EnqueueFilm(ctx, store.FilmJob{Provider: field, Mode: "refresh"}, false)
+			must(err)
+			if id == 0 || n != 1 {
+				t.Fatalf("expected one translation target: %d, %d", id, n)
+			}
+			r.Wait()
+			job, err := r.DB.Run(ctx, id)
+			must(err)
+			if job.Status != "partial" || job.Failed != 1 || job.Translated != 0 || job.Updated != 0 || len(job.Errors) != 1 || !strings.Contains(job.Errors[0], translation.ErrRefused.Error()) {
+				t.Fatalf("refusal must count as failure, not translation: %+v", job)
+			}
+			after, err := r.DB.Film(ctx, 1)
+			must(err)
+			if after.Title != before.Title || after.Fields[field] != existing || after.Translated[field] != before.Translated[field] || after.Revision != before.Revision {
+				t.Fatalf("refusal changed stored translation or fingerprint: %+v", after)
+			}
+			var status, reason string
+			must(r.DB.QueryRowContext(ctx, "SELECT status,reason FROM item_metadata_checks WHERE item_id=1 AND provider=$1", field).Scan(&status, &reason))
+			if status != "failed" || reason != translation.ErrRefused.Error() {
+				t.Fatalf("missing refusal reason: %s, %s", status, reason)
+			}
+		}
+	}
+	if calls.Load() != 4 {
+		t.Fatalf("refusal was retried: %d calls", calls.Load())
+	}
+}
+
 func TestGfriendsQueue(t *testing.T) {
 	r, f := enrichmentRunner(t)
 	r.NoImageBrowser = true
