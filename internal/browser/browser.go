@@ -2,11 +2,10 @@ package browser
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
+	"sync"
 	"time"
 
 	"github.com/chromedp/chromedp"
@@ -17,6 +16,8 @@ import (
 type Client struct {
 	Config config.Config
 	pacer  pagePacer
+	life   lifecycle
+	http   *http.Client
 }
 
 var ErrManual = errors.New("请在远程浏览器中完成登录或站点验证，然后重新发起")
@@ -40,54 +41,21 @@ type ElementImage struct {
 }
 type Page func(string, Rules) (string, string, error)
 
-func (c *Client) endpoint(ctx context.Context) (string, error) {
-	cfg := c.Config
-	if cfg.Manager == "" || cfg.Profile == "" {
-		return "", errors.New("未配置远程浏览器，请设置 CLOAK_MANAGER_URL 和 CLOAK_PROFILE_ID")
-	}
-	base := cfg.Manager + "/api/profiles/" + url.PathEscape(cfg.Profile)
-	for _, op := range []struct{ method, path string }{{"POST", "/launch"}, {"GET", "/cdp/json/version"}} {
-		req, err := http.NewRequestWithContext(ctx, op.method, base+op.path, nil)
-		if err != nil {
-			return "", errors.New("浏览器管理器地址无效")
-		}
-		if cfg.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+cfg.Token)
-		}
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return "", errors.New("无法连接浏览器管理器")
-		}
-		defer res.Body.Close()
-		if op.method == "POST" && (res.StatusCode == 409 || res.StatusCode/100 == 2) {
-			continue
-		}
-		if res.StatusCode != 200 {
-			return "", fmt.Errorf("浏览器管理器返回 HTTP %d", res.StatusCode)
-		}
-		var data struct {
-			WS string `json:"webSocketDebuggerUrl"`
-		}
-		if json.NewDecoder(res.Body).Decode(&data) != nil || data.WS == "" {
-			return "", errors.New("浏览器未返回 CDP 地址")
-		}
-		return data.WS, nil
-	}
-	return "", errors.New("浏览器启动失败")
-}
-
-// A remote allocator creates a fresh tab. Cancel the tab before disconnecting;
-// the shared browser and its other tabs belong to the operator.
+// Each batch gets a fresh tab. Release its profile lease only after the tab and
+// CDP connection have closed; the dedicated profile is stopped after idleTimeout.
 func (c *Client) Open(ctx context.Context, onAge func(bool) error) (Page, func(), error) {
-	setup, done := context.WithTimeout(ctx, 40*time.Second)
+	setup, done := context.WithTimeout(ctx, startupTimeout)
 	defer done()
-	ws, err := c.endpoint(setup)
+	ws, release, err := c.acquire(setup)
 	if err != nil {
 		return nil, nil, err
 	}
 	allocator, disconnect := remote.NewAllocator(ctx, ws, remote.WithDialTimeout(20*time.Second))
 	tab, closeTab := chromedp.NewContext(allocator)
-	closeAll := func() { closeTab(); disconnect() }
+	var once sync.Once
+	closeAll := func() {
+		once.Do(func() { closeTab(); disconnect(); release() })
+	}
 	// Initialize the tab before applying per-page timeouts.
 	timeout := time.AfterFunc(20*time.Second, closeTab)
 	err = chromedp.Do(tab)

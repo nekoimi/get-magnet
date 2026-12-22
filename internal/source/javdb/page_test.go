@@ -3,6 +3,7 @@ package javdb
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -106,5 +107,52 @@ func TestAutoConfirmRejectsNonSitePage(t *testing.T) {
 	_, _, err = fetch("data:text/html,"+url.PathEscape(html), rules(false))
 	if !errors.Is(err, browser.ErrAgeRequired) {
 		t.Fatalf("unexpected result on unrelated origin: %v", err)
+	}
+}
+
+// This test owns the dedicated test profile and stops it after checking that
+// closing a batch tab leaves the browser available for the next batch.
+func TestManagedProfileLifecycle(t *testing.T) {
+	manager, profile := testBrowser(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	client := browser.NewClient(config.Config{Manager: manager, Profile: profile})
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 20*time.Second)
+		defer stop()
+		if err := client.Shutdown(cleanup); err != nil {
+			t.Error(err)
+		}
+	}()
+	const html = `<div class="movie-list"><div><a class="box">inline test</a></div></div>`
+	for range 2 {
+		fetch, closeTab, err := client.Open(ctx, func(bool) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeTab()
+		result, _, err := fetch("data:text/html,"+url.PathEscape(html), rules(false))
+		closeTab()
+		closeTab()
+		if err != nil || !strings.Contains(result, "inline test") {
+			t.Fatalf("cannot read inline page: %v", err)
+		}
+	}
+	cleanup, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	if err := client.Shutdown(cleanup); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(cleanup, http.MethodGet, manager+"/api/profiles/"+url.PathEscape(profile)+"/cdp/json/version", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("profile still running after explicit cleanup: HTTP %d", response.StatusCode)
 	}
 }

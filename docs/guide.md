@@ -193,6 +193,8 @@ AVBase 的作品编号仅在本地比对，证据限于主页首批作品及本�
 
 ## 运行方式
 
+- 远程浏览器自动按需启停，无需额外配置。应用会复用已运行的专用 Profile，未运行时先启动并等待 CDP 就绪（最多 60 秒）。所有浏览器任务释放标签页和连接后，连续空闲 15 分钟自动停止该 Profile；期间有新任务使用会取消关闭并重新计时。等待人工确认仍视为正在使用。纯翻译、查询和不需要浏览器的任务不会保持浏览器运行。
+- 配置的 Profile 由 get-magnet 独占管理，空闲关闭会关闭其全部标签页，但不删除 Profile、Cookie 或登录状态；不要与其他程序共用。应用启动后也会回收此前遗留的空闲浏览器，正常退出时等待任务释放后立即尝试停止。回收失败记录日志，空闲回收最多尝试 3 次，间隔 1 分钟。Manager 服务必须保持可访问；自动启停只管理 Profile 的浏览器进程，不启动远程服务器或 Manager 服务。
 - 浏览器对同一站点的页面访问默认至少间隔 10 秒，列表、详情、档案、补图页面及加载失败后的重试共用间隔，跨批次也不会重置。可用 `COLLECT_PAGE_INTERVAL_SECONDS` 或 YAML 的 `collect.page_interval_seconds` 调整为 1 到 3600 秒；遇到限流时建议增大间隔。
 - JavDB 提示 `Please take a rest.` 时立即停止本次任务，不重试该页面，并对该站点冷却 15 分钟。冷却期间后续任务直接报告限流，不访问页面，其他站点和本地任务仍可运行。冷却结束后需重新发起任务；已保存的资料保留。冷却状态保存在当前服务进程内，重启服务会清除该状态。15 分钟是本地保护间隔，不保证站点届时已解除限流。
 - 每批使用同一浏览器 Profile 的独立标签页。若你已在专用 Profile 中亲自确认符合 JavDB 的法定年龄及所在地访问要求，并授权重复确认，可设 `COLLECT_AUTO_CONFIRM_AGE=true`。手动和定时任务都会在已识别的年龄弹窗中点击一次站点的肯定按钮，等待页面恢复最多 30 秒。无法识别或未通过时，本次任务标记为需人工处理。
@@ -313,7 +315,7 @@ pnpm --dir web build
 
 指定独立测试数据库 URL 到 `GET_MAGNET_TEST_DSN` 会启用 PostgreSQL 集成测试。测试创建临时 schema，结束后移除。构建 web 后可另设 `CHECK_UI=1` 核对嵌入首页。测试使用离线页面样例，不连接第三方站点。
 
-设置 `GET_MAGNET_TEST_MANAGER` 和 `GET_MAGNET_TEST_PROFILE` 后，运行 `go test -count=1 ./internal/source/javdb -run TestRenderedPrompts` 可以在专用的 Manager 测试 Profile 中验证提示框识别和 WebSocket 心跳。测试仅打开内联样例页面，结束后关闭测试标签页。
+设置 `GET_MAGNET_TEST_MANAGER` 和 `GET_MAGNET_TEST_PROFILE` 后，运行 `go test -count=1 ./internal/source/javdb -run 'TestRenderedPrompts|TestManagedProfileLifecycle'` 可以在专用的 Manager 测试 Profile 中验证提示框识别、WebSocket 心跳及按需启停。测试仅打开内联样例页面；生命周期测试结束时会停止该测试 Profile，请勿使用日常浏览的 Profile。
 
 ### 可选的资料补全验证
 

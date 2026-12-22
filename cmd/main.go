@@ -117,7 +117,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	runner := &collect.Runner{NoImageBrowser: cfg.Manager == "" || cfg.Profile == "", Media: &media.Service{Root: cfg.ImageDir}, Translation: translator, DB: data, Parent: ctx, Sources: sources, Browser: &browser.Client{Config: cfg}, Profiles: &profile.Client{}}
+	browserClient := browser.NewClient(cfg)
+	defer func() {
+		end, stop := context.WithTimeout(context.Background(), 20*time.Second)
+		defer stop()
+		if err := browserClient.Shutdown(end); err != nil {
+			log.Printf("关闭专用浏览器失败: %v", err)
+		}
+	}()
+	runner := &collect.Runner{NoImageBrowser: cfg.Manager == "" || cfg.Profile == "", Media: &media.Service{Root: cfg.ImageDir}, Translation: translator, DB: data, Parent: ctx, Sources: sources, Browser: browserClient, Profiles: &profile.Client{}}
 	scheduler := collect.NewScheduler(runner)
 	if err = runner.Resume(); err != nil {
 		return err
