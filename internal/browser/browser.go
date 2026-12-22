@@ -24,7 +24,7 @@ var ErrManual = errors.New("请在远程浏览器中完成登录或站点验证�
 var ErrAgeTimeout = errors.New("等待年龄确认超时，请在远程浏览器中打开入口页并完成确认后重试")
 var ErrAgeRequired = errors.New("年龄确认未完成，请检查专用 Profile 的确认设置和站点提示")
 var ErrDisconnected = errors.New("浏览器连接已断开，已保存的资料会在下次采集时跳过")
-var ErrRateLimited = errors.New("站点提示 Please take a rest.，已停止本次任务并暂停访问 15 分钟，请休息后重新发起")
+var ErrRateLimited = errors.New("站点提示 Please take a rest.，已停止本次任务并暂停访问 5 分钟，请休息后重新发起")
 
 // Rules are supplied by a compiled source, never by task input.
 type Rules struct {

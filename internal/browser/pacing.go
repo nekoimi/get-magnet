@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const rateLimitCooldown = 15 * time.Minute
+const rateLimitCooldown = 5 * time.Minute
 
 type pageTiming struct {
 	next, limitedUntil time.Time

@@ -108,7 +108,7 @@ func TestPageRateLimitCooldown(t *testing.T) {
 		if err := client.pacer.wait(t.Context(), "https://other.test/", 10*time.Second); err != nil {
 			t.Fatalf("cooldown affected another host: %v", err)
 		}
-		time.Sleep(rateLimitCooldown - time.Second)
+		time.Sleep(5*time.Minute - time.Second)
 		if err := client.pacer.wait(t.Context(), raw, 10*time.Second); !errors.Is(err, ErrRateLimited) {
 			t.Fatalf("cooldown expired too early: %v", err)
 		}
