@@ -322,8 +322,8 @@ func (s Store) ItemsWithCounts(ctx context.Context, f Filter, limit, offset int,
 	query := `SELECT id,origin,number,title,coalesce(md.title_zh,''),coalesce(to_char(md.release_date,'YYYY-MM-DD'),''), ` + coverVersion + `, items.pinned_image IS NOT NULL,
  COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',a.name,'favorite',a.favorite,'avatar_version',` + avatarVersion + `) ORDER BY ia.position,a.id)
  FROM visible_credits ia JOIN actors a ON a.id=ia.actor_id WHERE ia.item_id=items.id),'[]'),source_url,
- ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.magnet_rank,l.id),
- (SELECT json_agg(json_build_object('origin',s.origin,'name',l.name,'size',l.size_label,'hd',l.magnet_rank<40 AND l.hd,'subtitle',l.magnet_rank<40 AND l.subtitle) ORDER BY l.magnet_rank,l.id)
+ ARRAY(SELECT url FROM item_links l WHERE l.item_id=items.id ORDER BY l.ltx DESC,l.magnet_rank,l.id),
+ (SELECT json_agg(json_build_object('origin',s.origin,'name',l.name,'size',l.size_label,'ltx',l.ltx,'hd',l.magnet_rank<40 AND l.hd,'subtitle',l.magnet_rank<40 AND l.subtitle) ORDER BY l.ltx DESC,l.magnet_rank,l.id)
  FROM item_links l JOIN item_sources s ON s.id=l.source_id WHERE l.item_id=items.id),
  (SELECT json_agg(json_build_object('origin',s.origin,'title',s.title,'number',s.number,'url',s.url,'created',s.collected_at,
  'task',coalesce(r.task_name,''),'run_id',coalesce(s.run_id,0),

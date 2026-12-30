@@ -7,6 +7,7 @@ type Run struct {
 	PendingProfiles int        `json:"pending_profiles"`
 	AddedSubtitles  int        `json:"added_subtitles"`
 	AddedCensored   int        `json:"added_censored"`
+	AddedLTX        int        `json:"added_ltx"`
 	Upgraded        int        `json:"upgraded"`
 	Skipped         int        `json:"skipped"`
 	CategoryMode    string     `json:"category_mode"`

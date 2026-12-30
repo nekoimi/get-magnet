@@ -278,7 +278,7 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 		}
 		var found bool
 		if src.Info().AutoCategory {
-			found, err = r.DB.SkipMagnetCheck(ctx, src.Info().Name, path, hints[path], entry.Censored)
+			found, err = r.DB.SkipMagnetCheck(ctx, src.Info().Name, path, hints[path], entry.Censored, entry.LTXList)
 		} else {
 			found, err = r.DB.HasPath(ctx, src.Info().Name, path)
 		}
@@ -360,6 +360,7 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 				it.CategoryID = run.CategoryID
 				it.CategoryMode = run.CategoryMode
 				it.Censored = it.Censored || entry.Censored
+				it.LTXList = entry.LTXList
 				it.TaskID = run.TaskID
 				it.Path, err = src.Identity(it.URL)
 			}

@@ -24,6 +24,11 @@ func parseListWithHints(doc *goquery.Document, raw string, hints map[string]bool
 		if err != nil {
 			return ""
 		}
+		if !detail && isLTXList(base) && !target.Query().Has("vft") {
+			q := target.Query()
+			q.Set("vft", "7")
+			target.RawQuery = q.Encode()
+		}
 		v, d, err := Entry(target.String())
 		if err != nil || d != detail || (!detail && !sameList(raw, v)) {
 			return ""

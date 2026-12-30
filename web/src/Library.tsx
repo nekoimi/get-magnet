@@ -1102,7 +1102,8 @@ export function Library({
                       </TableCell>
                       <TableCell className="hidden md:table-cell text-right font-mono">
                         {it.links.length}
-                        <div className="text-xs font-sans flex gap-1 justify-end">
+                        <div className="text-xs font-sans flex flex-wrap gap-1 justify-end">
+                          {it.link_info?.[0]?.ltx && <span>LTX</span>}
                           {it.link_info?.[0]?.hd && (
                             <span className="text-success">HD</span>
                           )}
@@ -1448,7 +1449,7 @@ export function Library({
                     </div>
                   )}
                 <div className="flex items-center justify-between">
-                  <strong>磁力链接 ({item.links.length})</strong>
+                  <strong>下载链接 ({item.links.length})</strong>
                   <Button variant="ghost" onClick={() => copy(item.links)}>
                     <RiFileCopyLine />
                     复制全部
@@ -1465,6 +1466,10 @@ export function Library({
                     </div>
                     {item.link_info?.[i] && (
                       <div className="flex flex-wrap gap-2 items-center mb-1 text-xs">
+                        {item.link_info[i].ltx && (
+                          <strong title="使用 LTX 模型去除马赛克">LTX</strong>
+                        )}
+                        {/^ed2k:/i.test(link) && <span>ED2K</span>}
                         {item.link_info[i].subtitle && (
                           <span className="text-link bg-selection px-1.5 py-0.5">
                             中文字幕

@@ -20,6 +20,7 @@ type Info struct {
 }
 
 type Entry struct {
+	LTXList  bool   `json:"-"`
 	Censored bool   `json:"-"`
 	URL      string `json:"url"`
 	Kind     string `json:"kind"`

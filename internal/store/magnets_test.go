@@ -59,7 +59,7 @@ func TestMagnetRefresh(t *testing.T) {
 		t.Fatal(read())
 	}
 	skip := func(hint bool) bool {
-		v, e := s.SkipMagnetCheck(ctx, it.Origin, it.Path, hint, true)
+		v, e := s.SkipMagnetCheck(ctx, it.Origin, it.Path, hint, true, false)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -94,6 +94,21 @@ func TestMagnetRefresh(t *testing.T) {
 	}
 	if _, e = s.UnlockCategory(ctx, ids); e != nil || read().CategoryLocked || read().CategoryName != "中文字幕" {
 		t.Fatal(read(), e)
+	}
+	// A refreshed link can identify LTX even outside the dedicated list.
+	if _, e = s.MoveItems(ctx, ids, 3); e != nil {
+		t.Fatal(e)
+	}
+	it.LinkDetails[model.LinkHash(a)] = model.LinkInfo{LTX: true, Name: "sample-LTX.mp4"}
+	if !ingest().Updated || !read().CategoryLocked || read().CategoryName != "未分类" {
+		t.Fatal(read())
+	}
+	if _, e = s.UnlockCategory(ctx, ids); e != nil || read().CategoryName != "LTX" {
+		t.Fatal(read(), e)
+	}
+	it.LinkDetails[model.LinkHash(a)] = model.LinkInfo{HD: true, Subtitle: true}
+	if ingest().Updated || read().Links[0] != a || !read().LinkInfo[0].LTX || read().LinkInfo[0].HD {
+		t.Fatal("lost verified LTX observation", read())
 	}
 	if _, e = s.CancelQueued(ctx, id); e != nil {
 		t.Fatal(e)

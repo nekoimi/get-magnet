@@ -318,36 +318,44 @@ func TestIntegration(t *testing.T) {
 	call("DELETE", fmt.Sprint("/api/actors/", actor.Data), "")
 	// Hold one run open, queue a second task, and edit its configuration.
 	runner.Browser = fakeBrowser{block: true}
-	call("POST", "/api/categories", `{"name":"测试分类","color":"#119977"}`)
-	task := `{"name":"补采","source":"javdb","category_id":4,"entry_url":"https://javdb.com/v/one","max_pages":4,"cron":"0 3 * * *","schedule_enabled":true}`
-	call("POST", "/api/tasks", task)
-	if sched.Next(2) == nil {
+	createID := func(path, body string) int64 {
+		var result struct{ Data int64 }
+		if err := json.Unmarshal([]byte(call("POST", path, body)), &result); err != nil || result.Data == 0 {
+			t.Fatal(path, result, err)
+		}
+		return result.Data
+	}
+	catID := createID("/api/categories", `{"name":"测试分类","color":"#119977"}`)
+	task := fmt.Sprintf(`{"name":"补采","source":"javdb","category_id":%d,"entry_url":"https://javdb.com/v/one","max_pages":4,"cron":"0 3 * * *","schedule_enabled":true}`, catID)
+	taskID := createID("/api/tasks", task)
+	taskPath := fmt.Sprint("/api/tasks/", taskID)
+	if sched.Next(taskID) == nil {
 		t.Fatal("schedule missing")
 	}
-	call("PATCH", "/api/tasks/2/schedule", `{"schedule_enabled":false}`)
-	if sched.Next(2) != nil {
+	call("PATCH", taskPath+"/schedule", `{"schedule_enabled":false}`)
+	if sched.Next(taskID) != nil {
 		t.Fatal("not paused")
 	}
-	if !strings.Contains(call("GET", "/api/tasks/2", ""), `"max_pages":1`) {
+	if !strings.Contains(call("GET", taskPath, ""), `"max_pages":1`) {
 		t.Fatal("detail page limit")
 	}
 	first, _, err := sched.Run(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, created, err := sched.Run(ctx, 2)
+	second, created, err := sched.Run(ctx, taskID)
 	if err != nil || !created {
 		t.Fatal(err)
 	}
-	if !strings.Contains(call("POST", "/api/tasks/2/run", "{}"), `"created":false`) {
+	if !strings.Contains(call("POST", taskPath+"/run", "{}"), `"created":false`) {
 		t.Fatal("duplicate")
 	}
-	call("PUT", "/api/tasks/2", strings.ReplaceAll(strings.ReplaceAll(task, "补采", "新名称"), `"category_id":4`, `"category_id":2`))
+	call("PUT", taskPath, strings.ReplaceAll(strings.ReplaceAll(task, "补采", "新名称"), fmt.Sprintf(`"category_id":%d`, catID), `"category_id":2`))
 	state2, err := db.Run(ctx, second)
-	if err != nil || state2.Status != "queued" || state2.TaskName != "补采" || state2.CategoryID != 4 {
+	if err != nil || state2.Status != "queued" || state2.TaskName != "补采" || state2.CategoryID != catID {
 		t.Fatal(state2, err)
 	}
-	if err := db.DeleteCategory(ctx, 4, 3); err != store.ErrInUse {
+	if err := db.DeleteCategory(ctx, catID, 3); err != store.ErrInUse {
 		t.Fatal("queued category must be protected", err)
 	}
 	extra, _, e := runner.Enqueue(ctx, model.Task{Source: "javdb", URL: javdb.Default, CategoryID: 1}, "manual")
@@ -359,21 +367,21 @@ func TestIntegration(t *testing.T) {
 	if state2.Status != "completed" || state2.Duplicates != 1 {
 		t.Fatal(state2)
 	}
-	if !strings.Contains(call("GET", "/api/runs?task_id=2&status=completed&page=1&size=1", ""), `"total":1`) {
+	if !strings.Contains(call("GET", fmt.Sprintf("/api/runs?task_id=%d&status=completed&page=1&size=1", taskID), ""), `"total":1`) {
 		t.Fatal("history")
 	}
 	if !strings.Contains(call("GET", "/api/items?category_id=2&source=javdb", ""), `"total":1`) {
 		t.Fatal("category overwritten")
 	}
-	call("POST", "/api/items/move", `{"ids":[1],"category_id":4}`)
-	if !strings.Contains(call("POST", "/api/items/export", `{"format":"csv","category_id":4}`), "测试分类") {
+	call("POST", "/api/items/move", fmt.Sprintf(`{"ids":[1],"category_id":%d}`, catID))
+	if !strings.Contains(call("POST", "/api/items/export", fmt.Sprintf(`{"format":"csv","category_id":%d}`, catID)), "测试分类") {
 		t.Fatal("category csv")
 	}
-	call("DELETE", "/api/tasks/2", "")
-	if sched.Next(2) != nil {
+	call("DELETE", taskPath, "")
+	if sched.Next(taskID) != nil {
 		t.Fatal("deleted schedule")
 	}
-	call("POST", "/api/categories/4/move", `{"category_id":2}`)
+	call("POST", fmt.Sprintf("/api/categories/%d/move", catID), `{"category_id":2}`)
 	if !strings.Contains(call("GET", "/api/categories", ""), `"items":1`) {
 		t.Fatal("stats")
 	}
@@ -919,6 +927,20 @@ func TestIntegration(t *testing.T) {
 	}
 	testMaintenance(t, runner, call)
 	testImages(t, runner, call, handler, token.Token)
+
+	const file = "ed2k://|file|sample-LTX.mp4|1234|11111111111111111111111111111111|/"
+	film := model.Item{Number: "TEST-777", Title: "Example", URL: "https://javdb.com/v/ed2k", Origin: "JavDB",
+		CategoryMode: "auto", MagnetsChecked: true, Links: []string{file},
+		LinkDetails: map[string]model.LinkInfo{model.LinkHash(file): {LTX: true}}}
+	if res, err := db.Ingest(ctx, film, 0); err != nil || res.Category != "ltx" {
+		t.Fatal(res, err)
+	}
+	if txt := call("POST", "/api/items/export", `{"format":"txt","q":"TEST-777"}`); strings.TrimSpace(txt) != file {
+		t.Fatal(txt)
+	}
+	if csv := call("POST", "/api/items/export", `{"format":"csv","q":"TEST-777"}`); !strings.Contains(csv, ",LTX,") || !strings.Contains(csv, file) {
+		t.Fatal(csv)
+	}
 }
 
 func testMaintenance(t *testing.T, runner *collect.Runner, call func(string, string, string) string) {

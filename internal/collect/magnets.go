@@ -17,6 +17,8 @@ func countMagnets(run *model.Run, res store.SaveResult) {
 	}
 	if res.Added {
 		switch res.Category {
+		case "ltx":
+			run.AddedLTX++
 		case "zh_subtitle":
 			run.AddedSubtitles++
 		case "censored_magnet":

@@ -175,6 +175,7 @@ export type Item = {
     name: string;
     size: string;
     hd: boolean;
+    ltx: boolean;
     subtitle: boolean;
     origin: string;
   }[];
@@ -197,6 +198,7 @@ export type Run = {
   category_mode: string;
   added_subtitles: number;
   added_censored: number;
+  added_ltx: number;
   upgraded: number;
   skipped: number;
   id: number;

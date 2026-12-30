@@ -36,6 +36,34 @@ func isolatedDB(t *testing.T) *sql.DB {
 	must("SET search_path TO " + schema)
 	return db
 }
+func TestLTXUpgradePreservesCustomSettings(t *testing.T) {
+	db := isolatedDB(t)
+	_, err := db.Exec(`CREATE TABLE categories (id bigserial PRIMARY KEY, name text UNIQUE, code text UNIQUE, color text, sort_order int, description text);
+ CREATE TABLE collection_tasks (name text, source text, entry_url text, category_mode text, max_pages int);
+ CREATE TABLE item_links ();
+ CREATE TABLE item_sources ();
+ CREATE TABLE collection_runs ();
+ INSERT INTO categories(name) VALUES('LTX'),('LTX（自动）');
+ INSERT INTO collection_tasks VALUES('自定义','javdb','https://javdb.com/censored?locale=zh&vft=7&vst=2','fixed',12);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgrade, err := migrations.ReadFile("migrations/022_ltx.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(upgrade)); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	err = db.QueryRow(`SELECT (SELECT count(*) FROM categories WHERE code IS NULL)=2
+ AND EXISTS(SELECT FROM categories WHERE code='ltx' AND name='LTX（自动 2）')
+ AND count(*)=1 AND bool_and(max_pages=12 AND category_mode='fixed') FROM collection_tasks`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+}
+
 func TestUpgrade(t *testing.T) {
 	db := isolatedDB(t)
 	must := func(q string) {
@@ -68,7 +96,8 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks, err := s.Tasks(t.Context())
-	if err != nil || len(tasks) != 1 || !tasks[0].Enabled || tasks[0].Cron != "0 3 * * *" {
+	if err != nil || len(tasks) != 2 || !tasks[1].Enabled || tasks[1].Cron != "0 3 * * *" ||
+		tasks[0].Enabled || tasks[0].CategoryMode != "auto" || tasks[0].URL != "https://javdb.com/censored?vft=7" {
 		t.Fatal(tasks, err)
 	}
 	actors, count, e := s.Actors(t.Context(), ActorFilter{Limit: 10, Sort: "count"})
@@ -77,7 +106,7 @@ func TestUpgrade(t *testing.T) {
 	}
 	names := []string{}
 	_, err = s.Items(t.Context(), Filter{}, 0, 0, func(i model.Item) error {
-		if (i.Number == "1") != (i.TaskID == tasks[0].ID) {
+		if (i.Number == "1") != (i.TaskID == tasks[1].ID) {
 			return fmt.Errorf("wrong task for %s", i.Number)
 		}
 		if i.Number == "1" && i.ActorNames() != "甲, 乙" {

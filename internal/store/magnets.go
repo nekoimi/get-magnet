@@ -19,8 +19,9 @@ func saveMagnets(ctx context.Context, tx *sql.Tx, it model.Item, sourceID int64,
 		if it.MagnetsChecked {
 			rank = meta.MagnetRank()
 		}
-		r, e := tx.ExecContext(ctx, `INSERT INTO item_links(item_id,source_id,info_hash,url,name,size_label,hd,subtitle,created_at,magnet_rank)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, it.ID, sourceID, hash, link, meta.Name, meta.Size, meta.HD, meta.Subtitle, it.Created, rank)
+		ltx := it.MagnetsChecked && meta.LTX
+		r, e := tx.ExecContext(ctx, `INSERT INTO item_links(item_id,source_id,info_hash,url,name,size_label,hd,subtitle,created_at,magnet_rank,ltx)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`, it.ID, sourceID, hash, link, meta.Name, meta.Size, meta.HD, meta.Subtitle, it.Created, rank, ltx)
 		if e != nil {
 			return e
 		}
@@ -35,9 +36,11 @@ func saveMagnets(ctx context.Context, tx *sql.Tx, it model.Item, sourceID int64,
 		if !it.MagnetsChecked {
 			continue
 		}
-		r, e = tx.ExecContext(ctx, `UPDATE item_links SET source_id=$2,url=$4,name=$5,size_label=$6,hd=$7,subtitle=$8,magnet_rank=$9
- WHERE item_id=$1 AND info_hash=$3 AND (magnet_rank>$9 OR (magnet_rank=$9 AND source_id=$2
- AND (name,size_label) IS DISTINCT FROM ($5,$6)))`, it.ID, sourceID, hash, link, meta.Name, meta.Size, meta.HD, meta.Subtitle, rank)
+		r, e = tx.ExecContext(ctx, `UPDATE item_links SET source_id=$2,url=$4,name=$5,size_label=$6,hd=$7,subtitle=$8,magnet_rank=$9,ltx=$10
+ WHERE item_id=$1 AND info_hash=$3 AND (
+   (NOT ltx AND $10) OR (ltx=$10 AND magnet_rank>$9) OR
+   (ltx=$10 AND magnet_rank=$9 AND source_id=$2 AND (name,size_label) IS DISTINCT FROM ($5,$6))
+ )`, it.ID, sourceID, hash, link, meta.Name, meta.Size, meta.HD, meta.Subtitle, rank, ltx)
 		if e != nil {
 			return e
 		}
@@ -56,7 +59,7 @@ func saveMagnets(ctx context.Context, tx *sql.Tx, it model.Item, sourceID int64,
 		return nil
 	}
 	if _, e := tx.ExecContext(ctx, `UPDATE item_sources SET last_checked_at=now(),magnet_metadata_version=1,
- censored=censored OR $2,magnet_failed=false WHERE id=$1`, sourceID, it.Censored); e != nil {
+ censored=censored OR $2,ltx_list=ltx_list OR $3,magnet_failed=false WHERE id=$1`, sourceID, it.Censored, it.LTXList); e != nil {
 		return e
 	}
 	// A fixed task sets the destination for new records. Rechecking an
@@ -88,7 +91,9 @@ func saveMagnets(ctx context.Context, tx *sql.Tx, it model.Item, sourceID int64,
 }
 
 // Reuse this expression for both ingestion and explicit unlocks.
-const autoCode = `CASE WHEN EXISTS(SELECT 1 FROM item_links WHERE item_id=i.id AND magnet_rank<10)
+const autoCode = `CASE WHEN EXISTS(SELECT 1 FROM item_links WHERE item_id=i.id AND ltx)
+ OR EXISTS(SELECT 1 FROM item_sources WHERE item_id=i.id AND ltx_list) THEN 'ltx'
+ WHEN EXISTS(SELECT 1 FROM item_links WHERE item_id=i.id AND magnet_rank<10)
  THEN 'zh_subtitle' WHEN EXISTS(SELECT 1 FROM item_sources WHERE item_id=i.id AND censored AND magnet_metadata_version>0)
  THEN 'censored_magnet' ELSE 'uncategorized' END`
 
@@ -117,12 +122,12 @@ func (s Store) UnlockCategory(ctx context.Context, ids []int64) (int64, error) {
 	return n, tx.Commit()
 }
 
-func (s Store) SkipMagnetCheck(ctx context.Context, origin, path string, hint, censored bool) (bool, error) {
+func (s Store) SkipMagnetCheck(ctx context.Context, origin, path string, hint, censored, ltxList bool) (bool, error) {
 	var skip bool
-	err := s.QueryRowContext(ctx, `SELECT magnet_metadata_version>=1 AND NOT magnet_failed AND (NOT $4 OR censored) AND
+	err := s.QueryRowContext(ctx, `SELECT magnet_metadata_version>=1 AND NOT magnet_failed AND (NOT $4 OR censored) AND (NOT $5 OR ltx_list) AND
  last_checked_at > now() - CASE WHEN EXISTS(SELECT 1 FROM item_links WHERE item_id=s.item_id AND magnet_rank<10)
  THEN interval '7 days' WHEN $3 THEN interval '0 seconds' ELSE interval '24 hours' END
- FROM item_sources s WHERE origin=$1 AND path=$2 AND path<>''`, origin, path, hint, censored).Scan(&skip)
+ FROM item_sources s WHERE origin=$1 AND path=$2 AND path<>''`, origin, path, hint, censored, ltxList).Scan(&skip)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}

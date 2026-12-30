@@ -71,7 +71,7 @@ func snapshot(ctx context.Context, db *sql.DB) (*plan, error) {
 		}
 		reason := e.prepare(host, path, names, optimal, links)
 		if reason == "" {
-			if model.LinkHash(strings.TrimSpace(optimal)) == "" {
+			if len(e.Links) == 0 || e.Links[0] != strings.TrimSpace(optimal) {
 				p.Fallback++
 			}
 			if len(e.Actors) == 0 {
@@ -145,7 +145,11 @@ func (e *entry) prepare(host, path, names, optimal, links string) string {
 	if strings.TrimSpace(links) != "" && json.Unmarshal([]byte(links), &candidates) != nil {
 		return "links 不是 JSON 字符串数组"
 	}
-	e.Links = model.UniqueLinks(append([]string{optimal}, candidates...))
+	// The offline importer only accepts the original BTIH format.
+	linksToImport := slices.DeleteFunc(append([]string{optimal}, candidates...), func(link string) bool {
+		return !strings.HasPrefix(strings.ToLower(strings.TrimSpace(link)), "magnet:")
+	})
+	e.Links = model.UniqueLinks(linksToImport)
 	if len(e.Links) == 0 {
 		return "没有有效磁力"
 	}

@@ -49,7 +49,19 @@ func (Source) Validate(raw string) (source.Entry, error) {
 	default:
 		return source.Entry{}, invalid
 	}
-	return source.Entry{URL: "https://javdb.com" + model.Path(u), Kind: kind, Censored: kind == "list"}, nil
+	if kind == "list" && len(u.Query()["vft"]) > 1 {
+		return source.Entry{}, errors.New("JavDB 列表只能指定一个 vft 筛选值")
+	}
+	return source.Entry{
+		URL:      "https://javdb.com" + model.Path(u),
+		Kind:     kind,
+		Censored: kind == "list",
+		LTXList:  isLTXList(u),
+	}, nil
+}
+
+func isLTXList(u *url.URL) bool {
+	return strings.TrimSuffix(u.Path, "/") == "/censored" && u.Query().Get("vft") == "7"
 }
 
 func (Source) Identity(raw string) (string, error) {
@@ -70,7 +82,11 @@ func sameList(a, b string) bool {
 		return false
 	}
 	y, err := url.Parse(b)
-	return err == nil && strings.TrimSuffix(x.Path, "/") == strings.TrimSuffix(y.Path, "/")
+	if err != nil || strings.TrimSuffix(x.Path, "/") != strings.TrimSuffix(y.Path, "/") {
+		return false
+	}
+	// Do not apply LTX list evidence after a redirect to the general feed.
+	return isLTXList(x) == isLTXList(y)
 }
 
 func load(ctx context.Context, page browser.Page, raw string, detail bool) (*goquery.Document, error) {

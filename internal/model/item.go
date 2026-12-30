@@ -6,12 +6,13 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
-var ErrNoMagnets = errors.New("没有有效磁力")
-var ErrInvalid = errors.New("记录缺少有效字段或磁力链接")
+var ErrNoMagnets = errors.New("没有有效磁力或 ED2K 链接")
+var ErrInvalid = errors.New("记录缺少有效字段或下载链接")
 
 // Only fold simple alphabetic series. Preserve padding, suffixes and
 // punctuation in compound identifiers.
@@ -46,6 +47,7 @@ type ItemSource struct {
 }
 type LinkInfo struct {
 	Preference int    `json:"-"`
+	LTX        bool   `json:"ltx"`
 	Name       string `json:"name"`
 	HD         bool   `json:"hd"`
 	Subtitle   bool   `json:"subtitle"`
@@ -67,6 +69,7 @@ type Item struct {
 	RefreshSourceID int64               `json:"-"`
 	MagnetsChecked  bool                `json:"-"`
 	Censored        bool                `json:"-"`
+	LTXList         bool                `json:"-"`
 	CategoryMode    string              `json:"-"`
 	CategoryLocked  bool                `json:"category_locked"`
 	LastChecked     *time.Time          `json:"last_checked_at"`
@@ -108,29 +111,55 @@ func Path(u *url.URL) string {
 }
 
 func LinkHash(v string) string {
-	u, err := url.Parse(v)
-	if err != nil || u.Scheme != "magnet" || strings.ContainsAny(v, "\r\n") {
-		return ""
+	key, _ := ParseLink(v)
+	return key
+}
+
+// ParseLink returns the protocol-specific identity and optional display name.
+func ParseLink(v string) (string, string) {
+	if strings.ContainsAny(v, "\r\n\x00") {
+		return "", ""
 	}
-	hash, ok := strings.CutPrefix(strings.ToUpper(u.Query().Get("xt")), "URN:BTIH:")
+	if len(v) >= 7 && strings.EqualFold(v[:7], "ed2k://") {
+		parts := strings.SplitN(v, "|", 6)
+		if len(parts) != 6 || !strings.EqualFold(parts[0], "ed2k://") || !strings.EqualFold(parts[1], "file") ||
+			strings.TrimSpace(parts[2]) == "" || len(parts[4]) != 32 || !strings.HasSuffix(v, "|/") {
+			return "", ""
+		}
+		if size, err := strconv.ParseUint(parts[3], 10, 64); err != nil || size == 0 {
+			return "", ""
+		}
+		if _, err := hex.DecodeString(parts[4]); err != nil {
+			return "", ""
+		}
+		name, _ := url.PathUnescape(parts[2])
+		return "ed2k:" + strings.ToUpper(parts[4]), name
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "magnet" {
+		return "", ""
+	}
+	q := u.Query()
+	hash, ok := strings.CutPrefix(strings.ToUpper(q.Get("xt")), "URN:BTIH:")
 	if !ok {
-		return ""
+		return "", ""
 	}
 	if len(hash) == 32 {
 		b, e := base32.StdEncoding.DecodeString(hash)
 		if e != nil {
-			return ""
+			return "", ""
 		}
 		hash = hex.EncodeToString(b)
 	}
 	if len(hash) != 40 {
-		return ""
+		return "", ""
 	}
 	if _, e := hex.DecodeString(hash); e != nil {
-		return ""
+		return "", ""
 	}
-	return strings.ToUpper(hash)
+	return strings.ToUpper(hash), q.Get("dn")
 }
+
 func UniqueLinks(raw []string) []string {
 	var out []string
 	seen := map[string]bool{}

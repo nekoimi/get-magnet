@@ -23,6 +23,7 @@ func TestPrepare(t *testing.T) {
 		{"https://javdb.com", "/v/aa?locale=en", `["ed2k://abc","\u006dagnet:?xt=urn:btih:1111111111111111111111111111111111111111"]`, "", linkA},
 		{"https://javdb.com", "/v/aa", "[]", linkB, linkB},
 		{"https://javdb.com", "/v/aa", `["ed2k://abc"]`, "", ""},
+		{"https://javdb.com", "/v/aa", `["ed2k://|file|example.mp4|123|11111111111111111111111111111111|/"]`, "", ""},
 		{"https://javdb.com", "/v/aa", "broken", linkA, ""},
 		{"https://example.org", "/v/aa", "[]", linkA, ""},
 		{"https://javdb.com", "/actors/aa", "[]", linkA, ""},

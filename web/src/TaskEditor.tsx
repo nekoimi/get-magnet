@@ -317,9 +317,11 @@ export function TaskEditor({
             </label>
             {t.source === "javdb" && (
               <div className="flex items-center gap-2 flex-wrap">
-                {["有码磁力", "中文字幕"].map((label, i) => {
-                  const url =
-                    "https://javdb.com/censored?vft=" + (i + 1) + "&vst=2";
+                {[
+                  ["有码磁力", "https://javdb.com/censored?vft=1&vst=2"],
+                  ["中文字幕", "https://javdb.com/censored?vft=2&vst=2"],
+                  ["LTX", "https://javdb.com/censored?vft=7"],
+                ].map(([label, url]) => {
                   return (
                     <Button
                       key={label}
@@ -389,7 +391,11 @@ export function TaskEditor({
             {mode === "auto" ? (
               <div className="border bg-muted/40 grid gap-2 p-3 text-sm">
                 <div className="flex justify-between">
-                  <span>同一条磁力含高清和中字</span>
+                  <span>来自 LTX 列表或链接标有 LTX</span>
+                  <strong>{catalog.categories.find((c) => c.code === "ltx")?.name || "LTX"}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>同一条链接含高清和中字</span>
                   <strong className="text-link">中文字幕</strong>
                 </div>
                 <div className="flex justify-between">
@@ -397,7 +403,7 @@ export function TaskEditor({
                   <strong>有码磁力</strong>
                 </div>
                 <p className="hint">
-                  类型不明且未命中高清中字的影片保留在未分类。手动锁定的分类不变。
+                  磁力和 ED2K 链接按以上顺序分类。未命中时归入未分类，手动锁定的分类不变。
                 </p>
               </div>
             ) : (

@@ -140,14 +140,14 @@ function Counts({ run: r }: { run: Run }) {
       　失败 {r.failed}
       {r.skipped > 0 && (
         <>
-          　{r.kind === "series_backfill" ? "无新增关联" : "无磁力"} {r.skipped}
+          　{r.kind === "series_backfill" ? "无新增关联" : "无有效链接"} {r.skipped}
         </>
       )}
       {r.category_mode === "auto" && (
         <span className="hint block mt-1">
           {r.kind !== "magnet_refresh" && (
             <>
-              新增中字 {r.added_subtitles}　新增有码 {r.added_censored}　
+              新增 LTX {r.added_ltx}　新增中字 {r.added_subtitles}　新增有码 {r.added_censored}　
             </>
           )}
           升级为中字 {r.upgraded}

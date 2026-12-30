@@ -1384,6 +1384,9 @@ test("JavDB 预置入口使用自动分类，也可切换到自定义分类", as
   await screen.findByText("还没有采集任务");
   await user.click(screen.getByText("新建任务"));
   await user.type(await screen.findByLabelText("任务名称"), "每日磁力");
+  await user.click(screen.getByRole("button", { name: "LTX" }));
+  expect(screen.getByDisplayValue("https://javdb.com/censored?vft=7")).toBeTruthy();
+  await screen.findByText("来自 LTX 列表或链接标有 LTX");
   await user.click(screen.getByRole("button", { name: "有码磁力" }));
   await screen.findByText("已识别为列表页");
   expect(screen.queryByLabelText("归属分类")).toBeNull();
