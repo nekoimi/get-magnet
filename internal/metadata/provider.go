@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/nekoimi/get-magnet/internal/browser"
 	"github.com/nekoimi/get-magnet/internal/model"
+	"github.com/nekoimi/get-magnet/internal/source/avbase"
 )
 
 var (
@@ -79,9 +81,6 @@ func (c *Client) fetch(ctx context.Context, raw string) (*goquery.Document, erro
 
 func (c *Client) Lookup(ctx context.Context, provider, number string) (model.FilmSource, error) {
 	x := model.FilmSource{Provider: provider, Fields: model.FilmFields{}, Extra: map[string]string{}}
-	if provider == "avbase" {
-		return c.avbase(ctx, x, number)
-	}
 	m := simple.FindStringSubmatch(number)
 	if m == nil {
 		return x, ErrUnsupported
@@ -209,12 +208,21 @@ type pageData struct {
 	}
 }
 
-func (c *Client) page(ctx context.Context, raw string) (p pageData, e error) {
-	d, e := c.fetch(ctx, raw)
+func workPage(ctx context.Context, page browser.Page, raw string) (p pageData, e error) {
+	html, final, e := avbase.Load(ctx, page, raw)
+	if errors.Is(e, browser.HTTPError(404)) {
+		return p, ErrMissing
+	}
 	if e != nil {
 		return p, e
 	}
-	if json.Unmarshal([]byte(d.Find("#__NEXT_DATA__").Text()), &p) != nil {
+	want, _ := url.Parse(raw)
+	got, _ := url.Parse(final)
+	if strings.TrimSuffix(got.Path, "/") != want.Path || got.Query().Get("q") != want.Query().Get("q") {
+		return p, errors.New("AVBase 跳转到非预期作品页")
+	}
+	d, e := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if e != nil || json.Unmarshal([]byte(d.Find("script#__NEXT_DATA__").First().Text()), &p) != nil {
 		return p, errors.New("AVBase 页面结构异常")
 	}
 	return
@@ -222,11 +230,12 @@ func (c *Client) page(ctx context.Context, raw string) (p pageData, e error) {
 
 var workKey = regexp.MustCompile(`^[A-Za-z0-9_:-]{1,128}$`)
 
-func (c *Client) avbase(ctx context.Context, x model.FilmSource, number string) (model.FilmSource, error) {
+func LookupAVBase(ctx context.Context, page browser.Page, number string) (model.FilmSource, error) {
+	x := model.FilmSource{Provider: model.AVBase, Fields: model.FilmFields{}, Extra: map[string]string{}}
 	const base = "https://www.avbase.net/works"
-	p, e := c.page(ctx, base+"?q="+url.QueryEscape(number))
+	p, e := workPage(ctx, page, base+"?q="+url.QueryEscape(number))
 	if e != nil {
-		return x, e
+		return x, fmt.Errorf("AVBase 作品搜索 · %w", e)
 	}
 	for _, w := range p.Props.PageProps.Works {
 		if model.NormalizeNumber(w.ID) != number {
@@ -241,9 +250,9 @@ func (c *Client) avbase(ctx context.Context, x model.FilmSource, number string) 
 		return x, ErrMissing
 	}
 	x.URL = base + "/" + url.PathEscape(x.Key)
-	p, e = c.page(ctx, x.URL)
+	p, e = workPage(ctx, page, x.URL)
 	if e != nil {
-		return x, e
+		return x, fmt.Errorf("AVBase 作品详情 · %w", e)
 	}
 	w := p.Props.PageProps.Work
 	if w.key() != x.Key || model.NormalizeNumber(w.ID) != number {

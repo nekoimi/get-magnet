@@ -29,6 +29,9 @@ func TestPageRetryStopsOnRateLimit(t *testing.T) {
 		calls int
 	}{
 		{"rate limit", browser.ErrRateLimited, 1},
+		{"missing document", browser.HTTPError(404), 1},
+		{"forbidden", browser.HTTPError(403), 1},
+		{"HTTP rate limit", browser.HTTPError(429), 1},
 		{"wrapped rate limit", fmt.Errorf("page: %w", browser.ErrRateLimited), 1},
 		{"temporary page failure", errors.New("load failed"), 2},
 	} {

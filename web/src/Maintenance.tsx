@@ -153,8 +153,7 @@ export function Maintenance({
                     {check("jawiki", "日文维基百科")}
                   </div>
                   <p className="hint">
-                    先查
-                    AVBase，再用维基补空。维基首次绑定需人工确认。已锁定字段、待确认和排除的身份会保留。
+                    通过远程浏览器查询 AVBase，再用维基补空。维基首次绑定需人工确认。已锁定字段、待确认和排除的身份会保留。
                   </p>
                   {check("on_discovery", "影片采集后立即检查新发现的演员")}
                 </div>

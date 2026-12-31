@@ -24,12 +24,33 @@ var ErrManual = errors.New("请在远程浏览器中完成登录或站点验证�
 var ErrAgeTimeout = errors.New("等待年龄确认超时，请在远程浏览器中打开入口页并完成确认后重试")
 var ErrAgeRequired = errors.New("年龄确认未完成，请检查专用 Profile 的确认设置和站点提示")
 var ErrDisconnected = errors.New("浏览器连接已断开，已保存的资料会在下次采集时跳过")
-var ErrRateLimited = errors.New("站点提示 Please take a rest.，已停止本次任务并暂停访问 5 分钟，请休息后重新发起")
+var ErrRateLimited = errors.New("站点限制访问，已暂停访问该站点 5 分钟，请稍后重新发起")
+
+// HTTPError describes the main document only, never unrelated subresources.
+type HTTPError int
+
+func (e HTTPError) Unwrap() error {
+	switch e {
+	case http.StatusForbidden, http.StatusUnauthorized:
+		return ErrManual
+	case http.StatusTooManyRequests:
+		return ErrRateLimited
+	}
+	return nil
+}
+
+func (e HTTPError) Error() string {
+	if cause := e.Unwrap(); cause != nil {
+		return fmt.Sprintf("HTTP %d · %v", int(e), cause)
+	}
+	return fmt.Sprintf("HTTP %d", int(e))
+}
 
 // Rules are supplied by a compiled source, never by task input.
 type Rules struct {
 	Selector, State, Confirm string
 	Image                    *ElementImage
+	CheckHTTP                bool
 }
 
 // Optional snapshot of an element on the rendered page. No arbitrary URL fetch.
@@ -92,7 +113,18 @@ func (c *Client) Open(ctx context.Context, onAge func(bool) error) (Page, func()
 			nav, cancelNav = context.WithTimeout(page, 6*time.Second)
 			defer cancelNav()
 		}
-		if err := chromedp.Do(nav, chromedp.Navigate(raw)); err != nil {
+		if rules.CheckHTTP {
+			response, err := chromedp.Run(nav, chromedp.NavigateResponse(raw))
+			if err != nil || response == nil {
+				return "", "", pageError()
+			}
+			if response.Status != http.StatusOK {
+				if response.Status == http.StatusTooManyRequests {
+					c.pacer.limit(raw)
+				}
+				return "", "", HTTPError(response.Status)
+			}
+		} else if err := chromedp.Do(nav, chromedp.Navigate(raw)); err != nil {
 			if !metadata || nav.Err() != context.DeadlineExceeded {
 				return "", "", pageError()
 			}

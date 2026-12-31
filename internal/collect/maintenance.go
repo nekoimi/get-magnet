@@ -36,6 +36,9 @@ func (s *Scheduler) SaveMaintenance(ctx context.Context, c model.Maintenance) er
 	if c.Enabled && !c.AVBase && !c.Wiki && !c.Translate {
 		return errors.New("请选择档案来源或开启自动翻译")
 	}
+	if c.Enabled && c.AVBase && (s.Runner.NoImageBrowser || s.Runner.Browser == nil) {
+		return errors.New("AVBase 需要配置远程浏览器")
+	}
 	if c.Enabled && c.Translate && !s.Runner.TranslationStatus().Enabled {
 		return translation.ErrDisabled
 	}
@@ -83,6 +86,12 @@ func (r *Runner) EnqueueMaintenance(ctx context.Context, trigger string, discove
 		return 0, nil
 	}
 	c.Translate = c.Translate && r.TranslationStatus().Enabled
+	if c.AVBase && (r.NoImageBrowser || r.Browser == nil) {
+		c.AVBase = false
+		if !c.Wiki && !c.Translate {
+			return 0, errors.New("AVBase 需要配置远程浏览器")
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if e = r.Parent.Err(); e != nil {
@@ -102,6 +111,7 @@ func (r *Runner) due(ctx context.Context, id int64, trigger string) (map[string]
 		return nil, e
 	}
 	c.Translate = c.Translate && r.TranslationStatus().Enabled
+	c.AVBase = c.AVBase && !r.NoImageBrowser && r.Browser != nil
 	status, e := r.DB.MaintenanceStatus(ctx, id, c)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil

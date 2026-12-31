@@ -501,7 +501,7 @@ export default function ImageSettings() {
           </section>
           {!data.browser && (
             <p className="text-warning">
-              远程浏览器未配置，可使用已绑定的 AVBase 和已启用的 Gfriends。
+              未配置远程浏览器，可使用已保存的 AVBase 头像地址和已启用的 Gfriends。
             </p>
           )}
           <div className="grid grid-cols-1 @4xl/settings:grid-cols-2 gap-5 @4xl/settings:gap-10">

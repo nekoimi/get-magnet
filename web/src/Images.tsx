@@ -370,7 +370,7 @@ export function ImageJob({
             {!configured && (
               <p className="text-warning">
                 {avatar
-                  ? "未配置远程浏览器，可使用 AVBase 和已启用的 Gfriends。"
+                  ? "未配置远程浏览器，可使用已保存的 AVBase 头像地址和已启用的 Gfriends。"
                   : "请先配置远程浏览器。"}
               </p>
             )}

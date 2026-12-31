@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nekoimi/get-magnet/internal/browser"
 	"github.com/nekoimi/get-magnet/internal/model"
 	"github.com/nekoimi/get-magnet/internal/profile"
 	"github.com/nekoimi/get-magnet/internal/store"
 )
 
 type ProfileReader interface {
-	Lookup(context.Context, profile.Site, string) ([]model.ProfileSource, error)
+	Lookup(context.Context, profile.Site, string, browser.Page) ([]model.ProfileSource, error)
 }
 
 func (r *Runner) EnqueueProfiles(ctx context.Context, id int64, provider, scope, path string) (int64, error) {
@@ -22,6 +23,9 @@ func (r *Runner) EnqueueProfiles(ctx context.Context, id int64, provider, scope,
 	site, e := profile.Resolve(provider)
 	if e != nil {
 		return 0, e
+	}
+	if site.Key == model.AVBase && (r.NoImageBrowser || r.Browser == nil) {
+		return 0, errors.New("AVBase 需要配置远程浏览器")
 	}
 	if path != "" {
 		v, e := site.Canonical(path)
@@ -48,7 +52,7 @@ func profileJob(kind string) bool {
 
 type profileCache map[string][]model.ProfileSource
 
-func (r *Runner) syncOne(ctx context.Context, cache profileCache, id int64, provider, entry string) (string, error) {
+func (r *Runner) syncOne(ctx context.Context, page browser.Page, cache profileCache, id int64, provider, entry string) (string, error) {
 	if r.Profiles == nil {
 		return "", errors.New("未配置档案来源")
 	}
@@ -78,7 +82,7 @@ func (r *Runner) syncOne(ctx context.Context, cache profileCache, id int64, prov
 		var ok bool
 		found, ok = cache[u]
 		if !ok {
-			found, e = r.Profiles.Lookup(ctx, site, u)
+			found, e = r.Profiles.Lookup(ctx, site, u, page)
 			if e != nil {
 				return "", e
 			}
@@ -100,6 +104,8 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 		return e
 	}
 	cache := profileCache{}
+	page, closeTab := r.lazyPage(ctx, run)
+	defer closeTab()
 	var portraits []int64
 	defer func() {
 		if ctx.Err() != nil {
@@ -139,7 +145,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 			}
 		}
 		for _, key := range providers {
-			outcome, err := r.syncOne(ctx, cache, id, key, run.Entry)
+			outcome, err := r.syncOne(ctx, page, cache, id, key, run.Entry)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -147,6 +153,11 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 				return e
 			}
 			if err != nil {
+				if terminal(err) {
+					run.Failed++
+					run.Page++
+					return fmt.Errorf("演员 #%d · %w", id, err)
+				}
 				if errors.Is(err, profile.ErrUnavailable) {
 					if run.Kind == "profile_sync" {
 						run.Failed++

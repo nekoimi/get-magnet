@@ -104,15 +104,18 @@ func (r *Runner) updateProfile(ctx context.Context, key string, p *model.ActorPr
 	return ok, e
 }
 
-func (r *Runner) avbaseImage(ctx context.Context, v store.ImageSource) (model.ImageHints, error) {
+func (r *Runner) avbaseImage(ctx context.Context, page browser.Page, v store.ImageSource) (model.ImageHints, error) {
 	if len(v.URLs) > 0 && v.URLs[0] != "" {
 		return model.ImageHints{URLs: v.URLs}, nil
+	}
+	if r.NoImageBrowser || r.Browser == nil {
+		return model.ImageHints{}, errors.New("无已保存头像地址，刷新 AVBase 需要远程浏览器")
 	}
 	if r.Profiles == nil {
 		return model.ImageHints{}, errors.New("档案来源未配置")
 	}
 	site, _ := profile.Resolve(model.AVBase)
-	found, e := r.Profiles.Lookup(ctx, site, v.URL)
+	found, e := r.Profiles.Lookup(ctx, site, v.URL, page)
 	if e != nil {
 		return model.ImageHints{}, e
 	}
@@ -161,22 +164,17 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		return e
 	}
 	avatar := run.Kind == store.AvatarJob
-	var page browser.Page
-	var closeTab func()
-	defer func() {
-		if closeTab != nil {
-			closeTab()
-		}
-	}()
+	page, closeTab := r.lazyPage(ctx, run)
+	defer closeTab()
 	var unavailable error
 	read := func(v store.ImageSource) (model.ImageHints, error) {
 		if v.Provider == model.AVBase {
 			// A refresh must pick up URL changes since the last profile sync.
 			// Binding jobs already have a freshly observed URL.
-			if refresh && run.Trigger != "change" && r.Profiles != nil {
+			if refresh && run.Trigger != "change" && r.Profiles != nil && !r.NoImageBrowser && r.Browser != nil {
 				v.URLs = nil
 			}
-			return r.avbaseImage(ctx, v)
+			return r.avbaseImage(ctx, page, v)
 		}
 		src, e := r.Sources.Get(run.Source)
 		if e != nil {
@@ -186,13 +184,6 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		if !ok || r.Browser == nil {
 			unavailable = errors.New("未配置图片来源或浏览器")
 			return model.ImageHints{}, unavailable
-		}
-		if page == nil {
-			page, closeTab, e = r.openPage(ctx, run)
-			if e != nil {
-				unavailable = e
-				return model.ImageHints{}, e
-			}
 		}
 		return reader.ReadImage(ctx, page, v.URL, v.External, avatar)
 	}

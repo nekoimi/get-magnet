@@ -13,7 +13,9 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nekoimi/get-magnet/internal/browser"
 	"github.com/nekoimi/get-magnet/internal/model"
+	"github.com/nekoimi/get-magnet/internal/source/avbase"
 )
 
 var ErrUnavailable = errors.New("档案来源暂不可用，请稍后重试")
@@ -64,10 +66,24 @@ func (s Site) Canonical(raw string) (string, error) {
 // The single queue worker serializes requests, including redirects and retries.
 type Client struct{ last time.Time }
 
-func (a *Client) Lookup(ctx context.Context, site Site, raw string) ([]model.ProfileSource, error) {
+func (a *Client) Lookup(ctx context.Context, site Site, raw string, page browser.Page) ([]model.ProfileSource, error) {
 	path, err := site.Canonical(raw)
 	if err != nil {
 		return nil, err
+	}
+	if site.Key == model.AVBase {
+		html, final, err := avbase.Load(ctx, page, path)
+		if errors.Is(err, browser.HTTPError(http.StatusNotFound)) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("AVBase 演员档案 · %w", err)
+		}
+		path, err = site.Canonical(final)
+		if err != nil {
+			return nil, err
+		}
+		return site.parse(strings.NewReader(html), path)
 	}
 	client := http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	retried := false

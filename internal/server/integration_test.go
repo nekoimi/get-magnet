@@ -1074,7 +1074,7 @@ func (discoverySource) List(_ context.Context, _ browser.Page, _ string) (source
 
 type fixtureProfiles struct{}
 
-func (fixtureProfiles) Lookup(_ context.Context, site profile.Site, path string) ([]model.ProfileSource, error) {
+func (fixtureProfiles) Lookup(_ context.Context, site profile.Site, path string, _ browser.Page) ([]model.ProfileSource, error) {
 	if site.Key == model.Wikipedia {
 		return []model.ProfileSource{{ExternalID: 42, Name: "示例", URL: path, Info: model.ActorInfo{Birthplace: "大阪", BloodType: "AB"}}}, nil
 	}

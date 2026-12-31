@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/nekoimi/get-magnet/internal/browser"
 )
 
 type fake func(*http.Request) (*http.Response, error)
@@ -54,14 +56,19 @@ func TestAVBase(t *testing.T) {
 		{`{"work_id":"AA-007"},{"prefix":"other","work_id":"AA-007"}`, "", false},
 		{`{"product_id":"AA-007"}`, "", false},
 	} {
-		c := Client{Transport: fake(func(r *http.Request) (*http.Response, error) {
-			v := `"works":[` + test.search + `]`
-			if r.URL.RawQuery == "" {
-				v = `"work":{` + test.detail + `,"products":[{"iteminfo":{"description":"<p>sample</p>"},"maker":{"name":"studio"}}]}`
+		load := func(raw string, rules browser.Rules) (string, string, error) {
+			if !rules.CheckHTTP || rules.Selector != "script#__NEXT_DATA__" || rules.State == "" {
+				t.Fatal(rules)
 			}
-			return page(`<script id="__NEXT_DATA__">{"props":{"pageProps":{` + v + `}}}</script>`)
-		})}
-		x, e := c.Lookup(t.Context(), "avbase", "AA-007")
+			v := `"works":[` + test.search + `]`
+			if raw == "https://www.avbase.net/works/AA-007" {
+				v = `"work":{` + test.detail + `,"products":[{"iteminfo":{"description":"<p>sample</p>"},"maker":{"name":"studio"}}]}`
+			} else if raw != "https://www.avbase.net/works?q=AA-007" {
+				t.Fatal(raw)
+			}
+			return `<script id="__NEXT_DATA__">{"props":{"pageProps":{` + v + `}}}</script>`, raw, nil
+		}
+		x, e := LookupAVBase(t.Context(), load, "AA-007")
 		if test.ok != (e == nil) || e == nil && x.Fields["description"] != "sample" {
 			t.Fatal(x, e)
 		}
@@ -69,8 +76,14 @@ func TestAVBase(t *testing.T) {
 	c := Client{Transport: fake(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
 	})}
-	if _, e := c.Lookup(t.Context(), "avbase", "AA-007"); !errors.Is(e, ErrLimited) {
+	if _, e := c.Lookup(t.Context(), "official", "SONE-007"); !errors.Is(e, ErrLimited) {
 		t.Fatal(e)
+	}
+	for status, want := range map[browser.HTTPError]error{404: ErrMissing, 401: browser.ErrManual, 403: browser.ErrManual, 429: browser.ErrRateLimited} {
+		load := func(string, browser.Rules) (string, string, error) { return "", "", status }
+		if _, err := LookupAVBase(t.Context(), load, "AA-007"); !errors.Is(err, want) {
+			t.Fatal(status, err)
+		}
 	}
 }
 

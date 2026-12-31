@@ -26,7 +26,7 @@ func (r *Runner) EnqueueFilm(ctx context.Context, j store.FilmJob, preview bool)
 	if !c.Allows(j.Provider) {
 		return 0, 0, errors.New("请先启用对应的资料来源")
 	}
-	if j.Provider == "javdb" && (r.Browser == nil || r.NoImageBrowser) {
+	if (j.Provider == "javdb" || j.Provider == model.AVBase) && (r.Browser == nil || r.NoImageBrowser) {
 		return 0, 0, errors.New("请先配置远程浏览器")
 	}
 	if strings.HasSuffix(j.Provider, "_zh") && !r.TranslationStatus().Enabled {
@@ -119,10 +119,13 @@ func (r *Runner) syncFilms(ctx context.Context, run *model.Run) error {
 		}
 		var ok bool
 		reader, ok = src.(filmReader)
-		if !ok || r.Browser == nil {
+		if !ok {
 			return errors.New("无法读取影片详情")
 		}
+	}
+	if p == "javdb" || p == model.AVBase {
 		var closeTab func()
+		var e error
 		page, closeTab, e = r.openPage(ctx, run)
 		if e != nil {
 			return e
@@ -165,6 +168,8 @@ func (r *Runner) syncFilms(ctx context.Context, run *model.Run) error {
 			if e == nil {
 				x, e = reader.Film(ctx, page, raw, m.Number)
 			}
+		case p == model.AVBase:
+			x, e = metadata.LookupAVBase(ctx, page, m.Number)
 		default:
 			x, e = r.FilmClient.Lookup(ctx, p, m.Number)
 		}
@@ -186,7 +191,12 @@ func (r *Runner) syncFilms(ctx context.Context, run *model.Run) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if terminal(e) || errors.Is(e, metadata.ErrLimited) || errors.Is(e, translation.ErrDisabled) {
+		if terminal(e) || errors.Is(e, metadata.ErrLimited) {
+			run.Page++
+			run.Failed++
+			return fmt.Errorf("%s · %w", m.Number, e)
+		}
+		if errors.Is(e, translation.ErrDisabled) {
 			return e
 		}
 		switch {

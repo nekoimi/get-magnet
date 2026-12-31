@@ -355,7 +355,7 @@ export function FilmJobs({
                     </label>
                   ))}
                   <p className="hint">
-                    外部来源按编号查询。自动翻译只发送对应标题或简介，可能产生模型费用。
+                    外部来源按编号查询。AVBase 和 JavDB 需要远程浏览器。自动翻译只发送对应标题或简介，可能产生模型费用。
                   </p>
                   <Button
                     variant="outline"

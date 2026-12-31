@@ -418,6 +418,7 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 }
 
 var errProgress = errors.New("无法更新采集进度")
+var errOpenTab = errors.New("远程浏览器启动失败")
 
 func (r *Runner) progress(ctx context.Context, run *model.Run) error {
 	if err := r.DB.Progress(ctx, *run); err != nil {
@@ -431,12 +432,15 @@ func (r *Runner) progress(ctx context.Context, run *model.Run) error {
 }
 
 func terminal(err error) bool {
-	return errors.Is(err, browser.ErrManual) || errors.Is(err, browser.ErrDisconnected) ||
+	return errors.Is(err, browser.ErrManual) || errors.Is(err, browser.ErrDisconnected) || errors.Is(err, errOpenTab) ||
 		errors.Is(err, browser.ErrRateLimited) ||
 		errors.Is(err, browser.ErrAgeTimeout) || errors.Is(err, browser.ErrAgeRequired) || errors.Is(err, errProgress)
 }
 
 func (r *Runner) openPage(ctx context.Context, run *model.Run) (browser.Page, func(), error) {
+	if r.Browser == nil || r.NoImageBrowser {
+		return nil, nil, errors.New("请先配置远程浏览器")
+	}
 	fetch, closeTab, err := r.Browser.Open(ctx, func(waiting bool) error {
 		run.Status = "running"
 		if waiting {
@@ -453,10 +457,36 @@ func (r *Runner) openPage(ctx context.Context, run *model.Run) (browser.Page, fu
 
 	load := func(raw string, rules browser.Rules) (string, string, error) {
 		html, final, err := fetch(raw, rules)
-		if err != nil && !terminal(err) && ctx.Err() == nil {
+		var status browser.HTTPError
+		if err != nil && !terminal(err) && !errors.As(err, &status) && ctx.Err() == nil {
 			return fetch(raw, rules)
 		}
 		return html, final, err
 	}
 	return load, closeTab, nil
+}
+
+// Mixed batches may only need Wikipedia, cached avatar URLs or translation.
+// Open one tab on the first navigation and share it until the batch ends.
+func (r *Runner) lazyPage(ctx context.Context, run *model.Run) (browser.Page, func()) {
+	var page browser.Page
+	var closeTab func()
+	var err error
+	load := func(raw string, rules browser.Rules) (string, string, error) {
+		if page == nil && err == nil {
+			page, closeTab, err = r.openPage(ctx, run)
+			if err != nil {
+				err = fmt.Errorf("%w · %w", errOpenTab, err)
+			}
+		}
+		if err != nil {
+			return "", "", err
+		}
+		return page(raw, rules)
+	}
+	return load, func() {
+		if closeTab != nil {
+			closeTab()
+		}
+	}
 }
