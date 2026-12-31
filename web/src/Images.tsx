@@ -363,7 +363,7 @@ export function ImageJob({
               {scope === "candidates"
                 ? "任务完成后，重新打开图片管理即可选择来源并锁定。"
                 : avatar
-                  ? "优先使用已绑定的 AVBase 档案，其次读取 JavDB，最后尝试已启用的 Gfriends。"
+                  ? "优先使用已启用并同步的 Gfriends。没有自动匹配结果或取图失败时，尝试已绑定的 AVBase 档案。"
                   : "通过 JavDB 详情页核对编号，只更新封面，保留已有磁力和分类。"}
               已锁定的图片不会被覆盖。获取失败保留原图，可在执行记录中查看进度或停止。
             </p>

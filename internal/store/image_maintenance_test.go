@@ -22,7 +22,7 @@ func TestImageMaintenance(t *testing.T) {
 	must(s.Init(model.Task{Name: "demo", Source: "javdb", URL: "https://javdb.com/censored", Pages: 1}))
 	exec := func(q string) { t.Helper(); _, err := s.Exec(q); must(err) }
 	exec(`INSERT INTO actors(name,favorite,maintenance_paused) VALUES('甲',false,false),('乙',true,false),('丙',true,true);
- INSERT INTO actor_sources(actor_id,source,external_id,name,url) SELECT id,'javdb',id::text,name,'https://javdb.com/actors/'||id FROM actors;
+ INSERT INTO actor_profile_sources(actor_id,provider,external_id,status,observation) SELECT id,'avbase',id,'bound',jsonb_build_object('url','https://www.avbase.net/talents/'||id) FROM actors;
  INSERT INTO items(origin,path,source_url,number,normalized_number,title,actors,category_id) VALUES('JavDB','/v/test','https://javdb.com/v/test','QA-01','QA-01','sample','甲',1);
  INSERT INTO item_sources(item_id,origin,path,url,number,title,collected_at) SELECT id,origin,path,source_url,number,title,now() FROM items;`)
 	settings, e := s.ImageSettings(ctx)

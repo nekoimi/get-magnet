@@ -198,7 +198,7 @@ func TestGfriendsQueue(t *testing.T) {
 	if job.Status != "completed" {
 		t.Fatal(job)
 	}
-	req := store.ImageRequest{Scope: "missing", AVBaseOnly: true}
+	req := store.ImageRequest{Scope: "missing"}
 	report, e := r.GFPreview(ctx, req, 0)
 	must(e)
 	if report.Counts["auto"] != 47 || report.Counts["review"] != 2 || report.Counts["paused"] != 1 || f.images != 0 {

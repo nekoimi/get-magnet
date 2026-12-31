@@ -42,9 +42,11 @@ function Source({ info }: { info: ImageInfo }) {
       ? "手动上传"
       : provider === "avbase"
         ? "AVBase"
-        : provider === "javdb"
-          ? "JavDB"
-          : provider;
+        : provider === "gfriends"
+          ? "Gfriends"
+          : provider === "javdb"
+            ? "JavDB（历史头像）"
+            : provider;
   return (
     <div className="hint flex flex-wrap items-center justify-center gap-x-2">
       {info.url?.startsWith("https://") ? (

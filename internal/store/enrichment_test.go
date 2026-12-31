@@ -216,23 +216,26 @@ func TestNameOnlyAvatar(t *testing.T) {
 	if len(ids) != 1 || ids[0] != 1 {
 		t.Fatal(ids)
 	}
-	x, rev, e := s.GFSource(ctx, 1)
+	sources, e := s.ImageSources(ctx, 1, true, false)
 	must(e)
-	obs := ImageObservation{Asset: media.Asset{Hash: strings.Repeat("2", 64), Width: 100, Height: 100, Size: 1000}}
-	must(s.SaveGF(ctx, 1, x, rev, true, obs))
+	if len(sources) != 1 || sources[0].Provider != "gfriends" {
+		t.Fatal(sources)
+	}
+	obs := ImageObservation{Source: sources[0], Asset: media.Asset{Hash: strings.Repeat("2", 64), Width: 100, Height: 100, Size: 1000}}
+	must(s.RecordImages(ctx, []ImageObservation{obs}))
 	st, e := s.ImageSelection(ctx, 1, true)
 	must(e)
 	if st.Current.Provider != "gfriends" || len(st.Candidates) != 1 {
 		t.Fatal(st)
 	}
 	must(s.SelectImage(ctx, 1, true, st.Revision, "candidate", st.Candidates[0].Key, media.Asset{}))
-	must(s.GFDecision(ctx, 1, x.Key, true))
+	must(s.GFDecision(ctx, 1, sources[0].External, true))
 	st, e = s.ImageSelection(ctx, 1, true)
 	must(e)
 	if st.Automatic.Version != 0 || st.Current.Version == 0 {
 		t.Fatal(st)
 	}
-	if e = s.SaveGF(ctx, 1, x, rev, true, obs); !errors.Is(e, ErrImageChanged) {
+	if e = s.RecordImages(ctx, []ImageObservation{obs}); !errors.Is(e, ErrImageChanged) {
 		t.Fatal(e)
 	}
 }

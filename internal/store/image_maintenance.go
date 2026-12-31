@@ -49,9 +49,7 @@ const dueImages = `WITH records AS (
  SELECT true avatar,a.id target,a.favorite,a.created_at,$1::int days
  FROM actors a WHERE $3 AND a.merged_into IS NULL AND NOT a.maintenance_paused AND a.pinned_image IS NULL
  AND ($8::bigint=0 OR a.id=$8) AND (NOT $5 OR a.favorite)
- AND (($6 AND EXISTS(SELECT FROM visible_sources s WHERE s.actor_id=a.id AND s.source='javdb'))
- OR EXISTS(SELECT FROM actor_profile_sources p JOIN actors owner ON owner.id=p.actor_id WHERE coalesce(owner.merged_into,owner.id)=a.id
- AND p.status='bound' AND p.provider='avbase') OR ` + gfAvailable + `)
+ AND (` + avbaseAvailable + ` OR ` + gfAvailable + `)
  UNION ALL
  SELECT false,i.id,i.bookmarked_at IS NOT NULL,i.created_at,$2::int FROM items i
  WHERE $4 AND $6 AND i.pinned_image IS NULL AND ($8=0 OR i.id=$8) AND (NOT $5 OR i.bookmarked_at IS NOT NULL)
@@ -129,10 +127,7 @@ func (s Store) EnqueueImageMaintenance(ctx context.Context, trigger string, brow
 		}
 		kind, name, source := CoverJob, "维护影片封面", "javdb"
 		if avatar {
-			kind, name = AvatarJob, "维护演员头像"
-			if !browser {
-				source = "avbase"
-			}
+			kind, name, source = AvatarJob, "维护演员头像", AvatarSource
 		}
 		var id int64
 		e = tx.QueryRowContext(ctx, `INSERT INTO collection_runs(kind,task_name,entry,source,trigger_type,status,max_pages,image_targets,image_refresh)

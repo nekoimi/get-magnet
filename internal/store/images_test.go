@@ -26,7 +26,7 @@ func TestAvatarIdentity(t *testing.T) {
 	must(err)
 	refs, err := s.ImageSources(ctx, 1, true, false)
 	must(err)
-	if len(refs) != 1 || refs[0].Provider != "javdb" {
+	if len(refs) != 0 {
 		t.Fatal(refs)
 	}
 	_, n, err := s.Actors(ctx, ActorFilter{Avatar: "missing", Limit: 10})
@@ -35,25 +35,27 @@ func TestAvatarIdentity(t *testing.T) {
 		t.Fatal(n)
 	}
 	first := media.Asset{Hash: strings.Repeat("a", 64), Width: 80, Height: 80, Size: 500}
-	must(s.RecordImage(ctx, refs[0], first, "test", nil))
-	must(s.RecordImage(ctx, refs[0], media.Asset{}, "", errors.New("offline")))
-	list, n, err := s.Actors(ctx, ActorFilter{Avatar: "failed", Limit: 10})
+	// Simulate a locally stored image from before JavDB avatar collection was retired.
+	old := ImageSource{Owner: 1, Provider: "javdb", External: "abc"}
+	must(s.RecordImage(ctx, old, first, "test", nil))
+	must(s.RecordImage(ctx, old, media.Asset{}, "", errors.New("offline")))
+	_, n, err = s.Actors(ctx, ActorFilter{Avatar: "failed", Limit: 10})
 	must(err)
-	if n != 1 || list[0].AvatarVersion == 0 {
-		t.Fatal(list, n)
+	if n != 0 {
+		t.Fatal("obsolete avatar failure", n)
 	}
 	_, err = s.Exec("UPDATE actor_profile_sources SET status='bound'")
 	must(err)
 	refs, err = s.ImageSources(ctx, 1, true, true)
 	must(err)
-	if len(refs) != 2 || refs[0].Provider != "avbase" {
+	if len(refs) != 1 || refs[0].Provider != "avbase" {
 		t.Fatal(refs)
 	}
 	second := first
 	second.Hash = strings.Repeat("b", 64)
 	must(s.RecordImages(ctx, []ImageObservation{
 		{Source: refs[0], Asset: second, URL: "test"},
-		{Source: refs[1], Failure: errors.New("offline")},
+		{Source: old, Failure: errors.New("offline")},
 	}))
 	reason, next, e := s.ImageRetry(ctx, 1, true)
 	must(e)
@@ -76,11 +78,11 @@ func TestAvatarIdentity(t *testing.T) {
 		}
 	}
 	check(1, second.Hash)
-	nOnly, err := s.EnqueueImages(ctx, AvatarJob, ImageRequest{Scope: "all", AVBaseOnly: true}, 0)
+	nOnly, err := s.EnqueueImages(ctx, AvatarJob, ImageRequest{Scope: "all"}, 0)
 	must(err)
 	jobOnly, err := s.Run(ctx, nOnly)
 	must(err)
-	if jobOnly.Source != "avbase" || jobOnly.Pages != 1 {
+	if jobOnly.Source != AvatarSource || jobOnly.Pages != 1 {
 		t.Fatal(jobOnly)
 	}
 	must(s.MergeActors(ctx, 1, 2))
@@ -104,7 +106,7 @@ func TestAvatarIdentity(t *testing.T) {
 	}
 	must(s.ChangeImage(ctx, 1, true, state.Revision, "pin", media.Asset{}))
 	// Simulate an old queue job finishing after a manual edit.
-	must(s.RecordImage(ctx, refs[1], second, "new", nil))
+	must(s.RecordImage(ctx, old, second, "new", nil))
 	check(1, first.Hash)
 	state, e = s.ImageSelection(ctx, 1, true)
 	must(e)

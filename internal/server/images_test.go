@@ -34,7 +34,7 @@ func (f *imageFixture) Open(ctx context.Context, _ func(bool) error) (browser.Pa
 	return func(raw string, r browser.Rules) (string, string, error) {
 		f.visits++
 		if strings.Contains(raw, "/actors/") {
-			return `<div class="actor-section-name">sample</div><div class="actor-avatar"><div class="avatar" style="background-image:url('//c0.jdbstatic.com/avatars/test.jpg')"></div></div>`, raw, nil
+			return "", "", fmt.Errorf("unexpected actor visit %s", raw)
 		}
 		n := "QA-102"
 		if f.mismatch {
@@ -69,8 +69,8 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 	}
 	call("POST", "/api/runs", `{"source":"javdb","url":"https://javdb.com/v/imgTest"}`)
 	r.Wait()
-	runs, _, e := r.DB.History(ctx, store.RunFilter{Limit: 3})
-	if e != nil || len(runs) != 3 || runs[0].Kind != store.AvatarJob || runs[1].Kind != store.CoverJob || runs[0].Updated != 1 || runs[1].Updated != 1 || f.visits != 2 {
+	runs, _, e := r.DB.History(ctx, store.RunFilter{Limit: 2})
+	if e != nil || len(runs) != 2 || runs[0].Kind != store.CoverJob || runs[1].Kind != "detail" || runs[0].Updated != 1 || f.visits != 1 {
 		t.Fatalf("%+v %v visits=%d", runs, e, f.visits)
 	}
 	var list struct{ Data struct{ Items []model.Item } }
@@ -78,8 +78,20 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 		t.Fatal(e, list)
 	}
 	it := list.Data.Items[0]
-	if it.CoverVersion == 0 || len(it.Actors) != 1 || it.Actors[0].AvatarVersion == 0 {
+	if it.CoverVersion == 0 || len(it.Actors) != 1 || it.Actors[0].AvatarVersion != 0 {
 		t.Fatal(it)
+	}
+	// An actor credit cannot start avatar collection. Old local images remain usable.
+	key := it.Actors[0].ID
+	if id, err := r.EnqueueImages(ctx, store.AvatarJob, store.ImageRequest{Scope: "selected", IDs: []int64{key}}, 0); err != nil || id != 0 {
+		t.Fatal(id, err)
+	}
+	old, err := r.Media.Save(f.data, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.DB.RecordImage(ctx, store.ImageSource{Owner: key, Provider: "javdb", External: "imgTest"}, old, "https://javdb.com/actors/imgTest", nil); err != nil {
+		t.Fatal(err)
 	}
 	checkRecentCover := func(version int64) {
 		t.Helper()
@@ -124,7 +136,7 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 			t.Fatal(e, film)
 		}
 	}
-	if f.visits != 4 {
+	if f.visits != 3 {
 		t.Fatalf("expected two explicit metadata refreshes, visits=%d", f.visits)
 	}
 	call("PATCH", metaPath, fmt.Sprintf(`{"revision":%d,"action":"edit","field":"release_date","value":"2025-06-10"}`, film.Data.Revision))
@@ -165,6 +177,11 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 	history, _, e = r.DB.History(ctx, store.RunFilter{Limit: 1})
 	if e != nil || history[0].Updated != 1 {
 		t.Fatal(history, e)
+	}
+	_, err = r.DB.Exec(`INSERT INTO actor_profile_sources(actor_id,provider,external_id,status,observation)
+ VALUES($1,'avbase',876522,'bound','{"url":"https://www.avbase.net/talents/qa","avatar_url":"https://pics.dmm.co.jp/sample.jpg"}')`, key)
+	if err != nil {
+		t.Fatal(err)
 	}
 	call("POST", "/api/actors/avatars", fmt.Sprintf(`{"scope":"selected","ids":[%d]}`, it.Actors[0].ID))
 	r.Wait()
@@ -219,7 +236,7 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 	for _, avatar := range []bool{false, true} {
 		path, provider, w := fmt.Sprintf("/api/items/%d/cover", it.ID), "JavDB", 900
 		if avatar {
-			path, provider, w = fmt.Sprintf("/api/actors/%d/avatar", it.Actors[0].ID), "javdb", 320
+			path, provider, w = fmt.Sprintf("/api/actors/%d/avatar", it.Actors[0].ID), "avbase", 320
 		}
 		state := func() store.ImageSelection {
 			t.Helper()
@@ -348,12 +365,6 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 		t.Fatal(jobs, e)
 	}
 	base := fmt.Sprintf("/api/actors/%d/avatar", it.Actors[0].ID)
-	key := it.Actors[0].ID
-	_, err = r.DB.Exec(`INSERT INTO actor_profile_sources(actor_id,provider,external_id,status,observation)
- VALUES($1,'avbase',876522,'bound','{"url":"https://www.avbase.net/talents/qa","avatar_url":"https://pics.dmm.co.jp/sample.jpg"}')`, key)
-	if err != nil {
-		t.Fatal(err)
-	}
 	f.data = buf.Bytes()
 	call("POST", "/api/actors/avatars", fmt.Sprintf(`{"scope":"candidates","ids":[%d]}`, key))
 	r.Wait()

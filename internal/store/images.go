@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 
@@ -12,7 +13,7 @@ import (
 )
 
 const avatarChoice = ` FROM visible_avatars v WHERE v.actor_id=a.id AND asset_id IS NOT NULL
- ORDER BY (provider='avbase') DESC,(provider='gfriends'),succeeded_at DESC NULLS LAST,asset_id DESC,provider,source_url LIMIT 1`
+ ORDER BY (provider='gfriends') DESC,(provider='avbase') DESC,succeeded_at DESC NULLS LAST,asset_id DESC,provider,source_url LIMIT 1`
 const avatarSelect = "SELECT asset_id" + avatarChoice
 const legacyChoice = ` FROM visible_sources src WHERE src.actor_id=a.id AND src.avatar IS NOT NULL
  ORDER BY synced_at DESC NULLS LAST,id LIMIT 1`
@@ -42,15 +43,16 @@ func (s Store) ImageFile(ctx context.Context, id int64, avatar, automatic bool) 
 	return hash, err
 }
 
-const avatarFailed = `EXISTS(SELECT FROM visible_avatars v WHERE v.actor_id=a.id AND v.error<>'' AND NOT EXISTS(
- SELECT FROM visible_avatars newer WHERE newer.actor_id=v.actor_id AND newer.checked_at>=v.checked_at AND newer.error=''))`
+const avatarFailed = `EXISTS(SELECT FROM image_status st WHERE st.avatar AND st.target=a.id AND st.outcome<>'ok')`
+const avbaseAvailable = `EXISTS(SELECT FROM actor_profile_sources p JOIN actors owner ON owner.id=p.actor_id
+ WHERE coalesce(owner.merged_into,owner.id)=a.id AND p.provider='avbase' AND p.status='bound')`
+const AvatarSource = "avatars"
 const AvatarJob = "avatar_backfill"
 const CoverJob = "cover_backfill"
 
 type ImageRequest struct {
 	Preview     string      `json:"preview"`
 	Gfriends    bool        `json:"-"`
-	AVBaseOnly  bool        `json:"-"`
 	FromBinding bool        `json:"-"`
 	Scope       string      `json:"scope"`
 	IDs         []int64     `json:"ids"`
@@ -77,13 +79,8 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 		}
 		where, a := actorWhere(f)
 		args = a
-		available := `EXISTS(SELECT FROM actor_profile_sources p JOIN actors owner ON p.actor_id=owner.id
- WHERE coalesce(owner.merged_into,owner.id)=a.id AND p.provider='avbase' AND p.status='bound')`
-		if req.AVBaseOnly {
-			source = "avbase"
-		} else {
-			available += ` OR EXISTS(SELECT FROM visible_sources src WHERE src.actor_id=a.id AND src.source='javdb')`
-		}
+		source = AvatarSource
+		available := avbaseAvailable
 		if req.Gfriends {
 			available += " OR " + gfAvailable
 		}
@@ -196,6 +193,7 @@ func (s Store) ImageTargets(ctx context.Context, run int64) (ids []int64, refres
 }
 
 type ImageSource struct {
+	match                   *gfMatch
 	Hash                    string
 	Cover                   bool
 	Cooling                 bool
@@ -209,15 +207,19 @@ func (s Store) ImageSources(ctx context.Context, id int64, avatar, refresh bool)
 	var rows *sql.Rows
 	var err error
 	if avatar {
-		rows, err = s.QueryContext(ctx, `SELECT t.owner,t.provider,t.external_id,t.url,t.urls, coalesce(v.asset_id,0),coalesce(m.sha256,''),
- coalesce(v.outcome<>'ok' AND (v.retry_at IS NULL OR v.retry_at>now()),false) FROM (
- SELECT a.id owner,p.provider,p.external_id::text,p.observation->>'url' url,ARRAY[coalesce(p.observation->>'avatar_url','')] urls
+		rows, err = s.QueryContext(ctx, `SELECT t.owner,t.provider,t.external_id,t.url,t.urls,coalesce(v.asset_id,0),coalesce(m.sha256,''),
+ coalesce(v.outcome<>'ok' AND (v.retry_at IS NULL OR v.retry_at>now()),false),t.candidate,t.revision FROM (
+ SELECT a.id owner,p.provider,p.external_id::text,coalesce(p.observation->>'url','') url,ARRAY[coalesce(p.observation->>'avatar_url','')] urls,
+ NULL::jsonb candidate,'' revision
  FROM actor_profile_sources p JOIN actors a ON a.id=p.actor_id
  WHERE p.provider='avbase' AND p.status='bound' AND coalesce(a.merged_into,a.id)=$1
- UNION ALL SELECT s.actor_id,s.source,s.external_id,s.url,'{}'::text[] FROM actor_sources s JOIN actors a ON s.actor_id=a.id
- WHERE s.source='javdb' AND coalesce(a.merged_into,a.id)=$1) t LEFT JOIN actor_avatars v ON v.actor_id=t.owner AND v.provider=t.provider AND v.external_id=t.external_id LEFT JOIN media_assets m ON m.id=v.asset_id
+ UNION ALL
+ SELECT a.id,'gfriends',p.file_key,'','{}'::text[],p.candidate,p.version||'-'||g.generation
+ FROM actors a JOIN avatar_match_plan p ON p.actor_id=a.id,avatar_generation g,image_settings cfg
+ WHERE a.id=$1 AND a.merged_into IS NULL AND `+gfEligible+`
+ ) t LEFT JOIN actor_avatars v ON v.actor_id=t.owner AND v.provider=t.provider AND v.external_id=t.external_id LEFT JOIN media_assets m ON m.id=v.asset_id
  WHERE $2 OR EXISTS(SELECT FROM actors a WHERE a.id=$1 AND `+avatarVersion+`=0)
- ORDER BY (t.provider='avbase') DESC,t.owner,t.external_id`, id, refresh)
+ ORDER BY (t.provider='gfriends') DESC,t.owner,t.external_id`, id, refresh)
 	} else {
 		rows, err = s.QueryContext(ctx, `SELECT s.id,s.origin,items.normalized_number,s.url,s.cover_urls,coalesce(c.asset_id,0),coalesce(m.sha256,''),coalesce(c.outcome<>'ok' AND (c.retry_at IS NULL OR c.retry_at>now()),false) FROM item_sources s
  LEFT JOIN item_covers c ON c.source_id=s.id LEFT JOIN media_assets m ON m.id=c.asset_id
@@ -230,10 +232,23 @@ func (s Store) ImageSources(ctx context.Context, id int64, avatar, refresh bool)
 	var out []ImageSource
 	for rows.Next() {
 		v := ImageSource{Cover: !avatar}
-		if e := rows.Scan(&v.Owner, &v.Provider, &v.External, &v.URL, pq.Array(&v.URLs), &v.AssetID, &v.Hash, &v.Cooling); e != nil {
-			return nil, e
+		var candidate []byte
+		var revision string
+		cols := []any{&v.Owner, &v.Provider, &v.External, &v.URL, pq.Array(&v.URLs), &v.AssetID, &v.Hash, &v.Cooling}
+		if avatar {
+			cols = append(cols, &candidate, &revision)
 		}
-
+		if err := rows.Scan(cols...); err != nil {
+			return nil, err
+		}
+		if v.Provider == "gfriends" {
+			v.match = &gfMatch{revision: revision, automatic: true, refresh: refresh}
+			if err := json.Unmarshal(candidate, &v.match.candidate); err != nil {
+				return nil, err
+			}
+			v.URL = v.match.candidate.URL()
+			v.URLs = []string{v.URL}
+		}
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -259,10 +274,20 @@ func (s Store) RecordImages(ctx context.Context, observations []ImageObservation
 	}
 	defer tx.Rollback()
 	var delays []byte
-	if e = tx.QueryRowContext(ctx, "SELECT settings->'retry_days' FROM image_settings FOR SHARE").Scan(&delays); e != nil {
+	var gfEnabled bool
+	if e = tx.QueryRowContext(ctx, `SELECT settings->'retry_days',coalesce((settings->>'gfriends')::boolean,false)
+ FROM image_settings FOR SHARE`).Scan(&delays, &gfEnabled); e != nil {
 		return e
 	}
 	for _, o := range observations {
+		if o.Source.match != nil {
+			if !gfEnabled {
+				return ErrImageChanged
+			}
+			if err := recordGFMatch(ctx, tx, o); err != nil {
+				return err
+			}
+		}
 		if e = recordObservation(ctx, tx, o, delays); e != nil {
 			return e
 		}

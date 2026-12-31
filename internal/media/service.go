@@ -47,8 +47,8 @@ type Asset struct {
 	Width, Height, Size int
 }
 
-func allowed(raw string) bool {
-	if gfriends.Allowed(raw) {
+func allowed(raw string, avatar bool) bool {
+	if avatar && gfriends.Allowed(raw) {
 		return true
 	}
 	u, e := url.Parse(raw)
@@ -57,7 +57,7 @@ func allowed(raw string) bool {
 	}
 	switch {
 	case cdn.MatchString(u.Host) || u.Host == "javdb.com" || u.Host == "jdbstatic.com":
-		return strings.HasPrefix(u.Path, "/covers/") || strings.HasPrefix(u.Path, "/avatars/")
+		return !avatar && strings.HasPrefix(u.Path, "/covers/")
 	case u.Host == "pics.dmm.co.jp" || u.Host == "pics.dmm.com" || u.Host == "www.avbase.net" || u.Host == "cdn.avbase.net":
 		return u.Path != "" && !strings.Contains(strings.ToLower(u.Path), "noimage")
 	}
@@ -65,11 +65,11 @@ func allowed(raw string) bool {
 }
 
 func (s *Service) Fetch(ctx context.Context, raw string, avatar bool) (Asset, error) {
-	if !allowed(raw) {
+	if !allowed(raw, avatar) {
 		return Asset{}, errors.New("图片来源不支持")
 	}
 	client := http.Client{Transport: s.Transport, Timeout: 12 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if gfriends.Allowed(raw) || len(via) > 2 || !allowed(req.URL.String()) {
+		if gfriends.Allowed(raw) || len(via) > 2 || !allowed(req.URL.String(), avatar) {
 			return http.ErrUseLastResponse
 		}
 		return nil

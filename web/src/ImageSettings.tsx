@@ -465,6 +465,7 @@ export default function ImageSettings() {
               </Button>
             </div>
             <p className="hint">
+              头像补全和定时维护优先使用 Gfriends，其次使用已绑定的 AVBase 档案。
               仅供技术、学术交流，禁止商业及盈利用途。姓名在本地匹配，取图时上游可见文件名。
               <a
                 className="text-link"

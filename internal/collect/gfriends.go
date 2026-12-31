@@ -125,7 +125,7 @@ type avatarPage struct {
 	Candidates []gfriends.Candidate
 }
 
-func (r *Runner) fetchGF(ctx context.Context, id int64, c gfriends.Candidate, rev string, auto bool) error {
+func (r *Runner) fetchGFCandidate(ctx context.Context, id int64, c gfriends.Candidate, rev string) error {
 	cfg, e := r.DB.ImageSettings(ctx)
 	if e != nil {
 		return e
@@ -133,14 +133,12 @@ func (r *Runner) fetchGF(ctx context.Context, id int64, c gfriends.Candidate, re
 	if !cfg.Gfriends {
 		return store.ErrImageChanged
 	}
-	if !auto {
-		hash, e := r.DB.ExistingGF(ctx, id, c)
-		if e != nil {
-			return e
-		}
-		if hash != "" && r.Media.HasOriginal(media.FileKey{Avatar: true, Hash: hash}) {
-			return nil
-		}
+	hash, e := r.DB.ExistingGF(ctx, id, c)
+	if e != nil {
+		return e
+	}
+	if hash != "" && r.Media.HasOriginal(media.FileKey{Avatar: true, Hash: hash}) {
+		return nil
 	}
 	a, failure := r.Media.Fetch(ctx, c.URL(), true)
 	if ctx.Err() != nil {
@@ -149,7 +147,7 @@ func (r *Runner) fetchGF(ctx context.Context, id int64, c gfriends.Candidate, re
 	if errors.Is(failure, media.ErrRestricted) {
 		return failure
 	}
-	if e = r.DB.SaveGF(ctx, id, c, rev, auto, store.ImageObservation{Asset: a, Failure: failure}); e != nil {
+	if e = r.DB.SaveGFCandidate(ctx, id, c, rev, store.ImageObservation{Asset: a, Failure: failure}); e != nil {
 		return e
 	}
 	return failure
@@ -176,7 +174,7 @@ func (r *Runner) gfPage(ctx context.Context, run *model.Run) error {
 	for _, c := range p.Candidates[run.Page:] {
 		if c.Excluded {
 			run.Skipped++
-		} else if e := r.fetchGF(ctx, p.ID, c, p.Revision, false); e != nil {
+		} else if e := r.fetchGFCandidate(ctx, p.ID, c, p.Revision); e != nil {
 			if errors.Is(e, media.ErrRestricted) || ctx.Err() != nil {
 				return e
 			}

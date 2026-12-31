@@ -26,11 +26,13 @@ func (h handler) images(api *mux.Router) {
 				http.Error(w, "请先配置远程浏览器", 400)
 				return
 			}
-			req.AVBaseOnly = !h.configured
 			h.normalize(&req.Filter)
 			n, err := h.Runner.EnqueueImages(r.Context(), kind, req, 0)
 			if err == nil && n == 0 {
 				err = errors.New("当前范围没有可补全的图片")
+				if kind == store.AvatarJob {
+					err = errors.New("当前范围没有可补全的头像，请检查 Gfriends 索引和匹配结果或 AVBase 档案绑定")
+				}
 			}
 			result(w, n, err)
 		}).Methods("POST")

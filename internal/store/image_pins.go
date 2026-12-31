@@ -175,7 +175,7 @@ func imageCandidates(ctx context.Context, db imageQuerier, id int64, avatar bool
 	}
 	rows, err := db.QueryContext(ctx, "SELECT "+owner+`,m.id,v.provider,v.source_url,m.width,m.height,v.succeeded_at,v.error,m.sha256,m.dhash
  FROM `+source+` JOIN media_assets m ON m.id=v.asset_id WHERE `+where+`
- ORDER BY (v.provider='avbase') DESC,v.succeeded_at DESC NULLS LAST,m.id DESC,1`, id)
+ ORDER BY (v.provider='gfriends') DESC,(v.provider='avbase') DESC,v.succeeded_at DESC NULLS LAST,m.id DESC,1`, id)
 	if err != nil {
 		return nil, err
 	}

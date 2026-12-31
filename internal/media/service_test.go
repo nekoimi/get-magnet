@@ -47,7 +47,7 @@ func TestImageFailureDetails(t *testing.T) {
 	svc.Transport = transport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
 	})
-	if _, err := svc.Fetch(t.Context(), "https://javdb.com/avatars/test.jpg", true); !errors.Is(err, ErrRestricted) || !strings.Contains(err.Error(), "HTTP 403") {
+	if _, err := svc.Fetch(t.Context(), "https://pics.dmm.co.jp/test.jpg", true); !errors.Is(err, ErrRestricted) || !strings.Contains(err.Error(), "HTTP 403") {
 		t.Fatal(err)
 	}
 }
@@ -104,8 +104,13 @@ func TestImages(t *testing.T) {
 		t.Fatal("bad path")
 	}
 	for _, raw := range []string{"https://x.test/covers/a.jpg", "http://javdb.com/covers/x", "https://javdb.com:888/covers/a", "https://javdb.com@other.test/covers/x", "https://c1.jdbstatic.com/covers/../x"} {
-		if allowed(raw) {
+		if allowed(raw, false) {
 			t.Fatal(raw)
+		}
+	}
+	for _, raw := range []string{"https://javdb.com/avatars/test.jpg", "https://c0.jdbstatic.com/avatars/test.jpg", "https://javdb.com/covers/x"} {
+		if allowed(raw, true) {
+			t.Fatal("unexpected avatar source", raw)
 		}
 	}
 	calls := 0

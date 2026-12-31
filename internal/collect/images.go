@@ -2,7 +2,6 @@ package collect
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -21,8 +20,8 @@ import (
 
 var errYieldImages = errors.New("图片批次完成")
 
-type imageReader interface {
-	ReadImage(context.Context, browser.Page, string, string, bool) (model.ImageHints, error)
+type coverReader interface {
+	ReadCover(context.Context, browser.Page, string, string) (model.ImageHints, error)
 }
 
 func imageJob(k string) bool { return k == store.AvatarJob || k == store.CoverJob }
@@ -44,9 +43,8 @@ func (r *Runner) EnqueueImages(ctx context.Context, kind string, req store.Image
 		if (kind == store.AvatarJob && !c.DiscoverAvatars) || (kind == store.CoverJob && !c.DiscoverCovers) {
 			return 0, nil
 		}
-		req.AVBaseOnly = r.NoImageBrowser
 	}
-	if kind == store.AvatarJob && !req.FromBinding && (req.Scope != "candidates" || req.Preview != "") {
+	if kind == store.AvatarJob && !req.FromBinding {
 		idx, err := r.prepareIndex(ctx)
 		if err != nil {
 			return 0, err
@@ -148,11 +146,6 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 	}
 	r.Media.Files.RLock()
 	defer r.Media.Files.RUnlock()
-	if run.Kind == store.AvatarJob && run.Source != "gfriends" {
-		if _, err := r.prepareIndex(ctx); err != nil {
-			return err
-		}
-	}
 	if run.Source == "gfriends" {
 		return r.gfPage(ctx, run)
 	}
@@ -163,11 +156,25 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		return e
 	}
 	avatar := run.Kind == store.AvatarJob
+	useGF := false
+	if avatar && run.Trigger != "change" {
+		idx, err := r.prepareIndex(ctx)
+		if err != nil {
+			return err
+		}
+		useGF = idx != nil
+	}
 	page, closeTab := r.lazyPage(ctx, run)
 	defer closeTab()
 	var unavailable error
 	read := func(v store.ImageSource) (model.ImageHints, error) {
-		if v.Provider == model.AVBase {
+		if avatar {
+			if v.Provider == "gfriends" {
+				return model.ImageHints{URLs: v.URLs}, nil
+			}
+			if v.Provider != model.AVBase {
+				return model.ImageHints{}, model.ErrImageMissing
+			}
 			// A refresh must pick up URL changes since the last profile sync.
 			// Binding jobs already have a freshly observed URL.
 			if refresh && run.Trigger != "change" && r.Profiles != nil && !r.NoImageBrowser && r.Browser != nil {
@@ -179,12 +186,12 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		if e != nil {
 			return model.ImageHints{}, e
 		}
-		reader, ok := src.(imageReader)
+		reader, ok := src.(coverReader)
 		if !ok || r.Browser == nil {
 			unavailable = errors.New("未配置图片来源或浏览器")
 			return model.ImageHints{}, unavailable
 		}
-		return reader.ReadImage(ctx, page, v.URL, v.External, avatar)
+		return reader.ReadCover(ctx, page, v.URL, v.External)
 	}
 	if run.Page > len(ids) {
 		return errors.New("图片队列进度无效")
@@ -205,22 +212,20 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		if e != nil {
 			return e
 		}
-		eligibleGF := avatar && r.GF.Status().Version != "" && run.Trigger != "change" && !candidates
+		if avatar && !useGF {
+			sources = slices.DeleteFunc(sources, func(v store.ImageSource) bool { return v.Provider == "gfriends" })
+		}
 		if maintenance {
 			due, err := r.DB.ImageDue(ctx, avatar, id, !r.NoImageBrowser)
 			if err != nil {
 				return err
 			}
 			if !due {
-				eligibleGF = false
 				sources = nil
 			}
 			sources = slices.DeleteFunc(sources, func(v store.ImageSource) bool { return v.Cooling })
 		}
 		var observations []store.ImageObservation
-		if run.Source == model.AVBase {
-			sources = slices.DeleteFunc(sources, func(v store.ImageSource) bool { return v.Provider != model.AVBase })
-		}
 		for _, v := range sources {
 			// The newly observed URLs were extracted with the film number.
 			// Only revisit that page when the direct download failed.
@@ -287,7 +292,9 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		var failures []string
 		var saved, changed bool
 		if len(observations) > 0 {
-			if e := r.DB.RecordImages(ctx, observations); e != nil {
+			if e := r.DB.RecordImages(ctx, observations); errors.Is(e, store.ErrImageChanged) {
+				observations = nil
+			} else if e != nil {
 				return e
 			}
 			for _, o := range observations {
@@ -297,23 +304,6 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 				}
 				saved = true
 				changed = changed || o.Source.Hash != o.Asset.Hash
-			}
-		}
-		if eligibleGF && !saved {
-			c, rev, err := r.DB.GFSource(ctx, id)
-			if err == nil {
-				err = r.fetchGF(ctx, id, c, rev, true)
-				if errors.Is(err, media.ErrRestricted) || ctx.Err() != nil {
-					return stop("gfriends", err)
-				}
-				if err == nil {
-					saved = true
-					changed = true
-				} else if !errors.Is(err, store.ErrImageChanged) {
-					failures = append(failures, "Gfriends · "+err.Error())
-				}
-			} else if err != sql.ErrNoRows {
-				return err
 			}
 		}
 		switch {

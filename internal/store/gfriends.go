@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,8 +26,15 @@ type MatchReport struct {
 	Match    *gf.Result     `json:"match,omitempty"`
 }
 
-const gfAvailable = `EXISTS(SELECT FROM avatar_match_plan p,avatar_generation g,image_settings cfg WHERE p.actor_id=a.id AND p.state='auto'
- AND g.planned=g.generation AND p.version=g.version AND NOT a.maintenance_paused AND (cfg.settings->>'gfriends')::boolean AND ` + avatarVersion + `=0)`
+const gfEligible = `p.state='auto' AND g.planned=g.generation AND p.version=g.version
+ AND NOT a.maintenance_paused AND a.pinned_image IS NULL AND (cfg.settings->>'gfriends')::boolean`
+const gfAvailable = `EXISTS(SELECT FROM avatar_match_plan p,avatar_generation g,image_settings cfg WHERE p.actor_id=a.id AND ` + gfEligible + `)`
+
+type gfMatch struct {
+	candidate          gf.Candidate
+	revision           string
+	automatic, refresh bool
+}
 
 func (s Store) MatchIndex(ctx context.Context, idx *gf.Index, save bool, req ImageRequest, single int64) (report MatchReport, e error) {
 	if idx == nil {
@@ -169,16 +175,6 @@ func (s Store) GFDecision(ctx context.Context, id int64, key string, exclude boo
 	return tx.Commit()
 }
 
-func (s Store) GFSource(ctx context.Context, id int64) (c gf.Candidate, rev string, e error) {
-	var b []byte
-	e = s.QueryRowContext(ctx, `SELECT p.candidate,p.version||'-'||g.generation FROM avatar_match_plan p JOIN actors a ON a.id=p.actor_id,avatar_generation g
- WHERE a.id=$1 AND `+gfAvailable+` AND a.merged_into IS NULL AND NOT a.maintenance_paused`, id).Scan(&b, &rev)
-	if e == nil {
-		e = json.Unmarshal(b, &c)
-	}
-	return
-}
-
 // Loading a preview must not overwrite an existing automatic selection.
 func (s Store) ExistingGF(ctx context.Context, id int64, c gf.Candidate) (hash string, e error) {
 	e = s.QueryRowContext(ctx, `SELECT a.sha256 FROM actor_avatars v JOIN media_assets a ON a.id=v.asset_id
@@ -190,22 +186,19 @@ func (s Store) ExistingGF(ctx context.Context, id int64, c gf.Candidate) (hash s
 	return
 }
 
-func (s Store) SaveGF(ctx context.Context, id int64, c gf.Candidate, rev string, auto bool, o ImageObservation) error {
-	tx, e := s.BeginTx(ctx, nil)
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	var delays []byte
-	var enabled bool
-	if e = tx.QueryRowContext(ctx, "SELECT settings->'retry_days',coalesce((settings->>'gfriends')::boolean,false) FROM image_settings FOR SHARE").Scan(&delays, &enabled); e != nil {
-		return e
-	}
-	if !enabled {
-		return ErrImageChanged
-	}
+func (s Store) SaveGFCandidate(ctx context.Context, id int64, c gf.Candidate, rev string, o ImageObservation) error {
+	o.Source = ImageSource{Owner: id, Provider: "gfriends", External: c.Key, match: &gfMatch{candidate: c, revision: rev}}
+	o.URL = c.URL()
+	return s.RecordImages(ctx, []ImageObservation{o})
+}
+
+// Validate the match inside the same transaction as any fallback observation.
+func recordGFMatch(ctx context.Context, tx *sql.Tx, o ImageObservation) error {
+	m := o.Source.match
+	id, c, rev, auto := o.Source.Owner, m.candidate, m.revision, m.automatic
+	var e error
 	var skip bool
-	if e = tx.QueryRowContext(ctx, `SELECT a.maintenance_paused OR `+avatarVersion+`<>0 FROM actors a WHERE a.id=$1 AND a.merged_into IS NULL FOR UPDATE`, id).Scan(&skip); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT a.maintenance_paused OR a.pinned_image IS NOT NULL OR (NOT $2 AND `+avatarVersion+`<>0) FROM actors a WHERE a.id=$1 AND a.merged_into IS NULL FOR UPDATE`, id, m.refresh).Scan(&skip); e != nil {
 		return e
 	}
 	if auto && skip {
@@ -218,7 +211,7 @@ func (s Store) SaveGF(ctx context.Context, id int64, c gf.Candidate, rev string,
 	if !valid {
 		return ErrImageChanged
 	}
-	if auto {
+	if auto && o.Failure == nil {
 		if _, e = tx.ExecContext(ctx, `UPDATE actor_avatar_matches SET automatic=false WHERE actor_id=$1 AND automatic AND file_key<>$2`, id, c.Key); e != nil {
 			return e
 		}
@@ -230,10 +223,5 @@ func (s Store) SaveGF(ctx context.Context, id int64, c gf.Candidate, rev string,
 	if e != nil {
 		return e
 	}
-	o.Source = ImageSource{Owner: id, Provider: "gfriends", External: c.Key}
-	o.URL = c.URL()
-	if e = recordObservation(ctx, tx, o, delays); e != nil {
-		return e
-	}
-	return tx.Commit()
+	return nil
 }
