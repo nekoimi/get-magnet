@@ -2,18 +2,55 @@ package media
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
 type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestImageFailureDetails(t *testing.T) {
+	svc := Service{Root: t.TempDir()}
+	blank := func(w, h int) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, w, h))); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	for _, test := range []struct {
+		data   []byte
+		avatar bool
+		want   string
+	}{
+		{nil, true, "文件为空"},
+		{[]byte("<html>unavailable</html>"), true, "text/html"},
+		{make([]byte, MaxBytes+1), true, "超过 8 MiB"},
+		{blank(32, 64), true, "32×64，短边至少 48 像素"},
+		{blank(8193, 64), true, "长边超过 8192"},
+		{blank(64, 64), false, "封面长边至少 180"},
+		{blank(64, 64), true, "采样颜色 1 种，至少 64 种"},
+	} {
+		if _, err := svc.Save(test.data, test.avatar); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("want %s, got %v", test.want, err)
+		}
+	}
+	svc.Transport = transport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+	})
+	if _, err := svc.Fetch(t.Context(), "https://javdb.com/avatars/test.jpg", true); !errors.Is(err, ErrRestricted) || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatal(err)
+	}
+}
 
 func TestImages(t *testing.T) {
 	svc := Service{Root: t.TempDir()}

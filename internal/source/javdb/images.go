@@ -38,13 +38,15 @@ func covers(doc *goquery.Document) []string {
 	return urls(img.Closest("a").AttrOr("href", ""), img.AttrOr("data-src", ""), img.AttrOr("src", ""))
 }
 func portraits(doc *goquery.Document) []string {
-	img := doc.Find(avatarSelector).First()
+	// A lazy image may still have a placeholder in src. Keep the screenshot
+	// selector limited to elements already displaying an avatar URL.
+	img := doc.Find(avatarSelector + `, .actor-avatar img[data-src*="/avatars/"]`).First()
 	style := background.FindStringSubmatch(img.AttrOr("style", ""))
 	var bg string
 	if len(style) > 1 {
 		bg = style[1]
 	}
-	return urls(bg, img.AttrOr("src", ""))
+	return urls(bg, img.AttrOr("data-src", ""), img.AttrOr("src", ""))
 }
 
 // Backfill only needs the identity block, even if a page has lost all magnets.

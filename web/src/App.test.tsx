@@ -602,6 +602,46 @@ test("等待年龄确认时保留停止操作和继续提示", async () => {
     true,
   );
 });
+test("头像失败记录支持打开演员和单独重试，兼容旧记录", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#runs");
+  const { user, fetcher } = setup([
+    {
+      id: 19,
+      kind: "avatar_backfill",
+      source: "javdb",
+      trigger: "maintenance",
+      task_name: "维护演员头像",
+      queued_at: item.created,
+      started: item.created,
+      finished: item.created,
+      status: "failed",
+      page: 2,
+      failed: 2,
+      updated_items: 0,
+      duplicates: 0,
+      errors: [
+        "#83 · 演员甲 · JavDB · 图片无效，尺寸 32×32，短边至少 48 像素 · 请手动核对或重试",
+        "#207 · 图片无效、过小或超出限制 · 请手动核对或重试",
+      ],
+    },
+  ]);
+  await user.click(await screen.findByRole("button", { name: "详情" }));
+  expect(
+    screen.getByRole("link", { name: "#83 · 演员甲" }).getAttribute("href"),
+  ).toBe("#actors/83");
+  expect(screen.getByRole("link", { name: "#207" }).getAttribute("href")).toBe(
+    "#actors/207",
+  );
+  expect(screen.getByText(/JavDB · 图片无效，尺寸 32×32/)).toBeTruthy();
+  await user.click(screen.getAllByRole("button", { name: "重试头像" })[0]);
+  await screen.findByText("已加入队列");
+  const req = fetcher.mock.calls.find(([p]) => p === "/api/actors/avatars");
+  expect(JSON.parse(String(req?.[1].body))).toEqual({
+    scope: "selected",
+    ids: [83],
+  });
+});
 test("登录并搜索，保留查询条件", async () => {
   const { user, fetcher } = setup();
   expect(screen.getByText("get-magnet")).toBeTruthy();

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/nekoimi/get-magnet/internal/avatar/gfriends"
 	"image"
 	"image/jpeg"
 	_ "image/png"
@@ -22,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nekoimi/get-magnet/internal/avatar/gfriends"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
@@ -29,7 +29,7 @@ import (
 const MaxBytes = 8 << 20
 
 var ErrRestricted = errors.New("图片来源限制访问，请稍后重试")
-var ErrInvalid = errors.New("图片无效、过小或超出限制")
+var ErrInvalid = errors.New("图片无效")
 var cdn = regexp.MustCompile(`^c[0-9]+\.jdbstatic\.com$`)
 var digest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
@@ -76,7 +76,7 @@ func (s *Service) Fetch(ctx context.Context, raw string, avatar bool) (Asset, er
 	}}
 	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
 	if e != nil {
-		return Asset{}, ErrInvalid
+		return Asset{}, fmt.Errorf("%w，下载地址格式错误", ErrInvalid)
 	}
 	req.Header.Set("Accept", "image/jpeg,image/png,image/webp")
 	resp, e := client.Do(req)
@@ -84,18 +84,18 @@ func (s *Service) Fetch(ctx context.Context, raw string, avatar bool) (Asset, er
 		return Asset{}, errors.New("无法连接图片来源")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == 429 || resp.StatusCode == 403 {
-		return Asset{}, ErrRestricted
+	if resp.StatusCode == 429 || resp.StatusCode == 403 || resp.StatusCode == 401 {
+		return Asset{}, fmt.Errorf("HTTP %d · %w", resp.StatusCode, ErrRestricted)
 	}
 	if resp.StatusCode != 200 {
 		return Asset{}, fmt.Errorf("图片来源返回 HTTP %d", resp.StatusCode)
 	}
 	if resp.ContentLength > MaxBytes {
-		return Asset{}, ErrInvalid
+		return Asset{}, fmt.Errorf("%w，文件为 %d 字节，超过 8 MiB", ErrInvalid, resp.ContentLength)
 	}
 	b, e := io.ReadAll(io.LimitReader(resp.Body, MaxBytes+1))
 	if e != nil {
-		return Asset{}, ErrInvalid
+		return Asset{}, fmt.Errorf("%w，下载未完成", ErrInvalid)
 	}
 	return s.Save(b, avatar)
 }
@@ -111,15 +111,29 @@ func (s *Service) SaveUpload(b []byte, avatar bool) (Asset, error) {
 
 func (s *Service) save(b []byte, avatar, fromSite bool) (Asset, error) {
 	if len(b) > MaxBytes {
-		return Asset{}, ErrInvalid
+		return Asset{}, fmt.Errorf("%w，文件超过 8 MiB", ErrInvalid)
+	}
+	if len(b) == 0 {
+		return Asset{}, fmt.Errorf("%w，文件为空", ErrInvalid)
 	}
 	cfg, format, e := image.DecodeConfig(bytes.NewReader(b))
-	if e != nil || (format != "jpeg" && format != "png" && format != "webp") || min(cfg.Width, cfg.Height) < 48 || max(cfg.Width, cfg.Height) > 8192 || cfg.Width*cfg.Height > 16_000_000 || (!avatar && max(cfg.Width, cfg.Height) < 180) {
-		return Asset{}, ErrInvalid
+	if e != nil || (format != "jpeg" && format != "png" && format != "webp") {
+		kind, _, _ := strings.Cut(http.DetectContentType(b), ";")
+		return Asset{}, fmt.Errorf("%w，无法识别或文件损坏（%s，仅支持 JPEG、PNG、WebP）", ErrInvalid, kind)
+	}
+	switch {
+	case min(cfg.Width, cfg.Height) < 48:
+		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，短边至少 48 像素", ErrInvalid, cfg.Width, cfg.Height)
+	case max(cfg.Width, cfg.Height) > 8192:
+		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，长边超过 8192 像素", ErrInvalid, cfg.Width, cfg.Height)
+	case cfg.Width*cfg.Height > 16_000_000:
+		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，超过 1600 万像素", ErrInvalid, cfg.Width, cfg.Height)
+	case !avatar && max(cfg.Width, cfg.Height) < 180:
+		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，封面长边至少 180 像素", ErrInvalid, cfg.Width, cfg.Height)
 	}
 	src, _, e := image.Decode(bytes.NewReader(b))
 	if e != nil {
-		return Asset{}, ErrInvalid
+		return Asset{}, fmt.Errorf("%w，%s 解码失败（%d×%d）", ErrInvalid, format, cfg.Width, cfg.Height)
 	}
 	if fromSite {
 		// Ignore empty placeholders and incomplete browser captures.
@@ -133,7 +147,7 @@ func (s *Service) save(b []byte, avatar, fromSite bool) (Asset, error) {
 			}
 		}
 		if len(colors) < 64 {
-			return Asset{}, ErrInvalid
+			return Asset{}, fmt.Errorf("%w，疑似占位图或未加载完（%d×%d，采样颜色 %d 种，至少 64 种）", ErrInvalid, cfg.Width, cfg.Height, len(colors))
 		}
 	}
 	rect := src.Bounds()
@@ -149,7 +163,7 @@ func (s *Service) save(b []byte, avatar, fromSite bool) (Asset, error) {
 	}
 	full, dim, e := encode(src, rect, limit)
 	if e != nil {
-		return Asset{}, ErrInvalid
+		return Asset{}, fmt.Errorf("%w，JPEG 编码失败", ErrInvalid)
 	}
 	a := Asset{Hash: fmt.Sprintf("%x", sha256.Sum256(full)), Width: dim.X, Height: dim.Y, Size: len(full)}
 	if avatar {
@@ -160,7 +174,7 @@ func (s *Service) save(b []byte, avatar, fromSite bool) (Asset, error) {
 	if !avatar {
 		thumb, _, e := encode(src, rect, 360)
 		if e != nil {
-			return Asset{}, ErrInvalid
+			return Asset{}, fmt.Errorf("%w，缩略图编码失败", ErrInvalid)
 		}
 		if e = s.write(a.Hash, false, true, thumb); e != nil {
 			return Asset{}, e

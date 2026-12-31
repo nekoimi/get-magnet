@@ -195,7 +195,7 @@ func (r *Runner) finish(ctx context.Context, run *model.Run, err error) {
 		err = nil
 	case errors.Is(err, browser.ErrManual), errors.Is(err, browser.ErrAgeTimeout), errors.Is(err, browser.ErrAgeRequired):
 		run.Status = "manual"
-	case err != nil:
+	case err != nil || (imageJob(run.Kind) && run.Failed > 0 && run.Failed == run.Page):
 		run.Status = "failed"
 	case run.Failed > 0:
 		run.Status = "partial"

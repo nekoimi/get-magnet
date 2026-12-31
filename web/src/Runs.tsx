@@ -66,6 +66,62 @@ const triggers: Record<string, string> = {
   schedule: "定时",
 };
 const triggerLabel = (r: Run) => triggers[r.trigger] || r.trigger;
+
+function AvatarFailure({
+  detail,
+  refresh,
+}: {
+  detail: string;
+  refresh: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [queued, setQueued] = useState(false);
+  const [error, setError] = useState("");
+  // Existing runs only have an ID followed by the error text.
+  const match = /^#([1-9][0-9]*) · (.+)$/.exec(detail);
+  const id = Number(match?.[1]);
+  if (!match || !Number.isSafeInteger(id))
+    return <p className="text-destructive">{detail}</p>;
+  const [first, ...rest] = match[2].split(" · ");
+  const named = ["AVBase", "JavDB", "Gfriends"].includes(rest[0]);
+  return (
+    <div className="border-t pt-3 grid gap-1">
+      <div className="flex items-center justify-between gap-3">
+        <a href={"#actors/" + id} className="text-link hover:underline">
+          #{id}
+          {named && " · " + first}
+        </a>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || queued}
+          onClick={async () => {
+            setBusy(true);
+            setError("");
+            try {
+              await api("/actors/avatars", { scope: "selected", ids: [id] });
+              setQueued(true);
+              refresh();
+            } catch (e) {
+              setError(message(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {queued ? "已加入队列" : busy ? "提交中…" : "重试头像"}
+        </Button>
+      </div>
+      <p className="text-destructive">{named ? rest.join(" · ") : match[2]}</p>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 const isImage = (r: Run) =>
   r.kind === "avatar_backfill" || r.kind === "cover_backfill";
 const isMaintenance = (r: Run) =>
@@ -461,11 +517,19 @@ export function Runs({
                 </p>
                 <p className="font-mono">{r.entry}</p>
                 <Counts run={r} />
-                {r.errors.map((v, i) => (
-                  <p key={i} className="text-destructive">
-                    {v}
-                  </p>
-                ))}
+                {r.errors.map((v, i) =>
+                  r.kind === "avatar_backfill" && r.source !== "gfriends" ? (
+                    <AvatarFailure
+                      key={r.id + "-" + i}
+                      detail={v}
+                      refresh={refresh}
+                    />
+                  ) : (
+                    <p key={i} className="text-destructive">
+                      {v}
+                    </p>
+                  ),
+                )}
                 {r.added > 0 && (
                   <Button
                     onClick={() => (location.hash = "library?run=" + r.id)}

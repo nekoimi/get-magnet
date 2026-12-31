@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nekoimi/get-magnet/internal/browser"
@@ -135,6 +136,30 @@ func (r *Runner) avbaseImage(ctx context.Context, page browser.Page, v store.Ima
 	return model.ImageHints{}, model.ErrImageMissing
 }
 
+func (r *Runner) imageTargetLabel(ctx context.Context, id int64, avatar bool) string {
+	label := fmt.Sprintf("#%d", id)
+	if avatar {
+		var name string
+		// The actor can disappear during a refresh. Keep the original error and ID.
+		if err := r.DB.QueryRowContext(ctx, "SELECT name FROM actors WHERE id=$1", id).Scan(&name); err == nil {
+			label += " · " + strings.Join(strings.Fields(name), " ")
+		}
+	}
+	return label
+}
+
+func imageProvider(key string) string {
+	switch key {
+	case model.AVBase:
+		return "AVBase"
+	case "javdb":
+		return "JavDB"
+	case "gfriends":
+		return "Gfriends"
+	}
+	return key
+}
+
 func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 	if r.Media == nil {
 		return errors.New("图片存储未配置")
@@ -194,6 +219,14 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 		if e := ctx.Err(); e != nil {
 			return e
 		}
+		stop := func(provider string, cause error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			run.Failed++
+			run.Page++
+			return fmt.Errorf("%s · %s · %w", r.imageTargetLabel(ctx, id, avatar), imageProvider(provider), cause)
+		}
 		sources, e := r.DB.ImageSources(ctx, id, avatar, refresh)
 		if e != nil {
 			return e
@@ -225,13 +258,13 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 				asset, raw, err = r.downloadImage(ctx, model.ImageHints{URLs: v.URLs}, false, v.URL)
 			}
 			if errors.Is(err, media.ErrRestricted) {
-				return err
+				return stop(v.Provider, err)
 			}
 			if !direct || (err != nil && ctx.Err() == nil) {
 				var hints model.ImageHints
 				hints, err = read(v)
 				if terminal(err) || unavailable != nil || errors.Is(err, profile.ErrUnavailable) {
-					return err
+					return stop(v.Provider, err)
 				}
 				if err == nil {
 					if direct && len(hints.PNG) > 0 {
@@ -248,7 +281,7 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 				return errors.New("图片目录写入失败，请检查挂载和权限")
 			}
 			if errors.Is(err, media.ErrRestricted) {
-				return err
+				return stop(v.Provider, err)
 			}
 			observations = append(observations, store.ImageObservation{Source: v, Asset: asset, URL: raw, Failure: err})
 			if err == nil && !candidates {
@@ -277,7 +310,7 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 				}
 			}
 		}
-		var last error
+		var failures []string
 		var saved, changed bool
 		if len(observations) > 0 {
 			if e := r.DB.RecordImages(ctx, observations); e != nil {
@@ -285,7 +318,7 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 			}
 			for _, o := range observations {
 				if o.Failure != nil {
-					last = o.Failure
+					failures = append(failures, imageProvider(o.Source.Provider)+" · "+o.Failure.Error())
 					continue
 				}
 				saved = true
@@ -297,22 +330,22 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 			if err == nil {
 				err = r.fetchGF(ctx, id, c, rev, true)
 				if errors.Is(err, media.ErrRestricted) || ctx.Err() != nil {
-					return err
+					return stop("gfriends", err)
 				}
 				if err == nil {
 					saved = true
 					changed = true
 				} else if !errors.Is(err, store.ErrImageChanged) {
-					last = err
+					failures = append(failures, "Gfriends · "+err.Error())
 				}
 			} else if err != sql.ErrNoRows {
 				return err
 			}
 		}
 		switch {
-		case !saved && last == nil:
+		case !saved && len(failures) == 0:
 			run.Skipped++
-		case last != nil && !saved:
+		case !saved:
 			run.Failed++
 			if len(run.Errors) < 10 {
 				_, next, e := r.DB.ImageRetry(ctx, id, avatar)
@@ -323,7 +356,7 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 				if next != nil {
 					note = " · 可重试时间 " + next.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04")
 				}
-				run.Errors = append(run.Errors, fmt.Sprintf("#%d · %v%s", id, last, note))
+				run.Errors = append(run.Errors, r.imageTargetLabel(ctx, id, avatar)+" · "+strings.Join(failures, " / ")+note)
 			}
 		case maintenance && !changed:
 			run.Duplicates++
@@ -359,13 +392,20 @@ func (r *Runner) downloadImage(ctx context.Context, hints model.ImageHints, avat
 			return asset, raw, nil
 		}
 		err = e
-		if errors.Is(e, media.ErrRestricted) {
+		var disk *os.PathError
+		if errors.Is(e, media.ErrRestricted) || errors.As(e, &disk) {
 			return media.Asset{}, "", e
 		}
 	}
 	if len(hints.PNG) > 0 {
 		asset, e := r.Media.Save(hints.PNG, avatar)
-		return asset, pageURL, e
+		if e != nil {
+			if len(hints.URLs) > 0 {
+				return media.Asset{}, "", fmt.Errorf("直连下载 %v / 浏览器截图 %w", err, e)
+			}
+			return media.Asset{}, "", fmt.Errorf("浏览器截图 %w", e)
+		}
+		return asset, pageURL, nil
 	}
 	return media.Asset{}, "", err
 }
