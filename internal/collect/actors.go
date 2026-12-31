@@ -21,7 +21,7 @@ func (r *Runner) EnqueueActors(ctx context.Context, key string) (int64, bool, er
 		return 0, false, e
 	}
 	if _, ok := src.(ActorReader); !ok {
-		return 0, false, errors.New("该来源不支持演员信息补全")
+		return 0, false, errors.New("该来源不支持补全影片出演名单")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -38,7 +38,7 @@ func (r *Runner) EnqueueActors(ctx context.Context, key string) (int64, bool, er
 func (r *Runner) backfillActors(ctx context.Context, run *model.Run, src source.Source) error {
 	reader, ok := src.(ActorReader)
 	if !ok {
-		return errors.New("该来源不支持演员信息补全")
+		return errors.New("该来源不支持补全影片出演名单")
 	}
 	page, closeTab, err := r.openPage(ctx, run)
 	if err != nil {
@@ -87,56 +87,6 @@ func (r *Runner) backfillActors(ctx context.Context, run *model.Run, src source.
 			return err
 		}
 	}
-	return nil
-}
-
-func (r *Runner) EnqueueProfile(ctx context.Context, id int64, key, external string) (int64, bool, error) {
-	src, e := r.Sources.Get(key)
-	if e != nil {
-		return 0, false, e
-	}
-	raw, e := r.DB.ActorEntry(ctx, id, key, external)
-	if e != nil {
-		return 0, false, e
-	}
-	entry, e := src.Validate(raw)
-	if e != nil || entry.Kind != "actor" {
-		return 0, false, errors.New("该来源不支持演员主页")
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.Parent.Err() != nil {
-		return 0, false, r.Parent.Err()
-	}
-	n, created, e := r.DB.EnqueueProfile(ctx, key, entry.URL)
-	if e == nil {
-		r.startLocked()
-	}
-	return n, created, e
-}
-
-func (r *Runner) syncProfile(ctx context.Context, run *model.Run, src source.Source) error {
-	entry, e := src.Validate(run.Entry)
-	if e != nil || entry.Kind != "actor" {
-		return errors.New("演员主页地址无效")
-	}
-	page, closeTab, e := r.openPage(ctx, run)
-	if e != nil {
-		return e
-	}
-	defer closeTab()
-	list, e := src.List(ctx, page, entry.URL)
-	if e != nil {
-		return e
-	}
-	ok, e := r.updateProfile(ctx, run.Source, list.Profile)
-	if e != nil {
-		return e
-	}
-	if !ok {
-		return errors.New("演员站点身份已变更")
-	}
-	run.Page, run.Updated = 1, 1
 	return nil
 }
 

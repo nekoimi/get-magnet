@@ -13,11 +13,14 @@ func TestActorList(t *testing.T) {
 		t.Fatal(entry, e)
 	}
 	final, next := raw+"?locale=en", raw+"?page=2"
-	page := func(string, browser.Rules) (string, string, error) {
+	page := func(_ string, rules browser.Rules) (string, string, error) {
+		if rules.Image != nil {
+			t.Fatal("unexpected portrait capture")
+		}
 		return `<h2><span class="actor-section-name">Actor</span><span class="section-meta">Other</span><span class="section-meta">100 部作品</span></h2><div class="movie-list"><div><a class="box" href="/v/new"></a></div></div><div class="pagination"><a class="pagination-next" href="` + next + `"></a></div>`, final, nil
 	}
 	list, e := s.List(t.Context(), page, raw)
-	if e != nil || list.NextURL != next || list.Profile == nil || list.Profile.ExternalID != "Ab_1" || len(list.Profile.Aliases) != 1 {
+	if e != nil || list.NextURL != next || len(list.Details) != 1 || list.Details[0] != "https://javdb.com/v/new" {
 		t.Fatal(list, e)
 	}
 	for _, bad := range []string{"https://javdb.com/actors/other", "https://javdb.com/censored", "https://example.org/actors/Ab_1"} {

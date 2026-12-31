@@ -73,21 +73,6 @@ func (h handler) actors(api *mux.Router) {
 		}
 		result(w, body.Target, h.db.ConfirmMerge(r.Context(), id(r), body.Target, body.SameSite))
 	}).Methods("POST")
-	api.HandleFunc(path+"/profile", func(w http.ResponseWriter, r *http.Request) {
-		if !h.configured {
-			http.Error(w, "请先配置远程浏览器", 400)
-			return
-		}
-		var body struct {
-			Source     string
-			ExternalID string `json:"external_id"`
-		}
-		if !parse(w, r, &body) {
-			return
-		}
-		n, created, e := h.Runner.EnqueueProfile(r.Context(), id(r), body.Source, body.ExternalID)
-		result(w, map[string]any{"id": n, "created": created}, e)
-	}).Methods("POST")
 	api.HandleFunc(path+"/read", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Through int64 }
 		if !parse(w, r, &body) {

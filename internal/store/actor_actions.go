@@ -136,34 +136,11 @@ func merge(ctx context.Context, tx *sql.Tx, from, to int64, sameSite bool, metho
 	return e
 }
 
-func (s Store) UpdateProfile(ctx context.Context, key string, p *model.ActorProfile) (bool, error) {
-	if p == nil || p.ExternalID == "" || p.Name == "" || len([]rune(p.Name)) > 120 {
-		return false, errors.New("未识别演员档案")
-	}
-	if p.Aliases == nil {
-		p.Aliases = []string{}
-	}
-	var updated bool
-	err := s.QueryRowContext(ctx, `WITH refreshed AS (
- UPDATE actor_sources SET name=$3,profile_aliases=$4,avatar=coalesce($5,avatar),synced_at=now()
- WHERE source=$1 AND external_id=$2 RETURNING actor_id),
- renamed AS (UPDATE actors a SET name=$3,updated_at=now() FROM refreshed r WHERE a.id=r.actor_id AND NOT a.name_locked AND a.merged_into IS NULL
- AND NOT EXISTS(SELECT 1 FROM actors child WHERE child.merged_into=a.id) AND a.name<>$3)
- SELECT EXISTS(SELECT 1 FROM refreshed)`, key, p.ExternalID, p.Name, pq.Array(p.Aliases), p.Avatar).Scan(&updated)
-	return updated, err
-}
-
 func (s Store) ActorAvatar(ctx context.Context, id int64) ([]byte, error) {
 	var png []byte
 	err := s.QueryRowContext(ctx, `SELECT avatar FROM visible_sources WHERE actor_id=$1 AND avatar IS NOT NULL
  ORDER BY synced_at DESC NULLS LAST,id LIMIT 1`, id).Scan(&png)
 	return png, err
-}
-
-func (s Store) ActorEntry(ctx context.Context, id int64, key, external string) (string, error) {
-	var entry string
-	err := s.QueryRowContext(ctx, "SELECT min(url) FROM visible_sources WHERE actor_id=$1 AND source=$2 AND ($3='' OR external_id=$3) HAVING count(*)=1", id, key, external).Scan(&entry)
-	return entry, err
 }
 
 func (s Store) ReadUpdates(ctx context.Context, id, through int64) error {

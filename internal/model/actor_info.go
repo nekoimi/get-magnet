@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// ActorInfo is the editable local record. ActorProfile represents a site observation.
+// ActorInfo is the editable local record.
 type ActorInfo struct {
 	RomanizedName string   `json:"romanized_name"`
 	Kana          string   `json:"kana"`

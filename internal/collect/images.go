@@ -79,32 +79,6 @@ func (r *Runner) BoundAvatar(ctx context.Context, ids ...int64) {
 	}
 }
 
-func (r *Runner) updateProfile(ctx context.Context, key string, p *model.ActorProfile) (bool, error) {
-	if r.Media == nil || p == nil || len(p.Avatar) == 0 {
-		return r.DB.UpdateProfile(ctx, key, p)
-	}
-	copy := *p
-	copy.Avatar = nil
-	ok, e := r.DB.UpdateProfile(ctx, key, &copy)
-	if !ok || e != nil {
-		return ok, e
-	}
-	var v store.ImageSource
-	v.Provider, v.External = key, p.ExternalID
-	if err := r.DB.QueryRowContext(ctx, "SELECT actor_id FROM actor_sources WHERE source=$1 AND external_id=$2", key, p.ExternalID).Scan(&v.Owner); err == nil {
-		r.Media.Files.RLock()
-		defer r.Media.Files.RUnlock()
-		a, err := r.Media.Save(p.Avatar, true)
-		if err == nil {
-			err = r.DB.RecordImage(ctx, v, a, p.URL, nil)
-		}
-		if err != nil {
-			log.Printf("演员头像保存失败: %v", err)
-		}
-	}
-	return ok, e
-}
-
 func (r *Runner) avbaseImage(ctx context.Context, page browser.Page, v store.ImageSource) (model.ImageHints, error) {
 	if len(v.URLs) > 0 && v.URLs[0] != "" {
 		return model.ImageHints{URLs: v.URLs}, nil

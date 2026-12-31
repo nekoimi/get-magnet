@@ -155,7 +155,7 @@ func (r *Runner) drain() {
 		r.id, r.cancel = run.ID, cancel
 		r.mu.Unlock()
 		err = r.execute(ctx, &run)
-		if err == nil && run.Kind != "film_metadata" && run.Kind != "gfriends_sync" && !imageJob(run.Kind) && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" && !profileJob(run.Kind) {
+		if err == nil && run.Kind != "actor_profile" && run.Kind != "film_metadata" && run.Kind != "gfriends_sync" && !imageJob(run.Kind) && run.Kind != "actor_match" && run.Kind != "magnet_refresh" && run.Kind != "series_backfill" && !profileJob(run.Kind) {
 			if _, e := r.DB.MatchActors(ctx, false); e != nil {
 				log.Printf("演员增量匹配失败: %v", e)
 				err = errors.New("资料已保存，演员匹配失败，请在智能整理中重新匹配")
@@ -229,6 +229,11 @@ func (r *Runner) Stop(id int64) bool {
 }
 
 func (r *Runner) execute(ctx context.Context, run *model.Run) error {
+	// Retire queued pre-upgrade site profile jobs without opening their URLs.
+	if run.Kind == "actor_profile" {
+		run.Page, run.Skipped = 1, 1
+		return nil
+	}
 	if run.Kind == "gfriends_sync" {
 		return r.syncIndex(ctx, run)
 	}
@@ -255,9 +260,6 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 	}
 	if run.Kind == "magnet_refresh" {
 		return r.refreshMagnets(ctx, run, src)
-	}
-	if run.Kind == "actor_profile" {
-		return r.syncProfile(ctx, run, src)
 	}
 	if run.Kind == "series_backfill" {
 		return r.backfillSeries(ctx, run, src)
@@ -305,7 +307,6 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 	}
 	defer closeTab()
 	progress := func() error { return r.progress(ctx, run) }
-	var pending *model.ActorProfile
 	seen := map[string]bool{}
 	for next := run.Entry; next != "" && run.Page < run.Pages && !seen[next]; {
 		run.Page++
@@ -320,13 +321,6 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 			list, err := src.List(ctx, load, next)
 			if err != nil {
 				return err
-			}
-			if list.Profile != nil && run.Page == 1 {
-				if ok, e := r.updateProfile(ctx, run.Source, list.Profile); e != nil {
-					return e
-				} else if !ok {
-					pending = list.Profile
-				}
 			}
 			links, next, hints = list.Details, list.NextURL, list.SubtitleHints
 		}
@@ -378,17 +372,6 @@ func (r *Runner) execute(ctx context.Context, run *model.Run) error {
 						run.Added++
 					} else {
 						run.Updated++
-					}
-					if pending != nil {
-						for _, ref := range it.ActorRefs {
-							if ref.ExternalID == pending.ExternalID {
-								if _, e := r.updateProfile(ctx, run.Source, pending); e != nil {
-									return e
-								}
-								pending = nil
-								break
-							}
-						}
 					}
 				default:
 					run.Duplicates++

@@ -508,7 +508,7 @@ export function Runs({
                       : r.kind === "series"
                         ? "系列主页"
                         : r.kind === "actor"
-                          ? "演员主页"
+                          ? "演员作品列表"
                           : "列表"}
                   </p>
                 )}

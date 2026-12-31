@@ -1374,7 +1374,7 @@ export function Library({
                     ))}
                   </div>
                   {!item.actors.length && (
-                    <p className="hint">尚未补全演员资料</p>
+                    <p className="hint">尚未补全出演名单</p>
                   )}
                   {favoriteError && (
                     <p role="alert" className="text-destructive mt-2">
@@ -1683,7 +1683,7 @@ export function Library({
                       </select>
                       <span className="hint">
                         {magnetScope === "history"
-                          ? "仅处理导入后尚未核验磁力的 JavDB 来源。同步补全演员、系列和封面地址，保留手动关联。开启「新影片封面」后会另行下载。失败项可单独重试。"
+                          ? "仅处理导入后尚未核验磁力的 JavDB 来源。同步补全出演名单、系列和封面地址，保留手动关联。开启「新影片封面」后会另行下载。失败项可单独重试。"
                           : `范围覆盖全库 ${magnetSource?.name} 来源，不受当前筛选条件影响。`}
                       </span>
                     </label>

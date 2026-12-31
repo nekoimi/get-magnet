@@ -581,13 +581,18 @@ func TestIntegration(t *testing.T) {
 	if txt := call("POST", "/api/items/export", `{"format":"txt","favorite_actor":true}`); strings.Count(txt, "magnet:") != 1 {
 		t.Fatal(txt)
 	}
-	call("POST", "/api/actors/1/profile", `{"source":"javdb"}`)
-	runner.Wait()
+	removed := httptest.NewRequest("POST", "/api/actors/1/profile", strings.NewReader(`{"source":"javdb"}`))
+	removed.Header.Set("Authorization", token.Token)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, removed)
+	if w.Code != http.StatusNotFound {
+		t.Fatal("old profile endpoint", w.Code)
+	}
 	var detail struct{ Data model.ActorDetail }
 	if e := json.Unmarshal([]byte(call("GET", "/api/actors/1", "")), &detail); e != nil || detail.Data.Info == nil || detail.Data.Info.Height == nil || *detail.Data.Info.Height != 162.5 || len(detail.Data.Info.Locked) != 1 || len(detail.Data.Series) != 1 || detail.Data.Series[0].Count != 1 {
 		t.Fatal(detail.Data, e)
 	}
-	if v := call("GET", "/api/actors/1", ""); !strings.Contains(v, "Profile Alias") || !strings.Contains(v, "新名称") || !strings.Contains(v, `"item_count":1`) {
+	if v := call("GET", "/api/actors/1", ""); strings.Contains(v, "Profile Alias") || !strings.Contains(v, "新名称") || !strings.Contains(v, `"item_count":1`) {
 		t.Fatal(v)
 	}
 	var suggestions struct {
@@ -615,6 +620,9 @@ func TestIntegration(t *testing.T) {
 	run, e := db.Run(ctx, n)
 	if e != nil || run.Kind != "actor" || run.Added != 1 || run.Duplicates != 1 {
 		t.Fatal(run, e)
+	}
+	if v := call("GET", "/api/actors/1", ""); strings.Contains(v, "Profile Alias") || !strings.Contains(v, "新名称") {
+		t.Fatal(v)
 	}
 	if v := call("GET", "/api/items?actor_id=1&unread=1", ""); !strings.Contains(v, "ABC-03") || !strings.Contains(v, `"total":1`) {
 		t.Fatal(v)
@@ -1115,5 +1123,5 @@ func (fixtureSource) Detail(_ context.Context, _ browser.Page, raw string) (mode
 	if strings.HasSuffix(raw, "other") {
 		n = "ABC-02"
 	}
-	return model.Item{ActorRefs: []model.ActorRef{{Name: "Profile Alias", ExternalID: "test", URL: "https://sample.test/actors/test"}}, Number: n, Title: "示例", URL: raw, Links: []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"}}, nil
+	return model.Item{ActorRefs: []model.ActorRef{{Name: "演员甲", ExternalID: "test", URL: "https://sample.test/actors/test"}}, Number: n, Title: "示例", URL: raw, Links: []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"}}, nil
 }

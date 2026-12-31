@@ -46,7 +46,7 @@ const runLabels: Record<string, string> = {
   actor_profile: "刷新档案",
   avatar_backfill: "补全头像",
   cover_backfill: "补全封面",
-  actor_backfill: "补全演员",
+  actor_backfill: "补全影片出演名单",
   series_backfill: "补全系列",
   magnet_refresh: "更新磁力",
 };

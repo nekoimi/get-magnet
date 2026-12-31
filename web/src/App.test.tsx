@@ -1194,7 +1194,8 @@ test("演员主页可直接打开、修改个人资料、设置字段锁并清�
   await user.click(screen.getByText("出演影片"));
   await screen.findByText("沿海公路");
   await user.click(screen.getByText("资料来源"));
-  await screen.findByText("访问主页");
+  await screen.findByText("查看作品列表");
+  expect(screen.queryByText("刷新档案")).toBeNull();
 });
 
 test("从演员独立页返回后保留目录筛选和搜索", async () => {
@@ -1288,7 +1289,7 @@ test("从演员档案创建定向任务，默认仅手动执行", async () => {
   const { user, fetcher } = setup();
   await user.click(await screen.findByText("林夏"));
   await user.click(await screen.findByText("创建采集任务"));
-  await screen.findByText("已识别为演员主页");
+  await screen.findByText("已识别为演员作品列表");
   await user.click(screen.getByText("新建分类"));
   await user.type(screen.getByLabelText("分类名称"), "演员精选");
   await user.click(screen.getByText("保存分类"));

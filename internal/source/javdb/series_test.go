@@ -58,7 +58,7 @@ func TestSeriesList(t *testing.T) {
 		return `<div class="movie-list"><div><a class="box" href="/v/test"></a></div></div><div class="pagination"><a class="pagination-next" href="` + next + `"></a></div>`, final, nil
 	}
 	list, e := src.List(t.Context(), fetch, raw)
-	if e != nil || list.NextURL != raw+"?page=2" || len(list.Details) != 1 || list.Profile != nil {
+	if e != nil || list.NextURL != raw+"?page=2" || len(list.Details) != 1 {
 		t.Fatal(list, e)
 	}
 	for _, bad := range []string{"https://javdb.com/series/ABC", "https://javdb.com/censored", "https://javdb.com/actors/Ab_1", "https://example.org/series/Ab_1"} {

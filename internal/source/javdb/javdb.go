@@ -17,7 +17,7 @@ const Default = "https://javdb.com/censored?vft=1&vst=2"
 
 var detailPath = regexp.MustCompile("^/v/[a-zA-Z0-9_-]+/?$")
 
-const description = "支持 /censored 列表、/actors/ 演员主页、/series/ 系列主页和 /v/ 详情地址"
+const description = "支持 /censored 列表、/actors/ 演员作品列表、/series/ 系列主页和 /v/ 详情地址"
 
 func Entry(raw string) (string, bool, error) {
 	entry, err := (Source{}).Validate(raw)
@@ -104,32 +104,13 @@ func load(ctx context.Context, page browser.Page, raw string, detail bool) (*goq
 }
 
 func (Source) List(ctx context.Context, page browser.Page, raw string) (source.ListResult, error) {
-	ref := actorRef("", raw)
-	var capture browser.ElementImage
-	u, err := url.Parse(raw)
-	if err != nil {
-		return source.ListResult{}, err
-	}
-	n := u.Query().Get("page")
-	if ref.ExternalID != "" && (n == "" || n == "1") {
-		original := page
-		capture.Selector = avatarSelector
-		page = func(raw string, r browser.Rules) (string, string, error) {
-			r.Image = &capture
-			return original(raw, r)
-		}
-	}
 	doc, e := load(ctx, page, raw, false)
 	if e != nil {
 		return source.ListResult{}, e
 	}
 	hints := make(map[string]bool)
 	links, next, e := parseListWithHints(doc, raw, hints)
-	result := source.ListResult{Details: links, NextURL: next, SubtitleHints: hints}
-	if ref.ExternalID != "" {
-		result.Profile = profile(doc, ref, capture.PNG)
-	}
-	return result, e
+	return source.ListResult{Details: links, NextURL: next, SubtitleHints: hints}, e
 }
 
 func (Source) Detail(ctx context.Context, page browser.Page, raw string) (model.Item, error) {

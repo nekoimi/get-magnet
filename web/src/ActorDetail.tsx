@@ -95,7 +95,6 @@ export function ActorDetail({
     say(undefined);
     try {
       await api("/actors/" + id + path, body);
-      if (path === "/profile") say("runs");
       refresh();
     } catch (e) {
       report(message(e));
@@ -371,7 +370,7 @@ export function ActorDetail({
                         rel="noreferrer"
                         className="text-link inline-flex items-center gap-1"
                       >
-                        访问主页
+                        查看作品列表
                         <RiExternalLinkLine size={14} />
                       </a>
                     </div>
@@ -400,30 +399,7 @@ export function ActorDetail({
                       >
                         创建采集任务
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={
-                          !configured ||
-                          busy ||
-                          !sources.some((v) => v.key === s.source)
-                        }
-                        onClick={() =>
-                          action("/profile", {
-                            source: s.source,
-                            external_id: s.external_id,
-                          })
-                        }
-                      >
-                        刷新档案
-                      </Button>
                     </div>
-                    <p className="hint">
-                      {s.synced_at
-                        ? "上次刷新 " + timestamp(s.synced_at)
-                        : "刷新档案可获取头像和站点别名。"}
-                      {!configured && " 请先配置远程浏览器。"}
-                    </p>
                   </div>
                 ))}
               </div>
@@ -432,7 +408,7 @@ export function ActorDetail({
               )}
               {tab === "sources" && (
                 <p className="hint">
-                  站点身份用于采集影片。这里的「刷新档案」仅同步头像、别名和未锁定的显示名称。
+                  站点身份用于追踪出演影片。演员资料可通过「补全档案」从 AVBase 或日文维基百科获取。
                 </p>
               )}
               {!!actor.name_history?.length && (

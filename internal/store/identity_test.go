@@ -155,12 +155,7 @@ func TestIdentity(t *testing.T) {
 	if e = s.ConfirmMerge(ctx, hi, lo, true); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.ActorEntry(ctx, lo, "left", ""); e == nil {
-		t.Fatal("ambiguous profile")
-	}
-	if _, e = s.ActorEntry(ctx, lo, "left", "i"); e != nil {
-		t.Fatal(e)
-	}
+	count("visible_sources WHERE source='left' AND external_id IN ('h','i') AND actor_id="+fmt.Sprint(lo), 2)
 	var last int64
 	if e = s.QueryRow("SELECT max(id) FROM actor_merges").Scan(&last); e != nil {
 		t.Fatal(e)

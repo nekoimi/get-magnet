@@ -37,7 +37,6 @@ export function ActorEditor({
   saved: (actor: ActorSummary) => void;
 }) {
   const [initialChinese] = useState(actor?.chinese);
-  const [locked, lock] = useState(actor?.name_locked ?? true);
   const [busy, pending] = useState(false),
     [error, warn] = useState("");
   return (
@@ -78,7 +77,7 @@ export function ActorEditor({
                 {
                   name,
                   aliases,
-                  name_locked: form.has("lock"),
+                  name_locked: actor?.name_locked ?? true,
                   chinese,
                   biography: form.get("biography"),
                   profile: profileFrom(form),
@@ -105,18 +104,8 @@ export function ActorEditor({
                 autoFocus
                 required
                 defaultValue={actor?.name}
-                onChange={() => lock(true)}
                 maxLength={120}
               />
-            </label>
-            <label className="flex gap-2 items-center text-sm">
-              <input
-                type="checkbox"
-                name="lock"
-                checked={locked}
-                onChange={(e) => lock(e.target.checked)}
-              />
-              锁定显示名称，刷新站点档案时保留此名称
             </label>
             <label className="field">
               别名

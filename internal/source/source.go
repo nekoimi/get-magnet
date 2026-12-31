@@ -28,7 +28,6 @@ type Entry struct {
 
 type ListResult struct {
 	SubtitleHints map[string]bool
-	Profile       *model.ActorProfile
 	Details       []string
 	NextURL       string
 }

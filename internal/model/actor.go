@@ -27,12 +27,6 @@ type ActorSource struct {
 	Synced         *time.Time `json:"synced_at"`
 }
 
-type ActorProfile struct {
-	ActorRef
-	Aliases []string
-	Avatar  []byte
-}
-
 type Actor struct {
 	AvatarLocked bool        `json:"avatar_locked"`
 	Chinese      *ChineseBio `json:"chinese,omitempty"`
