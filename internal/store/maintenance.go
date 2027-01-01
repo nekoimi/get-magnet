@@ -39,6 +39,11 @@ func (s Store) PauseMaintenance(ctx context.Context, id int64, paused bool) erro
 const maintenancePlan = `WITH candidates AS (
  SELECT a.id,a.favorite,a.created_at,src.provider,
   a.biography,a.zh_locked,a.zh_original,a.biography_zh,
+  src.provider='jawiki' AND 'avbase'=ANY($1::text[]) AND NOT EXISTS (
+   SELECT FROM actor_maintenance_attempts av WHERE av.actor_id=a.id AND av.provider='avbase' AND av.outcome='skipped'
+   AND NOT EXISTS (SELECT FROM actor_profile_sources saved WHERE saved.actor_id=a.id
+    AND saved.provider='avbase' AND saved.status IN ('bound','pending'))
+  ) AS wait_for_avbase,
   p.birthday IS NULL OR p.height_cm IS NULL OR a.biography='' AS incomplete,
   m.attempted_at,m.outcome,m.error,m.original,
   obs.bound,obs.pending,obs.rejected,
@@ -68,7 +73,7 @@ const maintenancePlan = `WITH candidates AS (
   WHEN zh_locked OR btrim(biography)='' OR (biography_zh<>'' AND zh_original=sha256(convert_to(biography,'UTF8'))) THEN NULL
   WHEN outcome='failed' AND original=sha256(convert_to(biography,'UTF8')) THEN attempted_at+make_interval(days=>$5)
   ELSE created_at END
- WHEN pending OR (bound IS NULL AND rejected) THEN NULL
+ WHEN wait_for_avbase OR pending OR (bound IS NULL AND rejected) THEN NULL
  WHEN last IS NULL THEN created_at
  ELSE last+make_interval(days=>CASE
   WHEN outcome='failed' AND attempted_at=last THEN $5
@@ -84,7 +89,7 @@ func planArgs(c model.Maintenance, id int64, discoveryRun int64) []any {
 	if c.AVBase {
 		providers = append(providers, model.AVBase)
 	}
-	if c.Wiki {
+	if c.AVBase || c.Wiki {
 		providers = append(providers, model.Wikipedia)
 	}
 	if c.Translate {

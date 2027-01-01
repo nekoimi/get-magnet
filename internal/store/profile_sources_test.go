@@ -146,8 +146,8 @@ func TestProfileProviders(t *testing.T) {
 		return d
 	}
 	height, other := 160.5, 162.0
-	av := model.ProfileSource{Name: "甲", Biography: "来源介绍", ExternalID: 42, URL: "https://www.avbase.net/talents/a", Info: model.ActorInfo{Height: &height, Agency: "A"}}
-	wiki := model.ProfileSource{Name: "甲", ExternalID: 42, URL: "https://ja.wikipedia.org/wiki/A", Info: model.ActorInfo{Height: &other, Agency: "B", Birthday: "1998-11-11", BloodType: "AB"}}
+	av := model.ProfileSource{Name: "甲原名", Biography: "来源介绍", ExternalID: 42, URL: "https://www.avbase.net/talents/a", Info: model.ActorInfo{Height: &height, Agency: "A"}}
+	wiki := model.ProfileSource{Name: "甲旧名", ExternalID: 42, URL: "https://ja.wikipedia.org/wiki/A", Info: model.ActorInfo{Height: &other, Agency: "B", Birthday: "1998-11-11", BloodType: "AB"}}
 	watch := func(key string, expected int64, v model.ProfileSource, status string) {
 		t.Helper()
 		if got, e := s.ObserveProfiles(ctx, id, key, expected, false, []model.ProfileSource{v}); e != nil || got != status {
@@ -266,17 +266,13 @@ func TestProfileAutoBind(t *testing.T) {
 	watch(id, model.Wikipedia, "bound", false, v)
 	recheck(id, "skipped")
 
-	c, err := s.Maintenance(ctx)
-	if err != nil || c.AutoBindName {
-		t.Fatal(c, err)
-	}
-	c.AutoBindName = true
-	if err = s.SaveMaintenance(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	// Exact primary names need no corroboration, even for an explicit URL.
+	watch(add("戊"), model.AVBase, "bound", true, model.ProfileSource{ExternalID: 8, Name: "戊"})
+	watch(add("己"), model.Wikipedia, "bound", false, model.ProfileSource{ExternalID: 9, Name: "己"})
 	id = add("乙", "乙别名")
 	v = model.ProfileSource{ExternalID: 2, Name: "乙"}
-	watch(id, model.Wikipedia, "pending", false, v)
+	watch(id, model.Wikipedia, "bound", false, v)
+	v.Name = "乙别名"
 	v.Info.Birthday = "1995-02-02"
 	watch(id, model.AVBase, "pending", false, v)
 	recheck(id, "pending")
@@ -287,14 +283,15 @@ func TestProfileAutoBind(t *testing.T) {
 	v.Aliases = []string{"甲"}
 	watch(id, model.AVBase, "pending", false, v)
 	v.Aliases = nil
+	v.Name = "乙别名"
 	watch(id, model.AVBase, "pending", true, v)
 	recheck(id, "pending")
-	if err = s.DecideProfile(ctx, id, model.ProfileDecision{Provider: model.AVBase, ExternalID: 2, Action: "reject"}); err != nil {
+	if err := s.DecideProfile(ctx, id, model.ProfileDecision{Provider: model.AVBase, ExternalID: 2, Action: "reject"}); err != nil {
 		t.Fatal(err)
 	}
 	recheck(id, "skipped")
 	watch(id, model.AVBase, "skipped", false, v)
-	v.ExternalID = 1 // Already bound to 甲.
+	v.Name, v.ExternalID = "乙", 1 // Already bound to 甲.
 	watch(id, model.AVBase, "pending", false, v)
 	recheck(id, "pending")
 
@@ -302,39 +299,29 @@ func TestProfileAutoBind(t *testing.T) {
 	v = model.ProfileSource{ExternalID: 3, Name: "丙"}
 	watch(id, model.AVBase, "pending", false, v, model.ProfileSource{ExternalID: 4, Name: "丙"})
 	recheck(id, "pending")
-	if err = s.DecideProfile(ctx, id, model.ProfileDecision{Provider: model.AVBase, ExternalID: 4, Action: "reject"}); err != nil {
+	if err := s.DecideProfile(ctx, id, model.ProfileDecision{Provider: model.AVBase, ExternalID: 4, Action: "reject"}); err != nil {
 		t.Fatal(err)
 	}
 	recheck(id, "bound")
 	watch(add("Ｄ"), model.AVBase, "bound", false, model.ProfileSource{ExternalID: 5, Name: "d"})
+	watch(add("庚"), model.AVBase, "bound", false, model.ProfileSource{ExternalID: 10, Name: "其他"}, model.ProfileSource{ExternalID: 11, Name: "庚"})
 }
 
-func TestProfileSingleWork(t *testing.T) {
+func TestProfileSameNameWithoutWorks(t *testing.T) {
 	ctx := t.Context()
 	s := Store{DB: isolatedDB(t)}
 	if e := s.Init(model.Task{Name: "test", Source: "one", URL: "https://one.test/list", Pages: 1}); e != nil {
 		t.Fatal(e)
 	}
-	it := model.Item{SourceKey: "one", Origin: "one", Number: "AA-01", URL: "https://one.test/AA-01", Title: "test",
-		Links:     []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"},
-		ActorRefs: []model.ActorRef{{ExternalID: "A", Name: "甲", URL: "https://one.test/actors/A"}}}
-	if _, err := s.Ingest(ctx, it, 0); err != nil {
+	id, err := s.SaveActor(ctx, model.Actor{ActorSummary: model.ActorSummary{Name: "甲"}, Aliases: []string{}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	found := []model.ProfileSource{{ExternalID: 3, Name: "甲", Solo: []string{"AA-01", "AA-02"}}}
-	if got, err := s.ObserveProfiles(ctx, 1, model.AVBase, 0, false, found); err != nil || got != "pending" {
-		t.Fatal(got, err)
-	}
-	it.Number, it.URL, it.CompleteCast = "AA-02", "https://one.test/AA-02", true
-	if _, err := s.Ingest(ctx, it, 0); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.RecheckProfile(ctx, 1, model.AVBase); err != nil || got != "bound" {
-		t.Fatal(got, err)
-	}
-	d, err := s.Actor(ctx, 1)
-	if err != nil || len(d.ProfileSources) != 1 || !slices.Equal(d.ProfileSources[0].Common, []string{"AA-02"}) {
-		t.Fatal(d, err)
+	for _, key := range []string{model.AVBase, model.Wikipedia} {
+		found := []model.ProfileSource{{ExternalID: 3, Name: "甲"}}
+		if got, err := s.ObserveProfiles(ctx, id, key, 0, false, found); err != nil || got != "bound" {
+			t.Fatal(got, err)
+		}
 	}
 }
 

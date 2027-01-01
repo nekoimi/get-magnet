@@ -111,6 +111,11 @@ func (r *Runner) Resume() error {
 	if _, e := r.DB.ExecContext(r.Parent, "UPDATE collection_runs SET status='interrupted',finished_at=now() WHERE status IN ('running','waiting_age')"); e != nil {
 		return e
 	}
+	// Resume the one-time local backfill from its last checkpoint. A user stop is final.
+	if _, e := r.DB.ExecContext(r.Parent, `UPDATE collection_runs SET status='queued',finished_at=NULL
+ WHERE kind='profile_maintenance' AND trigger_type='auto_bind' AND status='interrupted'`); e != nil {
+		return e
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.startLocked()

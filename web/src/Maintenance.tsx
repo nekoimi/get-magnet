@@ -24,7 +24,6 @@ type Settings = Record<(typeof intervals)[number][0], number> & {
   favorites_only: boolean;
   on_discovery: boolean;
   avbase: boolean;
-  auto_bind_name: boolean;
   jawiki: boolean;
   cron: string;
   translate: boolean;
@@ -80,7 +79,7 @@ export function Maintenance({
     }
   }
   function check(
-    key: "enabled" | "on_discovery" | "avbase" | "jawiki" | "translate" | "auto_bind_name",
+    key: "enabled" | "on_discovery" | "translate",
     label: string,
   ) {
     return (
@@ -148,25 +147,24 @@ export function Maintenance({
                   </select>
                 </div>
                 <div className="border-t pt-4 grid gap-3">
-                  <strong>档案来源</strong>
-                  <div className="flex gap-5 flex-wrap">
-                    {check("avbase", "AVBase")}
-                    {check("jawiki", "日文维基百科")}
-                  </div>
+                  <label className="field">
+                    档案来源
+                    <select
+                      value={settings.avbase ? "avbase" : settings.jawiki ? "jawiki" : "none"}
+                      onChange={(e) => update({
+                        avbase: e.target.value === "avbase",
+                        jawiki: e.target.value !== "none",
+                      })}
+                    >
+                      <option value="avbase">AVBase 优先，未找到时查日文维基百科</option>
+                      <option value="jawiki">仅日文维基百科</option>
+                      <option value="none">不查询档案（仅翻译）</option>
+                    </select>
+                  </label>
                   <p className="hint">
-                    通过远程浏览器查询 AVBase，再用维基补空。两个来源都保留已锁定字段，跳过待确认和已排除的身份。
+                    主名一致且身份唯一时直接绑定，无需核对生日或作品。AVBase 使用远程浏览器，访问失败时按重试间隔再查。已锁定字段和已排除的身份会保留。
                   </p>
                   {check("on_discovery", "影片采集后立即检查新发现的演员")}
-                </div>
-                <div className="border-t pt-4 grid gap-2">
-                  <strong>自动绑定</strong>
-                  <p className="hint">
-                    候选唯一且无冲突时，姓名或别名与完整生日一致即可绑定。AVBase 也可按主名和一部共同单人作品，或别名和两部共同单人作品绑定。
-                  </p>
-                  {check("auto_bind_name", "允许 AVBase 仅凭唯一主名自动绑定")}
-                  <p className="hint">
-                    缺少生日和作品佐证时可能误绑同名演员。保存后对手动补全和自动维护均生效。已有候选可在「补全档案」中批量复核。
-                  </p>
                 </div>
                 <div className="grid gap-4 border-t pt-4">
                   <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">

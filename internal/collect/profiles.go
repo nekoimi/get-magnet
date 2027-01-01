@@ -39,6 +39,9 @@ func (r *Runner) EnqueueProfiles(ctx context.Context, id int64, provider, scope,
 	if e := r.Parent.Err(); e != nil {
 		return 0, e
 	}
+	if site.Key == model.AVBase && scope != "pending" && path == "" {
+		site.Label = "AVBase 优先"
+	}
 	run, e := r.DB.EnqueueProfiles(ctx, id, site.Key, site.Label, scope, path)
 	if e == nil {
 		r.startLocked()
@@ -118,25 +121,34 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 		}
 	}()
 	offline := map[string]bool{}
-	recheck := run.Kind == "profile_sync" && run.Trigger == "recheck"
+	backfill := run.Kind == "profile_maintenance" && run.Trigger == "auto_bind"
+	recheck := backfill || (run.Kind == "profile_sync" && run.Trigger == "recheck")
+	if backfill {
+		ids = ids[min(run.Page, len(ids)):]
+	}
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		providers := []string{run.Source}
+		key := run.Source
 		switch run.Kind {
 		case "profile_translation":
-			providers = nil
+			key = ""
 		case "profile_maintenance":
-			providers = nil
+			if backfill {
+				break
+			}
 			due, e := r.due(ctx, id, run.Trigger)
 			if e != nil {
 				return e
 			}
-			for _, key := range []string{model.AVBase, model.Wikipedia} {
-				if due[key] && !offline[key] {
-					providers = append(providers, key)
-				}
+			switch {
+			case due[model.AVBase]:
+				key = model.AVBase
+			case due[model.Wikipedia]:
+				key = model.Wikipedia
+			default:
+				key = ""
 			}
 		}
 		failure := func(label string, err error) {
@@ -146,7 +158,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 			}
 		}
 		updated := false
-		for _, key := range providers {
+		for key != "" && !offline[key] {
 			var outcome string
 			var err error
 			if recheck {
@@ -177,7 +189,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 					offline[key] = true
 				}
 				failure(key, err)
-				continue
+				break
 			}
 			switch outcome {
 			case "bound":
@@ -188,9 +200,26 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 				}
 			case "pending":
 				run.PendingProfiles++
-			default:
+			case "skipped":
+				// Only a clean miss can fall back. Re-read the due dates after
+				// recording it so a recent Wiki lookup is not repeated.
+				if key == model.AVBase && !recheck && run.Entry == "" && !offline[model.Wikipedia] {
+					fallback := true
+					if run.Kind == "profile_maintenance" {
+						due, e := r.due(ctx, id, run.Trigger)
+						if e != nil {
+							return e
+						}
+						fallback = due[model.Wikipedia]
+					}
+					if fallback {
+						key = model.Wikipedia
+						continue
+					}
+				}
 				run.Skipped++
 			}
+			break
 		}
 		if run.Kind == "profile_translation" || ((!recheck || updated) && r.TranslationStatus().Enabled) {
 			err := r.translate(ctx, id, run)

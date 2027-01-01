@@ -1057,7 +1057,7 @@ func testMaintenance(t *testing.T, runner *collect.Runner, call func(string, str
 	call("POST", "/api/runs", `{"source":"fixture","url":"https://sample.test/list","category_id":1,"max_pages":1}`)
 	runner.Wait()
 	list, _, err = runner.DB.History(t.Context(), store.RunFilter{Limit: 1})
-	if err != nil || len(list) == 0 || list[0].Trigger != "discovery" || list[0].Pages != 1 || list[0].PendingProfiles != 1 || list[0].Skipped != 1 || list[0].Status != "completed" {
+	if err != nil || len(list) == 0 || list[0].Trigger != "discovery" || list[0].Pages != 1 || list[0].PendingProfiles != 1 || list[0].Skipped != 0 || list[0].Status != "completed" {
 		t.Fatal(list, err)
 	}
 }

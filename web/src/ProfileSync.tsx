@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { RiExternalLinkLine, RiLockLine } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -35,19 +35,6 @@ export function ProfileJob({
   const bound = actor?.profile_sources?.find(
     (s) => s.provider === provider && s.status === "bound",
   );
-  const [nameOnly, setNameOnly] = useState<boolean>();
-  useEffect(() => {
-    if (wiki || bound) return;
-    const ac = new AbortController();
-    api<{ settings: { auto_bind_name: boolean } }>(
-      "/actors/maintenance",
-      undefined,
-      ac.signal,
-    )
-      .then(({ settings }) => setNameOnly(!!settings.auto_bind_name))
-      .catch(() => setNameOnly(undefined));
-    return () => ac.abort();
-  }, [wiki, bound]);
   return (
     <Dialog
       open
@@ -97,7 +84,7 @@ export function ProfileJob({
               >
                 {Object.entries(profileProviders).map(([key, name]) => (
                   <option key={key} value={key}>
-                    {name}
+                    {key === "avbase" && !recheck ? "AVBase 优先，未找到时查日文维基百科" : name}
                   </option>
                 ))}
               </select>
@@ -130,7 +117,7 @@ export function ProfileJob({
                 <p className="hint">
                   {bound
                     ? "留空则刷新已绑定页面。"
-                    : "留空按演员名查找。手动指定的页面需要你确认后才会绑定。"}
+                    : "留空按演员名查找。填写地址后仅核对指定页面。"}
                 </p>
               </>
             ) : (
@@ -158,20 +145,16 @@ export function ProfileJob({
                 ? "使用已保存的候选重新判断，不重新抓取档案。跳过已暂停维护的演员。"
                 : bound
                   ? "将访问已绑定页面或指定地址。"
-                  : "将用演员名和别名或指定地址访问" + site + "。"}
+                  : wiki
+                    ? "将查询日文维基百科。"
+                    : "按名称先查 AVBase，未找到时再查日文维基百科。"}
               {wiki
                 ? "仅填补未锁定的空项，保留已有值。"
                 : "绑定后可能更新未锁定的资料。"}
             </p>
             {!bound && (
               <p className="hint">
-                候选唯一且无冲突时，姓名或别名与完整生日一致即可自动绑定。
-                {!wiki &&
-                  (nameOnly
-                    ? "已允许 AVBase 仅凭唯一主名绑定，可能误绑同名演员。"
-                    : "AVBase 也可按主名和一部共同单人作品，或别名和两部共同单人作品绑定。")}
-                {!wiki && nameOnly === undefined && "仅凭主名绑定以「自动维护」中的设置为准。"}
-                {recheck && "手动指定的页面仍需确认。"}
+                主名一致且身份唯一时直接绑定，无需核对生日或作品。已锁定的字段会保留。
                 {!actor && "收藏演员优先，可在执行记录中停止任务。"}
               </p>
             )}

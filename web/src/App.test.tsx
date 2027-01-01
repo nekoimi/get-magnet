@@ -422,7 +422,6 @@ function setup(
             cron: "0 3 * * *",
             avbase: true,
             jawiki: false,
-            auto_bind_name: false,
             on_discovery: true,
             translate: false,
             favorites_only: false,
@@ -1757,7 +1756,7 @@ test("平台连接测试与演员自动翻译独立配置", async () => {
   await user.click(screen.getByRole("link", { name: "演员管理" }));
   await user.click(await screen.findByRole("button", { name: "自动维护" }));
   await user.click(await screen.findByLabelText("启用演员档案维护"));
-  await user.click(screen.getByLabelText("允许 AVBase 仅凭唯一主名自动绑定"));
+  expect((screen.getByLabelText("档案来源") as HTMLSelectElement).value).toBe("avbase");
   await user.click(screen.getByLabelText("自动翻译中文简介"));
   await user.selectOptions(screen.getByLabelText("维护范围"), "favorites");
   await user.click(screen.getByText("保存设置"));
@@ -1768,7 +1767,7 @@ test("平台连接测试与演员自动翻译独立配置", async () => {
   expect(JSON.parse(String(req?.[1].body))).toMatchObject({
     enabled: true,
     favorites_only: true,
-    auto_bind_name: true,
+    avbase: true,
     translate: true,
     limit: 100,
   });

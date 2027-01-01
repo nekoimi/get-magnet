@@ -63,6 +63,7 @@ func TestMaintenancePlan(t *testing.T) {
 	check(2)
 	c.FavoritesOnly = false
 	must(s.RecordAttempt(ctx, 2, "avbase", "skipped", nil))
+	must(s.RecordAttempt(ctx, 2, "jawiki", "skipped", nil))
 	must(s.RecordAttempt(ctx, 1, "avbase", "", errors.New("offline")))
 	check()
 	v, e := s.MaintenanceStatus(ctx, 1, c)
@@ -84,6 +85,12 @@ func TestMaintenancePlan(t *testing.T) {
 	}
 	c.Wiki = true
 	c.Limit = 10
+	check(1)
+	// Only a clean miss permits a Wiki request, even if the primary is not due.
+	_, e = s.Exec("DELETE FROM actor_maintenance_attempts WHERE provider='jawiki'")
+	must(e)
+	check(2, 1)
+	c.AVBase = false
 	check(2, 3, 1, 4)
 }
 

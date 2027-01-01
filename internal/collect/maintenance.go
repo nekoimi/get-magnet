@@ -87,8 +87,8 @@ func (r *Runner) EnqueueMaintenance(ctx context.Context, trigger string, discove
 	}
 	c.Translate = c.Translate && r.TranslationStatus().Enabled
 	if c.AVBase && (r.NoImageBrowser || r.Browser == nil) {
-		c.AVBase = false
-		if !c.Wiki && !c.Translate {
+		c.AVBase, c.Wiki = false, false
+		if !c.Translate {
 			return 0, errors.New("AVBase 需要配置远程浏览器")
 		}
 	}
@@ -111,7 +111,9 @@ func (r *Runner) due(ctx context.Context, id int64, trigger string) (map[string]
 		return nil, e
 	}
 	c.Translate = c.Translate && r.TranslationStatus().Enabled
-	c.AVBase = c.AVBase && !r.NoImageBrowser && r.Browser != nil
+	if c.AVBase && (r.NoImageBrowser || r.Browser == nil) {
+		c.AVBase, c.Wiki = false, false
+	}
 	status, e := r.DB.MaintenanceStatus(ctx, id, c)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
