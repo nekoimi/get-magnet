@@ -17,14 +17,14 @@ type ProfileReader interface {
 }
 
 func (r *Runner) EnqueueProfiles(ctx context.Context, id int64, provider, scope, path string) (int64, error) {
-	if r.Profiles == nil {
+	if scope != "pending" && r.Profiles == nil {
 		return 0, errors.New("当前服务未配置档案来源")
 	}
 	site, e := profile.Resolve(provider)
 	if e != nil {
 		return 0, e
 	}
-	if site.Key == model.AVBase && (r.NoImageBrowser || r.Browser == nil) {
+	if scope != "pending" && site.Key == model.AVBase && (r.NoImageBrowser || r.Browser == nil) {
 		return 0, errors.New("AVBase 需要配置远程浏览器")
 	}
 	if path != "" {
@@ -118,6 +118,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 		}
 	}()
 	offline := map[string]bool{}
+	recheck := run.Kind == "profile_sync" && run.Trigger == "recheck"
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -144,13 +145,22 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 				run.Errors = append(run.Errors, fmt.Sprintf("演员 #%d · %s · %v", id, label, err))
 			}
 		}
+		updated := false
 		for _, key := range providers {
-			outcome, err := r.syncOne(ctx, page, cache, id, key, run.Entry)
+			var outcome string
+			var err error
+			if recheck {
+				outcome, err = r.DB.RecheckProfile(ctx, id, key)
+			} else {
+				outcome, err = r.syncOne(ctx, page, cache, id, key, run.Entry)
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if e = r.DB.RecordAttempt(ctx, id, key, outcome, err); e != nil {
-				return e
+			if !recheck {
+				if e = r.DB.RecordAttempt(ctx, id, key, outcome, err); e != nil {
+					return e
+				}
 			}
 			if err != nil {
 				if terminal(err) {
@@ -171,6 +181,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 			}
 			switch outcome {
 			case "bound":
+				updated = true
 				run.Updated++
 				if key == model.AVBase {
 					portraits = append(portraits, id)
@@ -181,7 +192,7 @@ func (r *Runner) syncProfiles(ctx context.Context, run *model.Run) error {
 				run.Skipped++
 			}
 		}
-		if run.Kind == "profile_translation" || r.TranslationStatus().Enabled {
+		if run.Kind == "profile_translation" || ((!recheck || updated) && r.TranslationStatus().Enabled) {
 			err := r.translate(ctx, id, run)
 			if ctx.Err() != nil {
 				return ctx.Err()

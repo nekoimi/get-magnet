@@ -47,15 +47,19 @@ func (s Store) ProfileTarget(ctx context.Context, id int64, provider string) (na
 
 // Compare confirmed single-cast observations on both sides, not the editable cast list.
 func evidence(ctx context.Context, tx *sql.Tx, id int64, v *model.ProfileSource) (bool, error) {
-	var matches, ambiguous, conflict bool
+	var matches, ambiguous, conflict, sameBirthday, primaryMatch, autoBindName bool
 	var common []string
 	err := tx.QueryRowContext(ctx, `WITH names AS (SELECT actor_key(x) k FROM unnest($2::text[]) x WHERE actor_key(x)<>'')
  SELECT EXISTS(SELECT FROM visible_names WHERE actor_id=$1 AND normalized_name IN(SELECT k FROM names)),
  EXISTS(SELECT FROM visible_names WHERE actor_id<>$1 AND normalized_name IN(SELECT k FROM names)),
- EXISTS(SELECT FROM actor_profiles WHERE actor_id=$1 AND birthday<>nullif($3,'')::date),
+ coalesce(p.birthday<>nullif($3,'')::date,false),coalesce(p.birthday=nullif($3,'')::date,false),
+ actor_key(a.name)=actor_key($5) AND actor_key($5)<>'',
+ coalesce((SELECT (settings->>'auto_bind_name')::boolean FROM actor_maintenance_settings),false),
  ARRAY(SELECT DISTINCT i.normalized_number FROM observed_credits c JOIN items i ON i.id=c.item_id
- WHERE c.actor_id=$1 AND c.complete_cast AND i.normalized_number=ANY($4::text[]) ORDER BY i.normalized_number)`,
-		id, pq.Array(append([]string{v.Name}, v.Aliases...)), v.Info.Birthday, pq.Array(v.Solo)).Scan(&matches, &ambiguous, &conflict, pq.Array(&common))
+ WHERE c.actor_id=$1 AND c.complete_cast AND i.normalized_number=ANY($4::text[]) ORDER BY i.normalized_number)
+ FROM actors a LEFT JOIN actor_profiles p ON p.actor_id=a.id WHERE a.id=$1`,
+		id, pq.Array(append([]string{v.Name}, v.Aliases...)), v.Info.Birthday, pq.Array(v.Solo), v.Name).
+		Scan(&matches, &ambiguous, &conflict, &sameBirthday, &primaryMatch, &autoBindName, pq.Array(&common))
 	if err != nil {
 		return false, err
 	}
@@ -67,13 +71,24 @@ func evidence(ctx context.Context, tx *sql.Tx, id int64, v *model.ProfileSource)
 		v.Reason = "本地存在同名档案"
 	case conflict:
 		v.Reason = "出生日期不一致"
-	case v.Provider == model.Wikipedia:
-		v.Reason = "维基词条需手动核对身份"
-	case len(common) < 2:
-		v.Reason = "共同单人作品不足两部"
-	default:
-		v.Reason = "名称与共同单人作品匹配"
+	case sameBirthday:
+		v.Reason = "姓名或别名与完整出生日期一致"
 		return true, nil
+	case v.Provider != model.AVBase:
+		v.Reason = "缺少可核对的完整出生日期"
+	case primaryMatch && len(common) >= 1:
+		v.Reason = "主名一致且有共同单人作品"
+		return true, nil
+	case len(common) >= 2:
+		v.Reason = "别名匹配且至少两部单人作品一致"
+		return true, nil
+	case primaryMatch && autoBindName:
+		v.Reason = "已启用按唯一主名自动绑定"
+		return true, nil
+	case primaryMatch:
+		v.Reason = "主名一致，但缺少共同单人作品或生日佐证"
+	default:
+		v.Reason = "仅别名匹配，缺少生日佐证且共同单人作品不足两部"
 	}
 	return false, nil
 }
@@ -176,6 +191,30 @@ func writeProfile(ctx context.Context, tx *sql.Tx, id int64, v model.ProfileSour
 	return e
 }
 
+func resolveProfile(ctx context.Context, tx *sql.Tx, id int64, v *model.ProfileSource, bound, multiple bool) (string, error) {
+	strong, err := evidence(ctx, tx, id, v)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case bound:
+		v.Reason = "已绑定 ID 一致"
+	case v.Manual:
+		v.Reason = "手动指定页面，请确认身份"
+		return "pending", nil
+	case multiple:
+		v.Reason = "多个候选，请核对身份"
+		return "pending", nil
+	case !strong:
+		return "pending", nil
+	}
+	if err = applyProfile(ctx, tx, id, *v); errors.Is(err, errBound) {
+		v.Reason = err.Error()
+		return "pending", nil
+	}
+	return "bound", err
+}
+
 // Resolve after the network request under the same identity lock as edits and merges.
 func (s Store) ObserveProfiles(ctx context.Context, id int64, provider string, expected int64, manual bool, found []model.ProfileSource) (string, error) {
 	outcome := "skipped"
@@ -204,30 +243,10 @@ func (s Store) ObserveProfiles(ctx context.Context, id int64, provider string, e
 			if rejected && !manual {
 				continue
 			}
-			strong, e := evidence(ctx, tx, id, &v)
+			v.Manual = bound == 0 && (manual || manualPending)
+			status, e := resolveProfile(ctx, tx, id, &v, bound != 0, len(found) > 1 || otherPending)
 			if e != nil {
 				return e
-			}
-			status := "pending"
-			switch {
-			case bound != 0:
-				status = "bound"
-				v.Reason = "已绑定 ID 一致"
-			case manual || manualPending:
-				v.Manual = true
-				v.Reason = "手动指定页面，请确认身份"
-			case len(found) > 1 || otherPending:
-				v.Reason = "多个候选，请核对身份"
-			case strong:
-				status = "bound"
-			}
-			if status == "bound" {
-				if e = applyProfile(ctx, tx, id, v); errors.Is(e, errBound) {
-					status = "pending"
-					v.Reason = e.Error()
-				} else if e != nil {
-					return e
-				}
 			}
 			b, e := json.Marshal(v)
 			if e != nil {
@@ -249,6 +268,50 @@ func (s Store) ObserveProfiles(ctx context.Context, id int64, provider string, e
 			return errors.New("来源页面未返回已绑定的演员 ID，已保留原档案")
 		}
 		return nil
+	})
+	return outcome, err
+}
+
+// Recheck only the current pending observation. Keep its original fetch time and source data.
+func (s Store) RecheckProfile(ctx context.Context, id int64, provider string) (string, error) {
+	outcome := "skipped"
+	err := s.identityTx(ctx, func(tx *sql.Tx) error {
+		bound, e := lockProfile(ctx, tx, id, provider)
+		if e == sql.ErrNoRows || bound != 0 {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		var data []byte
+		var external int64
+		var multiple bool
+		e = tx.QueryRowContext(ctx, `SELECT external_id,observation,count(*) OVER()>1
+ FROM actor_profile_sources p JOIN actors a ON a.id=p.actor_id
+ WHERE actor_id=$1 AND provider=$2 AND status='pending' AND NOT a.maintenance_paused LIMIT 1`, id, provider).Scan(&external, &data, &multiple)
+		if e == sql.ErrNoRows {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		if multiple {
+			outcome = "pending"
+			return nil
+		}
+		var v model.ProfileSource
+		if e = json.Unmarshal(data, &v); e != nil {
+			return e
+		}
+		v.Provider, v.ExternalID = provider, external
+		outcome, e = resolveProfile(ctx, tx, id, &v, false, false)
+		if e != nil {
+			return e
+		}
+		_, e = tx.ExecContext(ctx, `UPDATE actor_profile_sources SET status=$4,
+ observation=observation || jsonb_build_object('reason',$5::text,'common',$6::text[])
+ WHERE actor_id=$1 AND provider=$2 AND external_id=$3 AND status='pending'`, id, provider, external, outcome, v.Reason, pq.Array(v.Common))
+		return e
 	})
 	return outcome, err
 }

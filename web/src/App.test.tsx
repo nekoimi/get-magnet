@@ -422,6 +422,7 @@ function setup(
             cron: "0 3 * * *",
             avbase: true,
             jawiki: false,
+            auto_bind_name: false,
             on_discovery: true,
             translate: false,
             favorites_only: false,
@@ -1146,6 +1147,22 @@ test("筛选待确认演员并批量补全收藏档案", async () => {
   ).toBe(true);
 });
 
+test("可批量复核已保存的待确认档案", async () => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#actors");
+  const { user, fetcher } = setup();
+  await user.click(await screen.findByText("补全档案"));
+  await user.selectOptions(screen.getByLabelText("补全范围"), "pending");
+  await screen.findByText(/不重新抓取档案/);
+  await user.click(screen.getByText("加入队列"));
+  await screen.findByText("历史记录");
+  const req = fetcher.mock.calls.find(([u]) => u === "/api/actors/profiles");
+  expect(JSON.parse(String(req?.[1].body))).toEqual({
+    provider: "avbase",
+    scope: "pending",
+  });
+});
+
 test("演员主页可直接打开、修改个人资料、设置字段锁并清空尺寸", async () => {
   sessionStorage.setItem("token", "sample");
   history.replaceState(null, "", "/#actors/1");
@@ -1740,6 +1757,7 @@ test("平台连接测试与演员自动翻译独立配置", async () => {
   await user.click(screen.getByRole("link", { name: "演员管理" }));
   await user.click(await screen.findByRole("button", { name: "自动维护" }));
   await user.click(await screen.findByLabelText("启用演员档案维护"));
+  await user.click(screen.getByLabelText("允许 AVBase 仅凭唯一主名自动绑定"));
   await user.click(screen.getByLabelText("自动翻译中文简介"));
   await user.selectOptions(screen.getByLabelText("维护范围"), "favorites");
   await user.click(screen.getByText("保存设置"));
@@ -1750,6 +1768,7 @@ test("平台连接测试与演员自动翻译独立配置", async () => {
   expect(JSON.parse(String(req?.[1].body))).toMatchObject({
     enabled: true,
     favorites_only: true,
+    auto_bind_name: true,
     translate: true,
     limit: 100,
   });

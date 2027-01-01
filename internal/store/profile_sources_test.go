@@ -233,6 +233,111 @@ func TestProfileProviders(t *testing.T) {
 	}
 }
 
+func TestProfileAutoBind(t *testing.T) {
+	ctx := t.Context()
+	s := Store{DB: isolatedDB(t)}
+	if e := s.Init(model.Task{Name: "test", Source: "one", URL: "https://one.test/list", Pages: 1}); e != nil {
+		t.Fatal(e)
+	}
+	const birthday = "1995-02-01"
+	add := func(name string, aliases ...string) int64 {
+		t.Helper()
+		id, err := s.SaveActor(ctx, model.Actor{ActorSummary: model.ActorSummary{Name: name}, Aliases: append([]string{}, aliases...), Info: &model.ActorInfo{Birthday: birthday}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	watch := func(id int64, provider, want string, manual bool, found ...model.ProfileSource) {
+		t.Helper()
+		if got, err := s.ObserveProfiles(ctx, id, provider, 0, manual, found); err != nil || got != want {
+			t.Fatal(got, err)
+		}
+	}
+	recheck := func(id int64, want string) {
+		t.Helper()
+		if got, err := s.RecheckProfile(ctx, id, model.AVBase); err != nil || got != want {
+			t.Fatal(got, err)
+		}
+	}
+	id := add("甲", "甲旧名")
+	v := model.ProfileSource{ExternalID: 1, Name: "甲旧名", Info: model.ActorInfo{Birthday: birthday}}
+	watch(id, model.AVBase, "bound", false, v)
+	watch(id, model.Wikipedia, "bound", false, v)
+	recheck(id, "skipped")
+
+	c, err := s.Maintenance(ctx)
+	if err != nil || c.AutoBindName {
+		t.Fatal(c, err)
+	}
+	c.AutoBindName = true
+	if err = s.SaveMaintenance(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	id = add("乙", "乙别名")
+	v = model.ProfileSource{ExternalID: 2, Name: "乙"}
+	watch(id, model.Wikipedia, "pending", false, v)
+	v.Info.Birthday = "1995-02-02"
+	watch(id, model.AVBase, "pending", false, v)
+	recheck(id, "pending")
+	v.Info.Birthday = ""
+	v.Name = "乙别名"
+	watch(id, model.AVBase, "pending", false, v)
+	v.Name = "乙"
+	v.Aliases = []string{"甲"}
+	watch(id, model.AVBase, "pending", false, v)
+	v.Aliases = nil
+	watch(id, model.AVBase, "pending", true, v)
+	recheck(id, "pending")
+	if err = s.DecideProfile(ctx, id, model.ProfileDecision{Provider: model.AVBase, ExternalID: 2, Action: "reject"}); err != nil {
+		t.Fatal(err)
+	}
+	recheck(id, "skipped")
+	watch(id, model.AVBase, "skipped", false, v)
+	v.ExternalID = 1 // Already bound to 甲.
+	watch(id, model.AVBase, "pending", false, v)
+	recheck(id, "pending")
+
+	id = add("丙")
+	v = model.ProfileSource{ExternalID: 3, Name: "丙"}
+	watch(id, model.AVBase, "pending", false, v, model.ProfileSource{ExternalID: 4, Name: "丙"})
+	recheck(id, "pending")
+	if err = s.DecideProfile(ctx, id, model.ProfileDecision{Provider: model.AVBase, ExternalID: 4, Action: "reject"}); err != nil {
+		t.Fatal(err)
+	}
+	recheck(id, "bound")
+	watch(add("Ｄ"), model.AVBase, "bound", false, model.ProfileSource{ExternalID: 5, Name: "d"})
+}
+
+func TestProfileSingleWork(t *testing.T) {
+	ctx := t.Context()
+	s := Store{DB: isolatedDB(t)}
+	if e := s.Init(model.Task{Name: "test", Source: "one", URL: "https://one.test/list", Pages: 1}); e != nil {
+		t.Fatal(e)
+	}
+	it := model.Item{SourceKey: "one", Origin: "one", Number: "AA-01", URL: "https://one.test/AA-01", Title: "test",
+		Links:     []string{"magnet:?xt=urn:btih:1111111111111111111111111111111111111111"},
+		ActorRefs: []model.ActorRef{{ExternalID: "A", Name: "甲", URL: "https://one.test/actors/A"}}}
+	if _, err := s.Ingest(ctx, it, 0); err != nil {
+		t.Fatal(err)
+	}
+	found := []model.ProfileSource{{ExternalID: 3, Name: "甲", Solo: []string{"AA-01", "AA-02"}}}
+	if got, err := s.ObserveProfiles(ctx, 1, model.AVBase, 0, false, found); err != nil || got != "pending" {
+		t.Fatal(got, err)
+	}
+	it.Number, it.URL, it.CompleteCast = "AA-02", "https://one.test/AA-02", true
+	if _, err := s.Ingest(ctx, it, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.RecheckProfile(ctx, 1, model.AVBase); err != nil || got != "bound" {
+		t.Fatal(got, err)
+	}
+	d, err := s.Actor(ctx, 1)
+	if err != nil || len(d.ProfileSources) != 1 || !slices.Equal(d.ProfileSources[0].Common, []string{"AA-02"}) {
+		t.Fatal(d, err)
+	}
+}
+
 func TestLegacyProfileObservation(t *testing.T) {
 	ctx := t.Context()
 	s := Store{DB: isolatedDB(t)}

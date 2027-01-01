@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RiExternalLinkLine, RiLockLine } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -28,11 +28,26 @@ export function ProfileJob({
   const [busy, set] = useState(false),
     [error, warn] = useState("");
   const [provider, choose] = useState<ProfileProvider>("avbase");
+  const [scope, setScope] = useState("missing");
+  const recheck = !actor && scope === "pending";
   const site = profileProviders[provider];
   const wiki = provider === "jawiki";
   const bound = actor?.profile_sources?.find(
     (s) => s.provider === provider && s.status === "bound",
   );
+  const [nameOnly, setNameOnly] = useState<boolean>();
+  useEffect(() => {
+    if (wiki || bound) return;
+    const ac = new AbortController();
+    api<{ settings: { auto_bind_name: boolean } }>(
+      "/actors/maintenance",
+      undefined,
+      ac.signal,
+    )
+      .then(({ settings }) => setNameOnly(!!settings.auto_bind_name))
+      .catch(() => setNameOnly(undefined));
+    return () => ac.abort();
+  }, [wiki, bound]);
   return (
     <Dialog
       open
@@ -56,9 +71,9 @@ export function ProfileJob({
                   })
                 : await api<number>("/actors/profiles", {
                     provider,
-                    scope: data.get("scope"),
+                    scope,
                   });
-              success("档案补全已加入队列 #" + id);
+              success((recheck ? "档案复核" : "档案补全") + "已加入队列 #" + id);
               changed(id);
               close();
               if (!actor) location.hash = "runs";
@@ -121,29 +136,45 @@ export function ProfileJob({
             ) : (
               <label className="field">
                 补全范围
-                <select name="scope" defaultValue="missing">
+                <select
+                  value={scope}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setScope(e.target.value);
+                    warn("");
+                  }}
+                >
                   <option value="missing">
                     未匹配演员（跳过此来源已绑定和待确认的演员）
                   </option>
+                  <option value="pending">复核待确认档案（按当前规则自动绑定）</option>
                   <option value="favorites">收藏演员</option>
                   <option value="all">全部演员</option>
                 </select>
               </label>
             )}
             <p className="bg-muted p-3 text-sm leading-6">
-              {bound
-                ? "将访问已绑定页面或指定地址。"
-                : "将用演员名和别名或指定地址访问" + site + "。"}
+              {recheck
+                ? "使用已保存的候选重新判断，不重新抓取档案。跳过已暂停维护的演员。"
+                : bound
+                  ? "将访问已绑定页面或指定地址。"
+                  : "将用演员名和别名或指定地址访问" + site + "。"}
               {wiki
-                ? "首次绑定需人工确认。仅填补未锁定的空项，保留已有值。"
-                : "作品编号仅在本地比对。未锁定的资料可能更新。"}
+                ? "仅填补未锁定的空项，保留已有值。"
+                : "绑定后可能更新未锁定的资料。"}
             </p>
-            <p className="hint">
-              {wiki
-                ? "在「档案待确认」核对人物词条。绑定后可逐项采纳不同的来源值。"
-                : "姓名和至少两部单人作品一致且无冲突时自动绑定。其他候选在「档案待确认」中核对。"}
-              {!actor && "收藏演员优先，可在执行记录中停止任务。"}
-            </p>
+            {!bound && (
+              <p className="hint">
+                候选唯一且无冲突时，姓名或别名与完整生日一致即可自动绑定。
+                {!wiki &&
+                  (nameOnly
+                    ? "已允许 AVBase 仅凭唯一主名绑定，可能误绑同名演员。"
+                    : "AVBase 也可按主名和一部共同单人作品，或别名和两部共同单人作品绑定。")}
+                {!wiki && nameOnly === undefined && "仅凭主名绑定以「自动维护」中的设置为准。"}
+                {recheck && "手动指定的页面仍需确认。"}
+                {!actor && "收藏演员优先，可在执行记录中停止任务。"}
+              </p>
+            )}
             {error && (
               <p role="alert" className="text-destructive">
                 {error}

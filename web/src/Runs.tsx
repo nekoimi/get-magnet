@@ -58,6 +58,7 @@ function Status({ run: r }: { run: Run }) {
 }
 const triggers: Record<string, string> = {
   manual: "手动",
+  recheck: "重新核对",
   history: "历史补全",
   discovery: "新发现",
   change: "档案更新",
@@ -167,14 +168,14 @@ function Counts({ run: r }: { run: Run }) {
   if (r.kind === "profile_sync" || r.kind === "profile_maintenance")
     return (
       <p>
-        已同步 {r.updated_items}
+        {r.trigger === "recheck" ? "已绑定" : "已同步"} {r.updated_items}
         <a
           className="mx-3 text-link hover:underline"
           href="#actors?pending_profile=1"
         >
           待确认 {r.pending_profiles}
         </a>
-        未匹配 {r.skipped}　翻译 {r.translated || 0}　失败 {r.failed}
+        {r.trigger === "recheck" ? "跳过" : "未匹配"} {r.skipped}　翻译 {r.translated || 0}　失败 {r.failed}
       </p>
     );
   return (

@@ -24,6 +24,7 @@ type Settings = Record<(typeof intervals)[number][0], number> & {
   favorites_only: boolean;
   on_discovery: boolean;
   avbase: boolean;
+  auto_bind_name: boolean;
   jawiki: boolean;
   cron: string;
   translate: boolean;
@@ -79,7 +80,7 @@ export function Maintenance({
     }
   }
   function check(
-    key: "enabled" | "on_discovery" | "avbase" | "jawiki" | "translate",
+    key: "enabled" | "on_discovery" | "avbase" | "jawiki" | "translate" | "auto_bind_name",
     label: string,
   ) {
     return (
@@ -153,9 +154,19 @@ export function Maintenance({
                     {check("jawiki", "日文维基百科")}
                   </div>
                   <p className="hint">
-                    通过远程浏览器查询 AVBase，再用维基补空。维基首次绑定需人工确认。已锁定字段、待确认和排除的身份会保留。
+                    通过远程浏览器查询 AVBase，再用维基补空。两个来源都保留已锁定字段，跳过待确认和已排除的身份。
                   </p>
                   {check("on_discovery", "影片采集后立即检查新发现的演员")}
+                </div>
+                <div className="border-t pt-4 grid gap-2">
+                  <strong>自动绑定</strong>
+                  <p className="hint">
+                    候选唯一且无冲突时，姓名或别名与完整生日一致即可绑定。AVBase 也可按主名和一部共同单人作品，或别名和两部共同单人作品绑定。
+                  </p>
+                  {check("auto_bind_name", "允许 AVBase 仅凭唯一主名自动绑定")}
+                  <p className="hint">
+                    缺少生日和作品佐证时可能误绑同名演员。保存后对手动补全和自动维护均生效。已有候选可在「补全档案」中批量复核。
+                  </p>
                 </div>
                 <div className="grid gap-4 border-t pt-4">
                   <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">

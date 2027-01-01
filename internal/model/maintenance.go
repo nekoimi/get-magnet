@@ -7,6 +7,7 @@ type Maintenance struct {
 	OnDiscovery    bool   `json:"on_discovery"`
 	FavoritesOnly  bool   `json:"favorites_only"`
 	AVBase         bool   `json:"avbase"`
+	AutoBindName   bool   `json:"auto_bind_name"`
 	Wiki           bool   `json:"jawiki"`
 	Translate      bool   `json:"translate"`
 	Cron           string `json:"cron"`
