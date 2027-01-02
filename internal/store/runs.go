@@ -65,7 +65,17 @@ func (s Store) CancelQueued(ctx context.Context, id int64) (bool, error) {
 }
 
 func (s Store) Progress(ctx context.Context, r model.Run) error {
-	_, err := s.ExecContext(ctx, `UPDATE collection_runs SET page=$2,added=$3,duplicates=$4,failed=$5,errors=$6,status=$7,
+	var prefix string
+	if (r.Kind == AvatarJob || r.Kind == CoverJob) && r.Failed > 0 {
+		// One image is checkpointed at a time. Capture its ID atomically with
+		// the counter, including a terminal failure recorded by finish().
+		prefix = `WITH failure AS (
+ INSERT INTO image_run_failures(run_id,target)
+ SELECT id,image_targets[$2] FROM collection_runs
+ WHERE id=$1 AND failed<$5 AND image_targets[$2] IS NOT NULL
+ ON CONFLICT DO NOTHING) `
+	}
+	_, err := s.ExecContext(ctx, prefix+`UPDATE collection_runs SET page=$2,added=$3,duplicates=$4,failed=$5,errors=$6,status=$7,
  updated_items=$8,added_links=$9,added_subtitles=$10,added_censored=$11,upgraded=$12,skipped=$13,
  pending_profiles=$14,translated=$15,added_ltx=$16,queued_at=CASE WHEN $7='queued' THEN now() ELSE queued_at END,finished_at=CASE WHEN $7 IN ('running','waiting_age','queued') THEN NULL ELSE now() END WHERE id=$1`, r.ID, r.Page, r.Added, r.Duplicates, r.Failed, pq.Array(r.Errors), r.Status, r.Updated, r.AddedLinks, r.AddedSubtitles, r.AddedCensored, r.Upgraded, r.Skipped, r.PendingProfiles, r.Translated, r.AddedLTX)
 	return err

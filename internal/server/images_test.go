@@ -172,7 +172,7 @@ func testImages(t *testing.T, r *collect.Runner, call func(string, string, strin
 		t.Fatal(h, e)
 	}
 	f.mismatch = false
-	call("POST", "/api/items/covers", `{"scope":"failed"}`)
+	call("POST", "/api/items/covers", fmt.Sprintf(`{"scope":"failed_run","run_id":%d}`, history[0].ID))
 	r.Wait()
 	history, _, e = r.DB.History(ctx, store.RunFilter{Limit: 1})
 	if e != nil || history[0].Updated != 1 {

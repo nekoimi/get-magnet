@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
+import { success } from "@/components/ui/toast";
 import {
   Table,
   TableHeader,
@@ -72,9 +73,11 @@ const triggerLabel = (r: Run) => triggers[r.trigger] || r.trigger;
 function AvatarFailure({
   detail,
   refresh,
+  batchBusy,
 }: {
   detail: string;
   refresh: () => void;
+  batchBusy: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState(false);
@@ -96,7 +99,7 @@ function AvatarFailure({
         <Button
           size="sm"
           variant="outline"
-          disabled={busy || queued}
+          disabled={busy || queued || batchBusy}
           onClick={async () => {
             setBusy(true);
             setError("");
@@ -126,6 +129,9 @@ function AvatarFailure({
 
 const isImage = (r: Run) =>
   r.kind === "avatar_backfill" || r.kind === "cover_backfill";
+const canRetryImages = (r: Run) =>
+  isImage(r) && r.source !== "gfriends" && r.failed > 0 && !!r.finished &&
+  !isActive(r) && r.status !== "queued";
 const isMaintenance = (r: Run) =>
   isImage(r) ||
   r.kind === "film_metadata" ||
@@ -253,6 +259,42 @@ export function Runs({
   const queued = history?.active?.filter((r) => r.status === "queued") || [];
 
   const [current, setCurrent] = useState<number>();
+  const [retrying, setRetrying] = useState<number>();
+  const [retried, setRetried] = useState<Record<number, number>>({});
+  const [retryError, setRetryError] = useState<{ id: number; text: string }>();
+  function retryButton(run: Run, compact = false) {
+    if (!canRetryImages(run)) return null;
+    const job = retried[run.id];
+    return (
+      <Button
+        size="sm"
+        variant={compact ? "link" : "outline"}
+        className={compact ? "px-1 text-link" : ""}
+        disabled={retrying !== undefined || !!job}
+        onClick={async () => {
+          setRetrying(run.id);
+          setRetryError(undefined);
+          try {
+            const path = run.kind === "avatar_backfill" ? "/actors/avatars" : "/items/covers";
+            const id = await api<number>(path, { scope: "failed_run", run_id: run.id });
+            setRetried((prev) => ({ ...prev, [run.id]: id }));
+            success("失败项已加入重试队列 #" + id);
+            refresh();
+          } catch (e) {
+            setRetryError({ id: run.id, text: message(e) });
+          } finally {
+            setRetrying(undefined);
+          }
+        }}
+      >
+        {job
+          ? "已入队 #" + job
+          : retrying === run.id
+            ? "提交中…"
+            : compact ? "重试失败项" : "重试全部失败项"}
+      </Button>
+    );
+  }
   const runs = history?.runs || [],
     active = history?.active?.find(isActive),
     r = runs.find((r) => r.id === current);
@@ -324,6 +366,11 @@ export function Runs({
         </section>
       )}
       <h2 className="mb-4">历史记录</h2>
+      {retryError && !r && (
+        <p role="alert" className="text-destructive mb-3">
+          #{retryError.id} · {retryError.text}
+        </p>
+      )}
       <div className="flex flex-wrap gap-3 items-center mb-4">
         <select
           aria-label="筛选任务"
@@ -428,6 +475,7 @@ export function Runs({
                   </TableCell>
                 ))}
                 <TableCell className="text-right">
+                  {retryButton(run, true)}
                   <Button
                     variant="link"
                     className="px-1 text-link"
@@ -521,12 +569,25 @@ export function Runs({
                 </p>
                 <p className="font-mono">{r.entry}</p>
                 <Counts run={r} />
+                {canRetryImages(r) && (
+                  <div className="grid justify-items-start gap-2">
+                    {retryButton(r)}
+                    <p className="hint">
+                      仅重试本批次的失败项，跳过已补全、已入队、已锁定或暂停维护的记录。
+                      {r.failed > r.errors.length && "下方仅显示部分失败明细。"}
+                    </p>
+                    {retryError?.id === r.id && (
+                      <p role="alert" className="text-destructive">{retryError.text}</p>
+                    )}
+                  </div>
+                )}
                 {r.errors.map((v, i) =>
                   r.kind === "avatar_backfill" && r.source !== "gfriends" ? (
                     <AvatarFailure
                       key={r.id + "-" + i}
                       detail={v}
                       refresh={refresh}
+                      batchBusy={retrying === r.id || !!retried[r.id]}
                     />
                   ) : (
                     <p key={i} className="text-destructive">

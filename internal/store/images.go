@@ -55,6 +55,7 @@ type ImageRequest struct {
 	Gfriends    bool        `json:"-"`
 	FromBinding bool        `json:"-"`
 	Scope       string      `json:"scope"`
+	RunID       int64       `json:"run_id,omitempty"`
 	IDs         []int64     `json:"ids"`
 	Filter      Filter      `json:"filter"`
 	Actors      ActorFilter `json:"actors"`
@@ -117,11 +118,15 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 	} else {
 		return 0, errors.New("图片类型无效")
 	}
-	if req.FromBinding || discovery > 0 {
-		field := "items.id"
+	field := "items.id"
+	if kind == AvatarJob {
+		field = "a.id"
+	}
+	if req.FromBinding || discovery > 0 || req.Scope == "failed_run" {
 		if kind == AvatarJob {
-			field = "a.id"
 			targets += " AND NOT a.maintenance_paused AND a.pinned_image IS NULL"
+		} else if req.Scope == "failed_run" {
+			targets += " AND items.pinned_image IS NULL"
 		}
 		targets += " AND NOT EXISTS (SELECT FROM collection_runs q WHERE q.kind='" + kind + "' AND q." + active + " AND " + field + "=ANY(q.image_targets))"
 	}
@@ -151,6 +156,17 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 	case "failed":
 		targets += " AND " + failed
 		refresh = true
+	case "failed_run":
+		if req.RunID <= 0 || len(req.IDs) != 0 {
+			return 0, errors.New("请选择要重试的图片批次")
+		}
+		ids, err := s.failedImageTargets(ctx, req.RunID, kind)
+		if err != nil || len(ids) == 0 {
+			return 0, err
+		}
+		targets += " AND " + field + "=ANY(" + bind(pq.Array(ids)) + "::bigint[])"
+		label += " · 重试 #" + strconv.FormatInt(req.RunID, 10) + " 失败项"
+		refresh = true
 	case "selected", "candidates":
 		if req.Scope == "candidates" {
 			if len(req.IDs) != 1 {
@@ -162,12 +178,7 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 		if len(req.IDs) == 0 || len(req.IDs) > 100 {
 			return 0, errors.New("请选择本页记录")
 		}
-		if kind == AvatarJob {
-			targets += " AND a.id"
-		} else {
-			targets += " AND items.id"
-		}
-		targets += "=ANY(" + bind(pq.Array(req.IDs)) + "::bigint[])"
+		targets += " AND " + field + "=ANY(" + bind(pq.Array(req.IDs)) + "::bigint[])"
 		refresh = true
 	case "all":
 		refresh = true
@@ -185,6 +196,40 @@ func (s Store) EnqueueImages(ctx context.Context, kind string, req ImageRequest,
 		return 0, nil
 	}
 	return id, err
+}
+
+// Earlier batches only retained a short error log. For those batches, limit
+// recovery to the processed prefix and observations made during that run.
+func (s Store) failedImageTargets(ctx context.Context, run int64, kind string) ([]int64, error) {
+	var ids []int64
+	err := s.QueryRowContext(ctx, `WITH batch AS (
+ SELECT id,started_at,finished_at,errors,failed,page,image_targets[1:page] AS checked
+ FROM collection_runs WHERE id=$1 AND kind=$2 AND source<>'gfriends'
+ AND finished_at IS NOT NULL AND failed>0 AND status NOT IN ('queued','running','waiting_age')
+), recorded AS (
+ SELECT target,failed_at FROM image_run_failures WHERE run_id=$1
+), logged AS (
+ SELECT substring(msg FROM '^#([1-9][0-9]{0,17}) · ')::bigint AS target
+ FROM batch b CROSS JOIN LATERAL unnest(b.errors) msg
+), legacy AS (
+ SELECT unnest(b.checked) AS target FROM batch b WHERE (SELECT count(*) FROM recorded)<b.failed
+), failed AS (
+ SELECT target FROM recorded
+ UNION
+ SELECT target FROM legacy,batch b WHERE b.failed=b.page OR target IN (SELECT target FROM logged)
+ UNION
+ SELECT target FROM legacy WHERE target IN (
+  SELECT st.target FROM image_status st,batch b WHERE st.avatar=$3 AND st.outcome<>'ok'
+  AND st.checked_at BETWEEN b.started_at AND b.finished_at AND (SELECT count(target) FROM logged)<b.failed
+ )
+)
+SELECT ARRAY(SELECT f.target FROM failed f LEFT JOIN recorded rec USING(target) WHERE NOT EXISTS (
+ SELECT FROM image_observations o WHERE o.avatar=$3 AND o.target=f.target AND o.succeeded_at>coalesce(rec.failed_at,b.finished_at)
+)) FROM batch b`, run, kind, kind == AvatarJob).Scan(pq.Array(&ids))
+	if err == sql.ErrNoRows {
+		return nil, errors.New("请选择已结束且有失败项的对应图片批次")
+	}
+	return ids, err
 }
 
 func (s Store) ImageTargets(ctx context.Context, run int64) (ids []int64, refresh bool, err error) {

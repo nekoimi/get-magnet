@@ -30,7 +30,9 @@ func (h handler) images(api *mux.Router) {
 			n, err := h.Runner.EnqueueImages(r.Context(), kind, req, 0)
 			if err == nil && n == 0 {
 				err = errors.New("当前范围没有可补全的图片")
-				if kind == store.AvatarJob {
+				if req.Scope == "failed_run" {
+					err = errors.New("本批次没有可重试的失败项，请检查是否已补全、已入队或没有可用来源")
+				} else if kind == store.AvatarJob {
 					err = errors.New("当前范围没有可补全的头像，请检查 Gfriends 索引和匹配结果或 AVBase 档案绑定")
 				}
 			}

@@ -642,6 +642,43 @@ test("头像失败记录支持打开演员和单独重试，兼容旧记录", as
     ids: [83],
   });
 });
+test.each([
+  ["avatar_backfill", "/api/actors/avatars", "重试全部失败项"],
+  ["cover_backfill", "/api/items/covers", "重试失败项"],
+])("%s 可以按批次一键重试，不受错误明细条数限制", async (kind, path, label) => {
+  sessionStorage.setItem("token", "sample");
+  history.replaceState(null, "", "/#runs");
+  const { user, fetcher } = setup([{
+    id: 20,
+    kind,
+    source: kind === "avatar_backfill" ? "avatars" : "javdb",
+    trigger: "manual",
+    task_name: "补图",
+    queued_at: item.created,
+    started: item.created,
+    finished: item.created,
+    status: "partial",
+    page: 103,
+    failed: 102,
+    updated_items: 1,
+    duplicates: 0,
+    errors: ["#83 · 来源暂无可用图片"],
+  }]);
+  if (kind === "avatar_backfill") {
+    await user.click(await screen.findByRole("button", { name: "详情" }));
+    await screen.findByText(/仅显示部分失败明细/);
+  }
+  await user.click(await screen.findByRole("button", { name: label }));
+  const queued = await screen.findByRole("button", { name: "已入队 #77" });
+  expect(queued.hasAttribute("disabled")).toBe(true);
+  const calls = fetcher.mock.calls.filter(([u]) => u === path);
+  expect(calls).toHaveLength(1);
+  expect(JSON.parse(String(calls[0][1].body))).toEqual({
+    scope: "failed_run",
+    run_id: 20,
+  });
+});
+
 test("登录并搜索，保留查询条件", async () => {
   const { user, fetcher } = setup();
   expect(screen.getByText("get-magnet")).toBeTruthy();

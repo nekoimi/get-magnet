@@ -3,12 +3,94 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nekoimi/get-magnet/internal/media"
 	"github.com/nekoimi/get-magnet/internal/model"
 )
+
+func TestRetryImageRun(t *testing.T) {
+	ctx := t.Context()
+	s := Store{isolatedDB(t)}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Init(model.Task{Name: "test", Source: "javdb", URL: "https://javdb.com/censored", Pages: 1}))
+	_, err := s.Exec(`INSERT INTO actors(name) SELECT '演员'||i FROM generate_series(1,110) i;
+ INSERT INTO actor_profile_sources(actor_id,provider,external_id,status,observation)
+ SELECT id,'avbase',id,'bound','{}' FROM actors`)
+	must(err)
+	id, err := s.EnqueueImages(ctx, AvatarJob, ImageRequest{Scope: "all"}, 0)
+	must(err)
+	run, err := s.Claim(ctx)
+	must(err)
+	req := ImageRequest{Scope: "failed_run", RunID: id}
+	if _, err := s.EnqueueImages(ctx, AvatarJob, req, 0); err == nil {
+		t.Fatal("accepted running batch")
+	}
+	// Persist more failures than fit in the error log or manual selection.
+	// The last one ends the run early, leaving target 110 unprocessed.
+	for i := 1; i <= 109; i++ {
+		run.Page = i
+		switch i {
+		case 2:
+			run.Updated++
+		case 4:
+			run.Skipped++
+		default:
+			run.Failed++
+		}
+		if i == 109 {
+			run.Status = "failed"
+		}
+		must(s.Progress(ctx, run))
+	}
+	if _, err := s.EnqueueImages(ctx, CoverJob, req, 0); err == nil {
+		t.Fatal("accepted different job kind")
+	}
+	_, err = s.Exec(`UPDATE actors SET maintenance_paused=true WHERE id=5;
+ INSERT INTO media_assets(sha256,width,height,size_bytes) VALUES(repeat('a',64),80,80,500);
+ UPDATE actors SET pinned_image=1 WHERE id=6;
+ INSERT INTO actor_avatars(actor_id,provider,external_id,asset_id,succeeded_at,outcome) VALUES(7,'avbase','7',1,now(),'ok')`)
+	must(err)
+	_, err = s.EnqueueImages(ctx, AvatarJob, ImageRequest{Scope: "selected", IDs: []int64{8}}, 0)
+	must(err)
+	retry, err := s.EnqueueImages(ctx, AvatarJob, req, 0)
+	must(err)
+	ids, refresh, err := s.ImageTargets(ctx, retry)
+	must(err)
+	want := []int64{1, 3}
+	for i := int64(9); i <= 109; i++ {
+		want = append(want, i)
+	}
+	if !refresh || !slices.Equal(ids, want) {
+		t.Fatal(ids, refresh)
+	}
+	if n, err := s.EnqueueImages(ctx, AvatarJob, req, 0); err != nil || n != 0 {
+		t.Fatal("duplicate retry", n, err)
+	}
+	// A pre-upgrade batch has only log IDs and timestamped provider results.
+	_, err = s.Exec(`UPDATE collection_runs SET status='stopped' WHERE status='queued';
+ INSERT INTO actor_avatars(actor_id,provider,external_id,outcome,checked_at) VALUES
+ (3,'avbase','3','missing',now()-interval '90 minutes'),
+ (4,'avbase','4','missing',now()-interval '3 days')`)
+	must(err)
+	must(s.QueryRow(`INSERT INTO collection_runs(kind,source,entry,trigger_type,status,started_at,finished_at,page,failed,image_targets,errors)
+ VALUES('avatar_backfill','avatars','','change','partial',now()-interval '2 hours',now()-interval '1 hour',4,2,
+ ARRAY[1,2,3,4,5],ARRAY['#1 · AVBase · 来源暂无可用图片']) RETURNING id`).Scan(&req.RunID))
+	retry, err = s.EnqueueImages(ctx, AvatarJob, req, 0)
+	must(err)
+	ids, _, err = s.ImageTargets(ctx, retry)
+	must(err)
+	if !slices.Equal(ids, []int64{1, 3}) {
+		t.Fatal(ids)
+	}
+}
 
 func TestAvatarIdentity(t *testing.T) {
 	ctx := t.Context()
