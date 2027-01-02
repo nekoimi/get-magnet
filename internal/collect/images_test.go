@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,6 +39,76 @@ func TestRetiredJavDBJobsDoNotVisitActors(t *testing.T) {
 		if job.Status != "completed" || job.Skipped != 1 || job.Updated != 0 {
 			t.Fatal(job)
 		}
+	}
+}
+
+func TestBoundAvatarPrefersGfriends(t *testing.T) {
+	r, valid := enrichmentRunner(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := r.DB.Exec(`INSERT INTO actors(name) VALUES('演员甲'),('演员乙'),('演员丙');
+ INSERT INTO actor_profile_sources(actor_id,provider,external_id,status,observation) VALUES
+ (1,'avbase',1,'bound','{"url":"https://www.avbase.net/talents/a"}'),
+ (2,'avbase',2,'bound','{"avatar_url":"https://pics.dmm.co.jp/av-b.jpg"}'),
+ (3,'avbase',3,'bound','{"avatar_url":"https://pics.dmm.co.jp/av-c.jpg"}')`)
+	must(err)
+	cfg := model.DefaultImageSettings()
+	cfg.Gfriends = true
+	must(r.DB.SaveImageSettings(ctx, cfg))
+	r.GF.Transport = responseFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"Content":{"Demo":{"演员甲.jpg":"a.jpg","演员乙.jpg":"b.jpg"}}}`))}, nil
+	})
+	must(r.GF.Sync(ctx, r.Media.Root))
+	var requests []string
+	r.Media.Transport = responseFunc(func(req *http.Request) (*http.Response, error) {
+		requests = append(requests, req.URL.Path)
+		if strings.HasSuffix(req.URL.Path, "/b.jpg") {
+			return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
+		}
+		return valid.RoundTrip(req)
+	})
+	r.BoundAvatar(ctx, 1, 2, 3)
+	r.Wait()
+	want := []string{"/gfriends/gfriends/master/Content/Demo/a.jpg", "/gfriends/gfriends/master/Content/Demo/b.jpg", "/av-b.jpg", "/av-c.jpg"}
+	if !slices.Equal(requests, want) || valid.pages != 0 {
+		t.Fatal(requests, valid.pages)
+	}
+	for i, provider := range []string{"gfriends", "avbase", "avbase"} {
+		state, err := r.DB.ImageSelection(ctx, int64(i+1), true)
+		must(err)
+		if state.Current.Provider != provider {
+			t.Fatal(i, state)
+		}
+	}
+	// An existing preferred original, a pin and a paused actor need no downloads.
+	_, err = r.DB.Exec(`UPDATE actors SET pinned_image=(SELECT asset_id FROM actor_avatars WHERE actor_id=2 AND provider='avbase') WHERE id=2;
+ UPDATE actors SET maintenance_paused=true WHERE id=3`)
+	must(err)
+	requests = nil
+	r.BoundAvatar(ctx, 1, 2, 3)
+	r.Wait()
+	if len(requests) != 0 || valid.pages != 0 {
+		t.Fatal(requests, valid.pages)
+	}
+	runs, _, err := r.DB.History(ctx, store.RunFilter{Limit: 2})
+	must(err)
+	if len(runs) != 2 || runs[0].Skipped != 1 || runs[0].Page != 1 || runs[1].Updated != 3 || runs[1].Failed != 0 {
+		t.Fatal(runs)
+	}
+	// A database reference alone is insufficient if the original disappeared.
+	_, err = r.DB.Exec(`WITH missing AS (
+ INSERT INTO media_assets(sha256,width,height,size_bytes) VALUES(repeat('a',64),120,120,500) RETURNING id
+) UPDATE actor_avatars SET asset_id=missing.id FROM missing WHERE actor_id=1 AND provider='gfriends'`)
+	must(err)
+	r.BoundAvatar(ctx, 1)
+	r.Wait()
+	if !slices.Equal(requests, want[:1]) {
+		t.Fatal(requests)
 	}
 }
 

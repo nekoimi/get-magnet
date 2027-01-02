@@ -203,6 +203,19 @@ type ImageSource struct {
 	URLs                    []string
 }
 
+// Recheck locks and the active Gfriends original after waiting in the queue.
+// Unselected previews and excluded matches are not visible avatars.
+func (s Store) BindingAvatarState(ctx context.Context, id int64) (eligible bool, hash string, err error) {
+	err = s.QueryRowContext(ctx, `SELECT coalesce(m.sha256,'') FROM actors a
+ LEFT JOIN LATERAL (SELECT asset_id,provider`+avatarChoice+`) chosen ON true
+ LEFT JOIN media_assets m ON m.id=chosen.asset_id AND chosen.provider='gfriends'
+ WHERE a.id=$1 AND a.merged_into IS NULL AND NOT a.maintenance_paused AND a.pinned_image IS NULL`, id).Scan(&hash)
+	if err == sql.ErrNoRows {
+		return false, "", nil
+	}
+	return err == nil, hash, err
+}
+
 func (s Store) ImageSources(ctx context.Context, id int64, avatar, refresh bool) ([]ImageSource, error) {
 	var rows *sql.Rows
 	var err error

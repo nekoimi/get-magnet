@@ -44,7 +44,7 @@ func (r *Runner) EnqueueImages(ctx context.Context, kind string, req store.Image
 			return 0, nil
 		}
 	}
-	if kind == store.AvatarJob && !req.FromBinding {
+	if kind == store.AvatarJob {
 		idx, err := r.prepareIndex(ctx)
 		if err != nil {
 			return 0, err
@@ -157,7 +157,7 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 	}
 	avatar := run.Kind == store.AvatarJob
 	useGF := false
-	if avatar && run.Trigger != "change" {
+	if avatar {
 		idx, err := r.prepareIndex(ctx)
 		if err != nil {
 			return err
@@ -208,9 +208,21 @@ func (r *Runner) syncImages(ctx context.Context, run *model.Run) error {
 			run.Page++
 			return fmt.Errorf("%s · %s · %w", r.imageTargetLabel(ctx, id, avatar), imageProvider(provider), cause)
 		}
-		sources, e := r.DB.ImageSources(ctx, id, avatar, refresh)
-		if e != nil {
-			return e
+		var sources []store.ImageSource
+		skip := false
+		if avatar && run.Trigger == "change" {
+			// Profile updates supply an AVBase fallback, not a request to refresh Gfriends.
+			eligible, hash, err := r.DB.BindingAvatarState(ctx, id)
+			if err != nil {
+				return err
+			}
+			skip = !eligible || (hash != "" && r.Media.HasOriginal(media.FileKey{Avatar: true, Hash: hash}))
+		}
+		if !skip {
+			sources, e = r.DB.ImageSources(ctx, id, avatar, refresh)
+			if e != nil {
+				return e
+			}
 		}
 		if avatar && !useGF {
 			sources = slices.DeleteFunc(sources, func(v store.ImageSource) bool { return v.Provider == "gfriends" })
