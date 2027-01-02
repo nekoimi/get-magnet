@@ -17,7 +17,13 @@ const Default = "https://javdb.com/censored?vft=1&vst=2"
 
 var detailPath = regexp.MustCompile("^/v/[a-zA-Z0-9_-]+/?$")
 
-const description = "支持 /censored 列表、/actors/ 演员作品列表、/series/ 系列主页和 /v/ 详情地址"
+// Match movie sections independently of the site's changing filter names.
+const listPattern = "^/((censored|uncensored|western|amateur|fc2|search|tags|rankings|movies|categories|genres)(/[a-zA-Z0-9_-]+)*" +
+	"|(makers|publishers|labels|directors|video_codes|lists|channels|studios)/[a-zA-Z0-9_-]+)/?$"
+
+var listPath = regexp.MustCompile(listPattern)
+
+const description = "可粘贴 https://javdb.com 的搜索结果、标签、片商、排行等影片列表地址（含筛选参数），也支持演员作品、系列和影片详情"
 
 func Entry(raw string) (string, bool, error) {
 	entry, err := (Source{}).Validate(raw)
@@ -32,9 +38,13 @@ func (Source) Info() source.Info {
 
 func (Source) Validate(raw string) (source.Entry, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	invalid := errors.New("JavDB 仅" + description)
+	invalid := errors.New("请使用 https://javdb.com 下的影片列表、搜索结果或详情地址，可带筛选参数")
 	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Host != "javdb.com" || u.User != nil || u.RawPath != "" {
 		return source.Entry{}, invalid
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return source.Entry{}, errors.New("JavDB 查询参数格式错误，请复制完整地址")
 	}
 	var kind string
 	switch {
@@ -44,18 +54,19 @@ func (Source) Validate(raw string) (source.Entry, error) {
 		kind = "actor"
 	case seriesPath.MatchString(u.Path):
 		kind = "series"
-	case strings.TrimSuffix(u.Path, "/") == "/censored":
+	case listPath.MatchString(u.Path):
 		kind = "list"
 	default:
 		return source.Entry{}, invalid
 	}
-	if kind == "list" && len(u.Query()["vft"]) > 1 {
+	censored := strings.TrimSuffix(u.Path, "/") == "/censored"
+	if censored && len(query["vft"]) > 1 {
 		return source.Entry{}, errors.New("JavDB 列表只能指定一个 vft 筛选值")
 	}
 	return source.Entry{
 		URL:      "https://javdb.com" + model.Path(u),
 		Kind:     kind,
-		Censored: kind == "list",
+		Censored: censored,
 		LTXList:  isLTXList(u),
 	}, nil
 }

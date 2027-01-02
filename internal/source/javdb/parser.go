@@ -24,9 +24,18 @@ func parseListWithHints(doc *goquery.Document, raw string, hints map[string]bool
 		if err != nil {
 			return ""
 		}
-		if !detail && isLTXList(base) && !target.Query().Has("vft") {
-			q := target.Query()
-			q.Set("vft", "7")
+		if !detail {
+			// Relative links such as ?page=2 replace the entire query. Restore
+			// omitted filters, including multi-select values, only on list pages.
+			q, err := url.ParseQuery(target.RawQuery)
+			if err != nil {
+				return ""
+			}
+			for key, values := range base.Query() {
+				if key != "page" && !q.Has(key) {
+					q[key] = values
+				}
+			}
 			target.RawQuery = q.Encode()
 		}
 		v, d, err := Entry(target.String())

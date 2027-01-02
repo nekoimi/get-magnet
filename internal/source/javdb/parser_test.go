@@ -24,7 +24,7 @@ func TestLocalizedPages(t *testing.T) {
 				t.Fatal(err)
 			}
 			links, next, err := parseList(list, Default)
-			if err != nil || len(links) != 1 || links[0] != "https://javdb.com/v/example?locale="+tc.locale || next != "https://javdb.com/censored?locale="+tc.locale+"&page=2" {
+			if err != nil || len(links) != 1 || links[0] != "https://javdb.com/v/example?locale="+tc.locale || next != "https://javdb.com/censored?locale="+tc.locale+"&page=2&vft=1&vst=2" {
 				t.Fatal(links, next, err)
 			}
 			detail, err := goquery.NewDocumentFromReader(strings.NewReader(fmt.Sprintf(`
@@ -62,7 +62,7 @@ func TestEntry(t *testing.T) {
 func TestParseList(t *testing.T) {
 	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(`<div class="movie-list"><div><a class="box" href="/v/ABC"></a><a class="box" href="https://example.org/v/A"></a></div></div><div class="pagination"><a class="pagination-next" href="?page=2"></a></div>`))
 	items, next, e := parseList(doc, Default)
-	if e != nil || len(items) != 1 || items[0] != "https://javdb.com/v/ABC" || next != "https://javdb.com/censored?page=2" {
+	if e != nil || len(items) != 1 || items[0] != "https://javdb.com/v/ABC" || next != "https://javdb.com/censored?page=2&vft=1&vst=2" {
 		t.Fatal(items, next, e)
 	}
 	doc, _ = goquery.NewDocumentFromReader(strings.NewReader("<html></html>"))
