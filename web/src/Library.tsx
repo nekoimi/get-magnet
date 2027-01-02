@@ -501,8 +501,7 @@ export function Library({
   const defaultLabel = filter.bookmarked ? "收藏时间" : "采集时间";
   const SortArrow =
     filter.sort === "release_asc" ? RiArrowUpLine : RiArrowDownLine;
-  function displayDate(it: Item) {
-    if (byRelease) return it.release_date || "发行日期未知";
+  function collectedOrBookmarkedAt(it: Item) {
     return timestamp(
       filter.bookmarked && it.bookmarked_at ? it.bookmarked_at : it.created,
     );
@@ -984,9 +983,17 @@ export function Library({
                         >
                           {filmTitle(it)}
                         </button>
-                        {!byRelease && releaseRange && it.release_date && (
-                          <span className="hint">发行 {it.release_date}</span>
-                        )}
+                        {it.release_date ? (
+                          <time
+                            dateTime={it.release_date}
+                            className="hint flex items-center gap-1 tabular-nums"
+                          >
+                            <RiCalendarLine size={14} aria-hidden="true" />
+                            发行 {it.release_date}
+                          </time>
+                        ) : byRelease ? (
+                          <span className="hint">发行日期未知</span>
+                        ) : null}
                         <CastPreview
                           item={it}
                           viewActor={viewActor}
@@ -999,9 +1006,8 @@ export function Library({
                         />
                       </div>
                       <div className="mt-auto px-3 py-1.5 border-t flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="font-mono truncate">
-                          {byRelease && it.release_date ? "发行 " : ""}
-                          {displayDate(it)}
+                        <span className="font-mono truncate" title={defaultLabel}>
+                          {collectedOrBookmarkedAt(it)}
                         </span>
                         <span className="whitespace-nowrap" title={origins(it)}>
                           {it.links.length} 条磁力
@@ -1113,7 +1119,9 @@ export function Library({
                         </div>
                       </TableCell>
                       <TableCell className="hidden min-[1500px]:table-cell text-[13px] font-mono">
-                        {displayDate(it)}
+                        {byRelease
+                          ? it.release_date || "发行日期未知"
+                          : collectedOrBookmarkedAt(it)}
                       </TableCell>
                       <TableCell>
                         <Button

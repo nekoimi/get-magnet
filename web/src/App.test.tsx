@@ -1778,6 +1778,12 @@ test("资料默认显示卡片，选择和视图偏好保留，可批量刷新�
   const { user, fetcher } = setup([], true);
   const title = await screen.findByText("沿海公路");
   expect(title.closest("article")).toBeTruthy();
+  const release = screen.getByText("发行 2025-04-21");
+  expect(release.closest("article")).toBe(title.closest("article"));
+  expect(release.getAttribute("datetime")).toBe("2025-04-21");
+  expect(screen.getByTitle("采集时间").closest("article")).toBe(
+    title.closest("article"),
+  );
   await user.click(await screen.findByLabelText("选择 ABC-01"));
   await user.click(screen.getByLabelText("列表视图"));
   expect(localStorage.libraryView).toBe("list");
