@@ -28,6 +28,21 @@ import (
 
 const MaxBytes = 8 << 20
 
+type imageSource uint8
+
+const (
+	siteImage imageSource = iota
+	localUpload
+	gfriendsAvatar
+)
+
+func (source imageSource) maxBytes() int {
+	if source == gfriendsAvatar {
+		return 16 << 20
+	}
+	return MaxBytes
+}
+
 var ErrRestricted = errors.New("图片来源限制访问，请稍后重试")
 var ErrInvalid = errors.New("图片无效")
 var cdn = regexp.MustCompile(`^c[0-9]+\.jdbstatic\.com$`)
@@ -68,8 +83,12 @@ func (s *Service) Fetch(ctx context.Context, raw string, avatar bool) (Asset, er
 	if !allowed(raw, avatar) {
 		return Asset{}, errors.New("图片来源不支持")
 	}
-	client := http.Client{Transport: s.Transport, Timeout: 12 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if gfriends.Allowed(raw) || len(via) > 2 || !allowed(req.URL.String(), avatar) {
+	source, timeout := siteImage, 12*time.Second
+	if avatar && gfriends.Allowed(raw) {
+		source, timeout = gfriendsAvatar, 60*time.Second
+	}
+	client := http.Client{Transport: s.Transport, Timeout: timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if source == gfriendsAvatar || len(via) > 2 || !allowed(req.URL.String(), avatar) {
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -90,28 +109,29 @@ func (s *Service) Fetch(ctx context.Context, raw string, avatar bool) (Asset, er
 	if resp.StatusCode != 200 {
 		return Asset{}, fmt.Errorf("图片来源返回 HTTP %d", resp.StatusCode)
 	}
-	if resp.ContentLength > MaxBytes {
-		return Asset{}, fmt.Errorf("%w，文件为 %d 字节，超过 8 MiB", ErrInvalid, resp.ContentLength)
+	limit := source.maxBytes()
+	if resp.ContentLength > int64(limit) {
+		return Asset{}, fmt.Errorf("%w，文件为 %d 字节，超过 %d MiB", ErrInvalid, resp.ContentLength, limit>>20)
 	}
-	b, e := io.ReadAll(io.LimitReader(resp.Body, MaxBytes+1))
+	b, e := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if e != nil {
 		return Asset{}, fmt.Errorf("%w，下载未完成", ErrInvalid)
 	}
-	return s.Save(b, avatar)
+	return s.save(b, avatar, source)
 }
 
 func (s *Service) Save(b []byte, avatar bool) (Asset, error) {
-	return s.save(b, avatar, true)
+	return s.save(b, avatar, siteImage)
 }
 
 // Local artwork may intentionally use a limited palette.
 func (s *Service) SaveUpload(b []byte, avatar bool) (Asset, error) {
-	return s.save(b, avatar, false)
+	return s.save(b, avatar, localUpload)
 }
 
-func (s *Service) save(b []byte, avatar, fromSite bool) (Asset, error) {
-	if len(b) > MaxBytes {
-		return Asset{}, fmt.Errorf("%w，文件超过 8 MiB", ErrInvalid)
+func (s *Service) save(b []byte, avatar bool, source imageSource) (Asset, error) {
+	if limit := source.maxBytes(); len(b) > limit {
+		return Asset{}, fmt.Errorf("%w，文件超过 %d MiB", ErrInvalid, limit>>20)
 	}
 	if len(b) == 0 {
 		return Asset{}, fmt.Errorf("%w，文件为空", ErrInvalid)
@@ -121,13 +141,19 @@ func (s *Service) save(b []byte, avatar, fromSite bool) (Asset, error) {
 		kind, _, _ := strings.Cut(http.DetectContentType(b), ";")
 		return Asset{}, fmt.Errorf("%w，无法识别或文件损坏（%s，仅支持 JPEG、PNG、WebP）", ErrInvalid, kind)
 	}
+	// Gfriends publishes full-resolution JPEG portraits. Keep the lower
+	// pixel budget for formats that can decode to 16-bit RGBA.
+	maxPixels := 16_000_000
+	if source == gfriendsAvatar && format == "jpeg" {
+		maxPixels = 25_000_000
+	}
 	switch {
 	case min(cfg.Width, cfg.Height) < 48:
 		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，短边至少 48 像素", ErrInvalid, cfg.Width, cfg.Height)
 	case max(cfg.Width, cfg.Height) > 8192:
 		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，长边超过 8192 像素", ErrInvalid, cfg.Width, cfg.Height)
-	case cfg.Width*cfg.Height > 16_000_000:
-		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，超过 1600 万像素", ErrInvalid, cfg.Width, cfg.Height)
+	case cfg.Width*cfg.Height > maxPixels:
+		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，超过 %d 万像素", ErrInvalid, cfg.Width, cfg.Height, maxPixels/10_000)
 	case !avatar && max(cfg.Width, cfg.Height) < 180:
 		return Asset{}, fmt.Errorf("%w，尺寸 %d×%d，封面长边至少 180 像素", ErrInvalid, cfg.Width, cfg.Height)
 	}
@@ -135,6 +161,7 @@ func (s *Service) save(b []byte, avatar, fromSite bool) (Asset, error) {
 	if e != nil {
 		return Asset{}, fmt.Errorf("%w，%s 解码失败（%d×%d）", ErrInvalid, format, cfg.Width, cfg.Height)
 	}
+	fromSite := source != localUpload
 	if fromSite {
 		// Ignore empty placeholders and incomplete browser captures.
 		colors := map[uint32]bool{}
