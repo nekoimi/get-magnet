@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/PuerkitoBio/goquery v1.13.0
-	github.com/chromedp/chromedp v0.24.8
+	github.com/chromedp/chromedp v0.25.0
 	github.com/cristalhq/jwt/v5 v5.4.0
 	github.com/esimov/pigo v1.4.6
 	github.com/google/uuid v1.6.0
@@ -16,12 +16,12 @@ require (
 	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 	golang.org/x/text v0.45.0
-	xorm.io/xorm v1.5.0
+	xorm.io/xorm v1.7.1
 )
 
 require (
 	github.com/andybalholm/cascadia v1.3.4 // indirect
-	github.com/chromedp/cdproto v0.161.4 // indirect
+	github.com/chromedp/cdproto v0.162.7 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260214004413-d219187c3433 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
